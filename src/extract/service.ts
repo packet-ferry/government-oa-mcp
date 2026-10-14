@@ -7,6 +7,7 @@ import path from "node:path";
 import type { Config } from "../core/config.js";
 import { OaError, withTimeout } from "../core/errors.js";
 import type { Helper } from "../core/helper.js";
+import type { PaddleWorker } from "../core/paddle.js";
 import { log } from "../core/log.js";
 import type { Store } from "../store/db.js";
 import { DOC_EXTRACTOR_VERSION, extractDoc } from "./doc.js";
@@ -22,6 +23,8 @@ import { openZip } from "./zip.js";
 
 export const IMAGE_EXTRACTOR_VERSION = "image/1.0.0";
 export const VIEWER_VERSION = "viewer/1.0.0";
+/** PaddleOCR 行置信分值低于此值时列出供复核 */
+const PADDLE_LOW = 0.8;
 
 const VERSIONS: Record<string, string> = {
   ofd: OFD_EXTRACTOR_VERSION,
@@ -79,12 +82,70 @@ export class ExtractionService {
     private readonly store: Store,
     private readonly config: Config,
     private readonly helper: Helper,
+    private readonly paddle?: PaddleWorker,
   ) {}
+
+  /**
+   * 疑似手写的 OCR 页交给 PaddleOCR 复识别（Vision 对手写漏识别/误识别严重；PaddleOCR CPU 约 12 秒/页，故只处理疑似页）。
+   * 复识别结果替换正文，Vision 原结果保存在 meta.vision_text；签名等无法辨认的内容如实标记需复核。
+   */
+  private async refineHandwriting(result: ExtractionResult, jobId: string): Promise<void> {
+    const cands = result.units.filter((u) => u.handwriting_suspect && u.image && (u.status === "ocr" || u.status === "blank" || u.status === "failed"));
+    if (cands.length === 0) return;
+    const avail = this.paddle?.available() ?? { ok: false, reason: "未配置" };
+    if (!avail.ok) {
+      result.warnings.push(`${cands.length} 页疑似手写，未用 PaddleOCR 复识别（${avail.reason}），手写内容可能漏识别或错字，请查看页图`);
+      return;
+    }
+    const limit = this.config.ocr.paddle.max_pages_per_attachment;
+    const todo = cands.slice(0, limit);
+    if (cands.length > limit) result.warnings.push(`疑似手写页 ${cands.length} 页，超过单附件复识别上限 ${limit} 页，其余页仅有 Vision 结果`);
+    const visionText: Record<string, string> = {};
+    for (let i = 0; i < todo.length; i += 4) {
+      const batch = todo.slice(i, i + 4);
+      let res;
+      try {
+        res = await this.paddle!.ocr(batch.map((u) => path.join(this.jobDir(jobId), u.image!)));
+      } catch (e) {
+        result.warnings.push(`PaddleOCR 复识别失败（${e instanceof Error ? e.message : String(e)}），相关页仅有 Vision 结果`);
+        break;
+      }
+      batch.forEach((u, k) => {
+        const r = res[k];
+        if (!r || !r.ok) {
+          (u.needs_review ??= []).push(`PaddleOCR 复识别失败：${r?.error ?? "无结果"}`);
+          return;
+        }
+        const t = ocrResultToText(r, this.config.ocr.review_confidence_threshold);
+        visionText[u.id] = u.text.slice(0, 3000);
+        const low = (r.lines ?? []).filter((l) => l.confidence < PADDLE_LOW).map((l) => l.text).slice(0, 8);
+        u.text = u.kind === "paragraph" && u.text.startsWith("[嵌入图像文字]") ? `[嵌入图像文字]\n${t.text}` : t.text;
+        if (t.text && (u.status === "blank" || u.status === "failed")) {
+          u.status = "ocr";
+          delete u.error;
+        }
+        u.method = `${u.method}+paddleocr`;
+        if (t.line_count) u.engine_confidence = { mean: t.mean, min: t.min };
+        u.needs_review = [
+          ...(u.needs_review ?? []).filter((n) => !n.startsWith("识别置信分值极低") && !n.startsWith("低置信分值")),
+          "疑似手写页已用 PaddleOCR 复识别：手写字可能有错字，签名通常无法辨认；关键批示（如是否同意）请用 get_page_evidence 查看原图确认",
+          ...(low.length ? [`PaddleOCR 低置信行：${low.map((x) => `「${x.slice(0, 20)}」`).join("")}`] : []),
+        ];
+      });
+    }
+    result.meta = { ...(result.meta ?? {}), vision_text: visionText, paddle: this.paddle!.info };
+    const { completeness, reasons } = summarizeCompleteness(result.units, result.expected_pages, result.completeness === "unknown" ? result.completeness_reasons : []);
+    if (result.completeness !== "unknown") {
+      result.completeness = completeness;
+      result.completeness_reasons = reasons;
+    }
+  }
 
   configHash(): string {
     const relevant = {
       ocr: { backend: this.config.ocr.backend, languages: this.config.ocr.languages, correction: this.config.ocr.language_correction, threshold: this.config.ocr.review_confidence_threshold },
       max_pages: this.config.limits.max_pages,
+      handwriting: this.paddle?.available().ok ? "paddle/PP-OCRv6_medium" : "none",
     };
     return createHash("sha256").update(JSON.stringify(relevant)).digest("hex").slice(0, 16);
   }
@@ -181,6 +242,7 @@ export class ExtractionService {
       }
     };
     const result = await withTimeout(run(), this.config.limits.extraction_timeout_ms, () => new OaError("EXTRACTION_INCOMPLETE", "提取超时", { timeout_ms: this.config.limits.extraction_timeout_ms }));
+    await this.refineHandwriting(result, jobId);
     const manifest: Manifest = {
       job_id: jobId,
       sha256,
@@ -297,6 +359,7 @@ export class ExtractionService {
         ...(t.line_count ? { engine_confidence: { mean: t.mean, min: t.min } } : {}),
         needs_review: ["来自查看器截图 OCR：版面与表格对应关系请结合页图核对", ...t.needs_review],
         ...(!t.text && (r.ink_ratio ?? 1) >= 0.0015 ? { error: "页面有内容但未识别出文字" } : {}),
+        ...(t.handwriting_suspect ? { handwriting_suspect: true } : {}),
       });
     }
     const viewerExpected = cap.expected_pages ?? cap.dom_pages;
@@ -335,6 +398,7 @@ export class ExtractionService {
         meta: { viewer: { profile: cap.profile, expected: cap.expected_pages, dom_pages: cap.dom_pages }, ...(base ? { base_completeness: base.completeness } : {}) },
       };
     }
+    await this.refineHandwriting(result, jobId);
     // manifest：base 的文件 + 本次截图文件（都在同一 job 目录）
     // force 时写入独立 job，避免改动原文件提取的 manifest
     if (force && base) {
@@ -403,6 +467,7 @@ export class ExtractionService {
         image: path.basename(target),
         ...(t.line_count ? { engine_confidence: { mean: t.mean, min: t.min } } : {}),
         ...(t.needs_review.length ? { needs_review: t.needs_review } : {}),
+        ...(t.handwriting_suspect ? { handwriting_suspect: true } : {}),
       });
     }
     const { completeness, reasons } = summarizeCompleteness(units, 1);

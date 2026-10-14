@@ -6,6 +6,7 @@ import { BrowserSession } from "./browser/session.js";
 import { loadConfig, type Config } from "./core/config.js";
 import { OaError, withTimeout } from "./core/errors.js";
 import { Helper } from "./core/helper.js";
+import { PaddleWorker } from "./core/paddle.js";
 import { configureLog, log } from "./core/log.js";
 import { indexView, isIndexCursor, readSlice, searchUnits, selectUnits, totalChars } from "./core/output.js";
 import { ExtractionService } from "./extract/service.js";
@@ -29,6 +30,7 @@ export class App {
   readonly lease: BrowserLease;
   readonly session: BrowserSession;
   readonly helper: Helper;
+  readonly paddle: PaddleWorker;
   readonly extraction: ExtractionService;
   readonly oa: OaService;
   readonly submissions: SubmissionService;
@@ -41,7 +43,8 @@ export class App {
     this.lease = new BrowserLease(this.store, this.config.lease.ttl_ms, this.config.lease.wait_ms);
     this.session = new BrowserSession(this.config, this.store);
     this.helper = new Helper(this.config.ocr.helper_path, this.config.ocr.languages, this.config.ocr.language_correction);
-    this.extraction = new ExtractionService(this.store, this.config, this.helper);
+    this.paddle = new PaddleWorker(this.config.ocr.paddle);
+    this.extraction = new ExtractionService(this.store, this.config, this.helper, this.paddle);
     this.oa = new OaService(this.config, this.store, this.session, this.lease);
     this.submissions = new SubmissionService(this.store, this.config, deps.driver ?? this.oa);
     this.review = new ReviewServer(this.config, this.submissions, this.helper);
@@ -57,12 +60,13 @@ export class App {
 
   async close(): Promise<void> {
     await this.review.stop();
+    this.paddle.stop();
     await this.session.disconnect();
     this.store.close();
   }
 
   // ---------- check_connection ----------
-  async checkConnection(): Promise<HealthReport & { connection_generation: number; helper: { available: boolean; path: string }; touchid: { available: boolean; hardware: string; reason: string } | null }> {
+  async checkConnection(): Promise<HealthReport & { connection_generation: number; helper: { available: boolean; path: string }; touchid: { available: boolean; hardware: string; reason: string } | null; paddleocr: { available: boolean; reason?: string } }> {
     const owned = this.session.ownedTargets().map((r) => r.target_id);
     const { report } = await rawHealth(this.config, { preferTargetIds: owned });
     const rpcOk = report.layers.find((l) => l.name === "cdp_rpc")?.ok;
@@ -103,8 +107,10 @@ export class App {
     report.account = account ? { id: account.id, name: account.name, verified: true, source: account.source } : { id: null, name: null, verified: false };
     if (!account && report.login.state === "logged_in") report.recommendations.push("当前账号标识尚无法验证（账号探测方式待现场校准）；在账号可验证之前，提交会被拒绝。");
     const touchid = this.helper.available() ? await this.helper.authInfo() : null;
+    const paddleAvail = this.paddle.available();
+    if (!paddleAvail.ok) report.recommendations.push(`PaddleOCR 手写复识别不可用（${paddleAvail.reason}），疑似手写页只有 Vision 结果。`);
     if (touchid && !touchid.available) report.recommendations.push(`Touch ID 当前不可用（${touchid.reason}），批准时将使用登录密码；可在“系统设置 › 触控 ID 与密码”中录入指纹。`);
-    return { ...report, connection_generation: this.session.generation, helper: { available: this.helper.available(), path: this.config.ocr.helper_path }, touchid };
+    return { ...report, connection_generation: this.session.generation, helper: { available: this.helper.available(), path: this.config.ocr.helper_path }, touchid, paddleocr: { available: paddleAvail.ok, ...(paddleAvail.reason ? { reason: paddleAvail.reason } : {}) } };
   }
 
   // ---------- get_processing_context ----------

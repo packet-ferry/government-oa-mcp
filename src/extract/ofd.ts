@@ -355,6 +355,7 @@ export async function extractOfd(ctx: ExtractContext): Promise<ExtractionResult>
               continue;
             }
             const t = ocrResultToText(r, ctx.reviewThreshold);
+            if (t.handwriting_suspect && job.files.length === 1) unit.handwriting_suspect = true;
             texts.push(t.text);
             if (t.line_count) {
               means.push(t.mean);

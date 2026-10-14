@@ -90,6 +90,7 @@ export async function extractPdf(ctx: ExtractContext): Promise<ExtractionResult>
           (unit.needs_review ??= []).push("该页文字层不完整，已改用 OCR；原文字层片段保留在 meta 中");
         }
         if (t.line_count) unit.engine_confidence = { mean: t.mean, min: t.min };
+        if (t.handwriting_suspect) unit.handwriting_suspect = true;
         if (t.needs_review.length) (unit.needs_review ??= []).push(...t.needs_review);
         if (!t.text) {
           unit.status = "blank";

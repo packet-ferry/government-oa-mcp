@@ -18,6 +18,8 @@ export interface OcrImageResult {
   ink_ratio?: number;
   lines?: OcrLine[];
   params?: Record<string, unknown>;
+  /** 未被识别文字覆盖的墨迹块（已排除红色线条/印章与长表格线） */
+  uncovered?: { uncovered_ratio: number; regions: { box: [number, number, number, number]; ink: number; density: number }[] };
 }
 
 export interface PdfTextPage {

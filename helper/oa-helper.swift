@@ -77,6 +77,77 @@ func writePNG(_ image: CGImage, to path: String) throws {
     }
 }
 
+// MARK: - 未识别墨迹检测
+
+/// 深色、非红色像素（排除红色表格线与印章），去除长横/竖线（表格线），扣除已识别文字框后，
+/// 统计成块的剩余墨迹区域。用于发现整块漏识别（常见于手写批示）。
+func uncoveredInk(_ image: CGImage, boxes: [[Double]]) -> [String: Any] {
+    let W = 600, H = max(1, Int(Double(image.height) * 600.0 / Double(max(1, image.width))))
+    var px = [UInt8](repeating: 255, count: W * H * 4)
+    guard let ctx = CGContext(data: &px, width: W, height: H, bitsPerComponent: 8, bytesPerRow: W * 4,
+                              space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return [:] }
+    ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+    ctx.fill(CGRect(x: 0, y: 0, width: W, height: H))
+    ctx.draw(image, in: CGRect(x: 0, y: 0, width: W, height: H))
+    var dark = [Bool](repeating: false, count: W * H)
+    for i in 0..<(W * H) {
+        let r = Int(px[i * 4]), g = Int(px[i * 4 + 1]), b = Int(px[i * 4 + 2])
+        let lum = (r * 299 + g * 587 + b * 114) / 1000
+        let reddish = r - max(g, b) > 50
+        dark[i] = lum < 150 && !reddish
+    }
+    // 位图内存第 0 行即图像顶部（与 Vision 归一化框转换后的左上角原点一致）
+    func at(_ x: Int, _ y: Int) -> Int { y * W + x }
+    // 去除长横线、长竖线
+    var keep = dark
+    let hMin = Int(Double(W) * 0.12), vMin = Int(Double(H) * 0.08)
+    for y in 0..<H {
+        var x = 0
+        while x < W {
+            if dark[at(x, y)] { var e = x; while e < W && dark[at(e, y)] { e += 1 }; if e - x >= hMin { for k in x..<e { keep[at(k, y)] = false } }; x = e } else { x += 1 }
+        }
+    }
+    for x in 0..<W {
+        var y = 0
+        while y < H {
+            if dark[at(x, y)] { var e = y; while e < H && dark[at(x, e)] { e += 1 }; if e - y >= vMin { for k in y..<e { keep[at(x, k)] = false } }; y = e } else { y += 1 }
+        }
+    }
+    // 扣除已识别文字框（外扩一点）
+    for b in boxes where b.count == 4 {
+        let x0 = max(0, Int((b[0] - 0.01) * Double(W))), x1 = min(W, Int((b[0] + b[2] + 0.01) * Double(W)))
+        let y0 = max(0, Int((b[1] - 0.008) * Double(H))), y1 = min(H, Int((b[1] + b[3] + 0.008) * Double(H)))
+        if x0 >= x1 || y0 >= y1 { continue }
+        for y in y0..<y1 { for x in x0..<x1 { keep[at(x, y)] = false } }
+    }
+    // 12px 网格聚合 → 连通块
+    let C = 12, GW = (W + C - 1) / C, GH = (H + C - 1) / C
+    var cell = [Int](repeating: 0, count: GW * GH)
+    var total = 0
+    for y in 0..<H { for x in 0..<W where keep[at(x, y)] { cell[(y / C) * GW + x / C] += 1; total += 1 } }
+    var seen = [Bool](repeating: false, count: GW * GH)
+    var regions: [[String: Any]] = []
+    for i in 0..<(GW * GH) where cell[i] >= 6 && !seen[i] {
+        var stack = [i]; seen[i] = true
+        var minX = GW, minY = GH, maxX = 0, maxY = 0, ink = 0
+        while let c = stack.popLast() {
+            let cx = c % GW, cy = c / GW
+            minX = min(minX, cx); maxX = max(maxX, cx); minY = min(minY, cy); maxY = max(maxY, cy); ink += cell[c]
+            for (dx, dy) in [(1,0),(-1,0),(0,1),(0,-1),(1,1),(-1,-1),(1,-1),(-1,1)] {
+                let nx = cx + dx, ny = cy + dy
+                if nx < 0 || ny < 0 || nx >= GW || ny >= GH { continue }
+                let n = ny * GW + nx
+                if !seen[n] && cell[n] >= 6 { seen[n] = true; stack.append(n) }
+            }
+        }
+        if ink >= 40 {
+            let areaPx = Double((maxX - minX + 1) * C * (maxY - minY + 1) * C)
+            regions.append(["density": Double(ink) / areaPx, "box": [Double(minX * C) / Double(W), Double(minY * C) / Double(H), Double((maxX - minX + 1) * C) / Double(W), Double((maxY - minY + 1) * C) / Double(H)], "ink": ink])
+        }
+    }
+    return ["uncovered_ratio": Double(total) / Double(W * H), "regions": regions]
+}
+
 // MARK: - OCR
 
 func ocrImage(_ path: String, languages: [String], correction: Bool) -> [String: Any] {
@@ -104,6 +175,7 @@ func ocrImage(_ path: String, languages: [String], correction: Bool) -> [String:
         return [
             "path": path, "ok": true, "width": image.width, "height": image.height,
             "ink_ratio": inkRatio(image), "lines": lines,
+            "uncovered": uncoveredInk(image, boxes: lines.compactMap { ($0["box"] as? [CGFloat])?.map { Double($0) } }),
             "params": ["level": "accurate", "languages": languages, "language_correction": correction,
                        "revision": request.revision],
         ]

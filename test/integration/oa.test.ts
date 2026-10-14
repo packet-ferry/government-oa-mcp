@@ -43,6 +43,7 @@ function makeConfig(dataDir: string): Config {
   c.submission.review_open_browser = false;
   c.submission.verify_timeout_ms = 6_000;
   c.submission.not_submitted_min_age_ms = 0;
+  c.submission.post_click_observe_ms = 2_500;
   c.submission.auto_submit_after_approval = false; // 多数用例显式调用 submit_opinion；自动提交单独测试
   return c;
 }

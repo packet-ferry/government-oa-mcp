@@ -209,7 +209,7 @@ export async function extractDocx(ctx: ExtractContext): Promise<ExtractionResult
           return;
         }
         const t = ocrResultToText(r, ctx.reviewThreshold);
-        if (!t.text) return;
+        if (!t.text && !t.handwriting_suspect) return;
         units.push({
           id,
           kind: "paragraph",
@@ -219,6 +219,7 @@ export async function extractDocx(ctx: ExtractContext): Promise<ExtractionResult
           engine_confidence: { mean: t.mean, min: t.min },
           image: path.basename(imgFiles[i]!),
           ...(t.needs_review.length ? { needs_review: t.needs_review } : {}),
+          ...(t.handwriting_suspect ? { handwriting_suspect: true } : {}),
         });
       });
     }

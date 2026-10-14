@@ -61,4 +61,29 @@ let img = textImage(p2)
 let dest = CGImageDestinationCreateWithURL(URL(fileURLWithPath: outDir).appendingPathComponent("scan.png") as CFURL, "public.png" as CFString, 1, nil)!
 CGImageDestinationAddImage(dest, img, nil)
 CGImageDestinationFinalize(dest)
+// handwriting.png：印刷文字 + 手写般的涂画笔迹（Vision 识别不出，用于触发“疑似手写”）
+do {
+    let w = Int(A4.width * 2), h = Int(A4.height * 2)
+    let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                        space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+    ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+    ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+    ctx.scaleBy(x: 2, y: 2)
+    drawText(ctx, ["测试市人民政府文件处理专用单", "来文标题：关于开展物业服务检查的请示", "领导批示："])
+    ctx.setStrokeColor(CGColor(red: 0.05, green: 0.05, blue: 0.1, alpha: 1))
+    ctx.setLineWidth(3.2)
+    ctx.setLineCap(.round)
+    var seed: UInt64 = 42
+    func rnd() -> CGFloat { seed = seed &* 6364136223846793005 &+ 1442695040888963407; return CGFloat(seed >> 33) / CGFloat(UInt32.max) }
+    for k in 0..<5 {
+        let bx: CGFloat = 140 + CGFloat(k) * 70, by: CGFloat = 520
+        ctx.move(to: CGPoint(x: bx, y: by))
+        for _ in 0..<7 { ctx.addCurve(to: CGPoint(x: bx + rnd() * 55, y: by - 30 + rnd() * 60), control1: CGPoint(x: bx + rnd() * 60, y: by + rnd() * 50 - 25), control2: CGPoint(x: bx + rnd() * 60, y: by + rnd() * 50 - 25)) }
+        ctx.strokePath()
+    }
+    let img = ctx.makeImage()!
+    let d = CGImageDestinationCreateWithURL(URL(fileURLWithPath: outDir).appendingPathComponent("handwriting.png") as CFURL, "public.png" as CFString, 1, nil)!
+    CGImageDestinationAddImage(d, img, nil)
+    CGImageDestinationFinalize(d)
+}
 print("fixtures written to \(outDir)")

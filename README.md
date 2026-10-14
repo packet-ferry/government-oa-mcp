@@ -139,6 +139,18 @@ npm run cache:clear -- --all
   手动清理只删技术缓存（原文件、提取结果、页图），保留提交记录和审计。默认**不做**历史公文归档或记忆。
 - 卸载：从客户端配置中删除 `government-oa` 一项，然后删除 `/Users/majun/oa` 目录。服务不会在其他位置写文件。
 
+### 手写识别（PaddleOCR，可选）
+
+Vision 对手写批示常整块漏识别或识别成乱码。服务对“疑似手写”的页（Vision 有置信分值 ≤0.35 的行，或页面有成块未被识别的墨迹——已排除红色表格线、印章、长表格线和条形码等密实图形）自动交给本机 PaddleOCR（PP-OCRv6_medium，CPU 约 12 秒/页）复识别，其余页仍用 Vision。复识别结果替换正文，Vision 原文保留在 meta 中，并标记“需复核”：手写可能有错字、签名通常无法辨认，关键批示请用 `get_page_evidence` 看原图确认。
+
+部署（一次性，需联网下载约 130MB 模型；之后完全离线）：
+
+```bash
+bash /Users/majun/oa/ocr/setup.sh
+```
+
+PaddleOCR 以常驻子进程运行（首次调用时启动，模型只加载一次），只经 stdin/stdout 通信、不监听端口；未部署时自动跳过并在结果中提示。配置项 `ocr.paddle`（`enabled`、`max_pages_per_attachment` 等）。
+
 ### 查看器截图兜底
 
 原文件有失败/缺失页、无法本地解析，或旧版 DOC/WPS 本地转换无法证明完整时，`read_attachment` 会自动在 OA 的附件查看器中逐页处理：数科 reader（OFD/PDF）截图后离线 OCR；WPS 预览（Word/WPS/Excel 类）直接读取页面 SVG 文字层，截图作页图证据。只替换失败页，结果标注来源和“需复核”。参数 `viewer_fallback`：`auto`（默认）/`force`（全部页走截图，用于对照，不覆盖文字层缓存）/`never`。

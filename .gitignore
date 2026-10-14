@@ -6,3 +6,5 @@ helper/bin/
 test/fixtures/make-fixtures
 config.json
 agent.py
+ocr/.venv/
+ocr/models/

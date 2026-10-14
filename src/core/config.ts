@@ -54,6 +54,16 @@ export const ConfigSchema = z.object({
     languages: z.array(z.string()),
     language_correction: z.boolean(),
     review_confidence_threshold: z.number().min(0).max(1),
+    paddle: z.object({
+      enabled: z.boolean(),
+      python: z.string(),
+      script: z.string(),
+      models_dir: z.string(),
+      startup_timeout_ms: z.number().int().positive(),
+      request_timeout_ms: z.number().int().positive(),
+      /** 单个附件最多送 PaddleOCR 复识别的页数（CPU 约 12 秒/页） */
+      max_pages_per_attachment: z.number().int().nonnegative(),
+    }),
   }),
   lease: z.object({
     ttl_ms: z.number().int().positive(),
@@ -118,6 +128,15 @@ export function defaultConfig(): Config {
       languages: ["zh-Hans", "en-US"],
       language_correction: true,
       review_confidence_threshold: 0.5,
+      paddle: {
+        enabled: true,
+        python: path.join(PROJECT_ROOT, "ocr", ".venv", "bin", "python"),
+        script: path.join(PROJECT_ROOT, "ocr", "paddle_worker.py"),
+        models_dir: path.join(PROJECT_ROOT, "ocr", "models", "official_models"),
+        startup_timeout_ms: 120_000,
+        request_timeout_ms: 180_000,
+        max_pages_per_attachment: 20,
+      },
     },
     lease: { ttl_ms: 15_000, wait_ms: 15_000 },
     submission: {

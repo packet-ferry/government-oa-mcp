@@ -22,6 +22,8 @@ export interface Unit {
   /** 本次 job 内生成的页图（相对 job 目录），只来自 manifest */
   image?: string;
   table_suspected?: boolean;
+  /** 疑似手写（触发 PaddleOCR 复识别） */
+  handwriting_suspect?: boolean;
 }
 
 export interface ExtractionResult {
