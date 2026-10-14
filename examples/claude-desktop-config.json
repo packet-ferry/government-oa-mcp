@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "government-oa": {
+      "command": "/opt/homebrew/bin/node",
+      "args": ["--disable-warning=ExperimentalWarning", "/Users/majun/oa/dist/src/index.js"],
+      "env": { "OA_MCP_CONFIG": "/Users/majun/oa/config.json" }
+    }
+  }
+}

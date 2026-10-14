@@ -1,0 +1,35 @@
+{
+  "name": "government-oa-mcp",
+  "version": "0.1.0",
+  "private": true,
+  "description": "单一泛微政务 OA 的本地 MCP 服务",
+  "type": "module",
+  "main": "dist/src/index.js",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "build:helper": "bash helper/build.sh",
+    "start": "node --disable-warning=ExperimentalWarning dist/src/index.js",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "cache:clear": "node --disable-warning=ExperimentalWarning dist/src/cli/cache-clear.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.1",
+    "fast-xml-parser": "5.11.2",
+    "playwright-core": "1.62.1",
+    "ws": "8.22.0",
+    "yauzl": "3.4.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@rolldown/binding-darwin-arm64": "1.2.13",
+    "@types/node": "26.6.5",
+    "@types/ws": "8.18.2",
+    "@types/yauzl": "3.4.0",
+    "typescript": "7.0.2",
+    "vitest": "5.0.4"
+  }
+}

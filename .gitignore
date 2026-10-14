@@ -1,0 +1,8 @@
+node_modules/
+dist/
+data/
+helper/bin/
+*.log
+test/fixtures/make-fixtures
+config.json
+agent.py
