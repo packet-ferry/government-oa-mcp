@@ -9,6 +9,11 @@ describe("ecology 解析", () => {
     expect(parseBadge(null)).toEqual({ exact: null, text: null });
   });
 
+  it("中文引号等命名/数字实体完整解码（现场：“回头看”存为 &ldquo;回头看&rdquo;）", () => {
+    expect(htmlToText("<p>开展&ldquo;回头看&rdquo;核查&mdash;&mdash;于&#8220;10月&#x201D;前&hellip;</p>")).toBe("开展\u201C回头看\u201D核查\u2014\u2014于\u201C10月\u201D前\u2026");
+    expect(htmlToText("&unknown; &amp;lt;")).toBe("&unknown; &lt;");
+  });
+
   it("意见 HTML 转文字，保留换行与实体", () => {
     expect(htmlToText("<p>同意。<br>请物业服务中心&nbsp;办理&amp;反馈</p>")).toBe("同意。\n请物业服务中心 办理&反馈");
   });

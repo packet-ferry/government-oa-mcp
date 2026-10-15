@@ -63,18 +63,33 @@ export interface ParsedOpinion {
   text: string;
 }
 
+/** OA 意见中常见的命名实体（2026-10-15 现场：中文引号存为 &ldquo; &rdquo;） */
+const NAMED_ENTITIES: Record<string, string> = {
+  nbsp: " ", amp: "&", lt: "<", gt: ">", quot: '"', apos: "'",
+  ldquo: "\u201C", rdquo: "\u201D", lsquo: "\u2018", rsquo: "\u2019",
+  mdash: "\u2014", ndash: "\u2013", hellip: "\u2026", middot: "\u00B7",
+  times: "\u00D7", divide: "\u00F7", yen: "\u00A5", deg: "\u00B0", plusmn: "\u00B1",
+  laquo: "\u00AB", raquo: "\u00BB", bull: "\u2022", permil: "\u2030", ensp: " ", emsp: " ", thinsp: " ",
+};
+
+export function decodeEntities(s: string): string {
+  return s.replace(/&(#x[0-9a-fA-F]+|#\d+|[a-zA-Z]+);/g, (m, e: string) => {
+    if (e[0] === "#") {
+      const code = e[1] === "x" || e[1] === "X" ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
+      return Number.isFinite(code) && code > 0 && code < 0x110000 ? String.fromCodePoint(code) : m;
+    }
+    return NAMED_ENTITIES[e] ?? NAMED_ENTITIES[e.toLowerCase()] ?? m;
+  });
+}
+
 export function htmlToText(html: unknown): string {
   if (typeof html !== "string") return "";
-  return html
+  const text = html
     .replace(/<br\s*\/?>/gi, "\n")
     .replace(/<\/(p|div|li)>/gi, "\n")
-    .replace(/<[^>]+>/g, "")
-    .replace(/&nbsp;/g, " ")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&amp;/g, "&")
+    .replace(/<[^>]+>/g, "");
+  return decodeEntities(text)
+    .replace(/\u00a0/g, " ")
     .replace(/[ \t]+\n/g, "\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
