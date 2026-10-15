@@ -10,6 +10,7 @@ import { OaError } from "../core/errors.js";
 import type { Helper } from "../core/helper.js";
 import { log } from "../core/log.js";
 import type { SubmissionService } from "../submit/service.js";
+import type { LoginService, LoginStep } from "../oa/login.js";
 
 interface ReviewSession {
   previewId: string;
@@ -36,6 +37,8 @@ export class ReviewServer {
   private server: http.Server | undefined;
   private port = 0;
   private sessions = new Map<string, ReviewSession>();
+  private loginSessions = new Map<string, { linkKey: string; linkUsed: boolean; cookie: string | null; csrf: string; expiresAt: number; busy: boolean; last: LoginStep | null; attempts: number }>();
+  login: LoginService | undefined;
 
   constructor(
     private readonly config: Config,
@@ -101,14 +104,103 @@ export class ReviewServer {
     res.end(page(body));
   }
 
-  private cookieOf(req: http.IncomingMessage): string | null {
-    const m = /(?:^|;\s*)oa_review=([A-Za-z0-9_-]+)/.exec(req.headers.cookie ?? "");
+  private cookieOf(req: http.IncomingMessage, name = "oa_review"): string | null {
+    const m = new RegExp(`(?:^|;\\s*)${name}=([A-Za-z0-9_-]+)`).exec(req.headers.cookie ?? "");
     return m ? m[1]! : null;
+  }
+
+  /** 最近一次登录会话的状态（供调用方轮询，不含任何凭据） */
+  loginStatus(): LoginStep | null {
+    let latest: LoginStep | null = null;
+    for (const s of this.loginSessions.values()) if (s.last) latest = s.last;
+    return latest;
+  }
+
+  /** 开启一次登录确认会话（一次性链接）。登录本身要等用户在页面上点击并通过系统认证后才执行。 */
+  async openLogin(): Promise<{ url: string; expires_at: string; opened_in_browser: boolean }> {
+    if (!this.login) throw new OaError("CONFIG_INVALID", "登录功能未启用");
+    await this.start();
+    const sid = `lg_${randomBytes(8).toString("hex")}`;
+    const linkKey = randomBytes(24).toString("base64url");
+    const expiresAt = Date.now() + 15 * 60_000;
+    this.loginSessions.set(sid, { linkKey, linkUsed: false, cookie: null, csrf: randomBytes(24).toString("base64url"), expiresAt, busy: false, last: null, attempts: 0 });
+    const url = `${this.origin()}/l/${sid}?k=${linkKey}`;
+    let opened = false;
+    if (this.config.submission.review_open_browser && process.platform === "darwin") {
+      opened = await new Promise((resolve) => execFile("/usr/bin/open", [url], (err) => resolve(!err)));
+    }
+    return { url, expires_at: new Date(expiresAt).toISOString(), opened_in_browser: opened };
+  }
+
+  private renderLogin(sid: string, s: { csrf: string; last: LoginStep | null; busy: boolean }): string {
+    const label: Record<string, string> = { start: "登录 OA", sendotp: "发送动态密码到手机", otp: "提交动态密码", cancel: "取消" };
+    const form = (action: string, inner: string, cls = "") => `<form method="post" action="/l/${sid}/${action}"><input type="hidden" name="csrf" value="${esc(s.csrf)}">${inner}<button type="submit" class="${cls}">${label[action]}</button></form>`;
+    const last = s.last;
+    if (last?.state === "logged_in") return `<h1>已登录 OA</h1><p>${esc(last.message)}${last.account?.name ? `（${esc(last.account.name)}）` : ""}。可以关闭此页，回到智能体继续。</p>`;
+    if (last?.state === "otp_required")
+      return last.otp_sent
+        ? `<h1>输入手机动态密码</h1><p>${esc(last.message)}。请输入手机收到的动态密码：</p>${form("otp", '<p><input name="otp" inputmode="numeric" autocomplete="one-time-code" maxlength="10" required style="font-size:20px;padding:6px;width:10em"></p>')}<p class="meta">没收到？可以重新发送：</p>${form("sendotp", "", "secondary")}${form("cancel", "", "secondary")}`
+        : `<h1>需要手机动态密码</h1><p>${esc(last.message)}。点击下方按钮，OA 会向你的手机发送动态密码：</p>${form("sendotp", "")}${form("cancel", "", "secondary")}`;
+    const failed = last?.state === "failed" ? `<p class="warn">上次结果：${esc(last.message)}</p>` : "";
+    return `<h1>登录 OA</h1>${failed}<p>点击下方按钮后，系统会要求 Touch ID（或登录密码）确认；确认后服务在虚拟机 Chrome 中打开 OA 登录页，由 Chrome 自动填充已保存的账号密码并提交。随后 OA 会向手机发送动态密码，请在本页输入。</p>${form("start", "")}`;
+  }
+
+  private async handleLogin(req: http.IncomingMessage, res: http.ServerResponse, sid: string, action: string | undefined, url: URL): Promise<void> {
+    const s = this.loginSessions.get(sid);
+    if (!s || s.expiresAt < Date.now()) return this.send(res, 410, "<p>登录链接已失效，请让智能体重新调用 request_login。</p>");
+    if (req.method === "GET" && !action) {
+      const k = url.searchParams.get("k");
+      if (k) {
+        if (s.linkUsed || !safeEq(k, s.linkKey)) return this.send(res, 403, "<p>一次性链接已使用或无效。</p>");
+        s.linkUsed = true;
+        s.cookie = randomBytes(24).toString("base64url");
+        res.writeHead(303, { Location: `/l/${sid}`, "Set-Cookie": `oa_login=${s.cookie}; HttpOnly; SameSite=Strict; Path=/l/`, "Cache-Control": "no-store" });
+        res.end();
+        return;
+      }
+      if (!s.cookie || this.cookieOf(req, "oa_login") !== s.cookie) return this.send(res, 403, "<p>会话无效：请使用智能体给出的一次性链接打开。</p>");
+      return this.send(res, 200, this.renderLogin(sid, s));
+    }
+    if (req.method !== "POST" || !action) return this.send(res, 405, "<p>方法不允许</p>");
+    if (req.headers.origin !== this.origin()) return this.send(res, 403, "<p>来源校验失败</p>");
+    if (!s.cookie || this.cookieOf(req, "oa_login") !== s.cookie) return this.send(res, 403, "<p>会话无效</p>");
+    const form = new URLSearchParams(await readBody(req, 8 * 1024));
+    if (!safeEq(form.get("csrf") ?? "", s.csrf)) return this.send(res, 403, "<p>CSRF 校验失败</p>");
+    if (s.busy) return this.send(res, 409, "<p>正在处理，请稍候刷新。</p>");
+    s.busy = true;
+    try {
+      if (action === "/cancel") {
+        await this.login!.cancel();
+        s.last = { state: "failed", message: "已取消" };
+      } else if (action === "/start") {
+        if (++s.attempts > 3) {
+          s.last = { state: "failed", message: "本链接登录尝试次数过多，请让智能体重新调用 request_login" };
+        } else {
+          const ok = await this.humanConfirm("登录 OA");
+          s.last = ok.ok ? await this.login!.start() : { state: "failed", message: `系统认证未通过：${ok.message ?? ""}` };
+        }
+      } else if (action === "/sendotp") {
+        if (s.last?.state !== "otp_required") s.last = { state: "failed", message: "当前不需要动态密码，请重新开始" };
+        else s.last = await this.login!.sendOtp();
+      } else if (action === "/otp") {
+        if (s.last?.state !== "otp_required") s.last = { state: "failed", message: "当前不需要动态密码，请重新开始" };
+        else s.last = await this.login!.submitOtp((form.get("otp") ?? "").trim());
+      }
+    } catch (e) {
+      s.last = { state: "failed", message: e instanceof Error ? e.message.slice(0, 160) : String(e) };
+    } finally {
+      s.busy = false;
+    }
+    log.info("login step", { state: s.last?.state });
+    res.writeHead(303, { Location: `/l/${sid}`, "Cache-Control": "no-store" });
+    res.end();
   }
 
   private async handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     if (req.headers.host !== `127.0.0.1:${this.port}`) return this.send(res, 400, "<p>Host 不允许</p>");
     const url = new URL(req.url ?? "/", this.origin());
+    const lm = /^\/l\/(lg_[0-9a-f]{16})(\/start|\/sendotp|\/otp|\/cancel)?$/.exec(url.pathname);
+    if (lm) return this.handleLogin(req, res, lm[1]!, lm[2], url);
     const m = /^\/r\/([^/]+)(\/approve|\/reject|\/status)?$/.exec(url.pathname);
     if (!m) return this.send(res, 404, "<p>未找到</p>");
     const previewId = decodeURIComponent(m[1]!);

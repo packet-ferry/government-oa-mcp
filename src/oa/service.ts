@@ -423,7 +423,10 @@ export class OaService implements SubmissionDriver {
       return null;
     }
     const acc = fromForm ?? probed;
-    if (acc) this.account = acc;
+    if (acc) {
+      this.account = acc;
+      this.store.db.prepare("INSERT INTO meta(key, value) VALUES ('last_account_id', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(acc.id);
+    }
     return acc;
   }
 
@@ -451,13 +454,24 @@ export class OaService implements SubmissionDriver {
       const { page, targetId } = await this.session.newOwnedPage("health", null);
       try {
         await this.navigate(page, portalUrl(this.config));
-        const deadline = Date.now() + Math.min(this.config.oa.navigation_timeout_ms, 15_000);
+        // 等页面渲染（最多 4 秒）；仍不确定时交给下面的用户接口判断
+        const deadline = Date.now() + Math.min(this.config.oa.navigation_timeout_ms, 4_000);
         let probe = await this.loginState(page);
         while (classifyLogin(probe, this.config) === "unknown" && Date.now() < deadline) {
           await page.waitForTimeout(500);
           probe = await this.loginState(page);
         }
-        const state = classifyLogin(probe, this.config);
+        let state = classifyLogin(probe, this.config);
+        // 以 OA 用户接口为准：只要页面不是明确的登录页，就用接口判断是否已登录（页面可能为空或内容很少）
+        if (state !== "login_required") {
+          const hasUser = await withTimeout(
+            page.evaluate(() => fetch("/api/ecode/sync", { credentials: "include" }).then((r) => r.json()).then((d) => !!(d && d._data && d._data._user && d._data._user.id)).catch(() => null)),
+            5_000,
+            () => new OaError("PAGE_UNRESPONSIVE", "登录状态接口超时"),
+          ).catch(() => null);
+          if (hasUser === true) state = "logged_in";
+          else if (hasUser === false) state = "login_required";
+        }
         if (state === "logged_in") {
           const acc = await this.probeAccount(page);
           if (acc) this.account = acc;

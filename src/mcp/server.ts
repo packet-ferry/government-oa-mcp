@@ -69,6 +69,28 @@ export function buildServer(app: App): McpServer {
   );
 
   server.registerTool(
+    "request_login",
+    {
+      title: "请求登录 OA",
+      description:
+        "OA 登录失效时调用：若已登录直接返回；否则打开本机登录确认页。用户在页面上点击“登录 OA”并通过 Touch ID/系统密码后，服务才打开 OA 登录页（账号密码由 Chrome 已保存的密码自动填充）并提交，随后用户在该页输入手机动态密码。你拿不到也不应索要任何密码或动态密码。完成后用 check_connection 确认。",
+      inputSchema: {},
+      outputSchema: z.looseObject({ already_logged_in: z.boolean(), instructions: z.string() }),
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+    },
+    () =>
+      guard(async () => {
+        const r = await app.requestLogin();
+        return ok({
+          ...r,
+          instructions: r.already_logged_in
+            ? "OA 已处于登录状态。"
+            : "已打开本机登录确认页。请用户点击“登录 OA”，完成 Touch ID/密码验证，并在页面中输入手机收到的动态密码。完成后调用 check_connection 确认。不要向用户索要密码或动态密码。",
+        });
+      }),
+  );
+
+  server.registerTool(
     "get_processing_context",
     {
       title: "获取处理背景",
@@ -130,7 +152,7 @@ export function buildServer(app: App): McpServer {
       guard(async () => {
         const r = await app.readDocument(args);
         const { form_text, ...meta } = r;
-        return ok({ ...meta, form_text_chars: form_text.length }, form_text ? `【表单原文（截取 ${form_text.length} 字）】\n${form_text}` : undefined);
+        return ok({ ...meta, form_text_chars: form_text.length, form_text });
       }),
   );
 
@@ -171,8 +193,8 @@ export function buildServer(app: App): McpServer {
     (args) =>
       guard(async () => {
         const r = await app.readAttachment(args);
-        const { text, ...meta } = r;
-        return ok(app.config.output.text_in_structured ? r : meta, text);
+        // 客户端在有 outputSchema 时只展示 structuredContent，正文必须放在结构化结果里
+        return ok(r);
       }),
   );
 

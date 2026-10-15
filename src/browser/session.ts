@@ -105,11 +105,12 @@ export class BrowserSession {
    * 只关闭服务登记的页：本进程创建的，或创建它的进程已不存在的；dirty（可能有未提交修改）的页不关。
    * 浏览器中已不存在的登记会被清除。用户自己的页从不触碰。
    */
-  async closeOwned(filter: { requestId?: string } = {}): Promise<{ closed: string[]; kept: { target_id: string; reason: string }[] }> {
+  async closeOwned(filter: { requestId?: string; purpose?: string } = {}): Promise<{ closed: string[]; kept: { target_id: string; reason: string }[] }> {
     const closed: string[] = [];
     const kept: { target_id: string; reason: string }[] = [];
     for (const row of this.ownedTargets()) {
       if (filter.requestId && row.request_id !== filter.requestId) continue;
+      if (filter.purpose && row.purpose !== filter.purpose) continue;
       if (row.owner_pid !== process.pid && pidAlive(row.owner_pid)) {
         kept.push({ target_id: row.target_id, reason: "由另一个运行中的服务进程创建" });
         continue;

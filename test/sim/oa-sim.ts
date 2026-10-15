@@ -102,8 +102,43 @@ export class OaSim {
     res.end(JSON.stringify(obj));
   }
 
+  /** 模拟登录：账号密码 → 短信动态密码 → 登录。prefill 模拟浏览器已保存密码的自动填充 */
+  credentials = { loginid: "fujuzhang", password: "S3cret-pass!" };
+  prefill: { loginid: string; password: string } | null = { loginid: "fujuzhang", password: "S3cret-pass!" };
+  otpCode = "246810";
+  otpRequired = true;
+  loginAttempts = 0;
+  otpSent = 0;
+
   private loginPage(res: http.ServerResponse): void {
-    this.html(res, `<div class="login"><input name="loginid"><input type="password" name="userpassword"><button>登 录</button></div>`);
+    this.html(
+      res,
+      `<div class="login"><div class="tabs"><span>账号登录</span><span>Ukey登录</span></div>
+      <div id="form"><label>登录名</label><input type="text" id="loginid" name="loginid" value="${esc(this.prefill?.loginid ?? "")}"><label>登录密码</label><input type="password" id="userpassword" name="userpassword" value="${esc(this.prefill?.password ?? "")}">
+      <button type="button" id="btn">登 录</button></div><div id="msg"></div></div>
+      <script>
+      const msg = (t) => { const m = document.getElementById('msg'); m.className = 'ant-message'; m.innerText = t; };
+      document.getElementById('btn').onclick = async () => {
+        const r = await fetch('/sim/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ loginid: document.getElementById('loginid').value, password: document.getElementById('userpassword').value }) }).then(r => r.json());
+        if (r.error) return msg(r.error);
+        if (r.otp) {
+          // 与泛微 E9 一致：同一表单出现 #dynamicPassword 与“获取动态密码”，填好后再次点击“登 录”
+          if (!document.getElementById('dynamicPassword')) {
+            const d = document.createElement('div');
+            d.innerHTML = '<label>动态密码</label><input type="password" id="dynamicPassword" name="dynamicPassword"><span class="e9login-form-dynamic-text">获取动态密码</span>';
+            document.getElementById('form').insertBefore(d, document.getElementById('btn'));
+            d.querySelector('.e9login-form-dynamic-text').onclick = async (ev) => { await fetch('/sim/sendotp', { method: 'POST' }); ev.target.innerText = '60秒后重新获取'; };
+            return;
+          }
+          const o = await fetch('/sim/otp', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: document.getElementById('dynamicPassword').value }) }).then(r => r.json());
+          if (o.error) return msg(o.error);
+          location.reload();
+          return;
+        }
+        location.reload();
+      };
+      </script>`,
+    );
   }
 
   private pending(): SimDoc[] {
@@ -168,7 +203,7 @@ export class OaSim {
     }
     if (p === "/api/ecode/sync") {
       if (!this.loggedIn) return this.json(res, { status: false }, 401);
-      return this.json(res, { _data: { _user: { id: this.user.id, lastName: this.user.name, loginId: "sim" } }, status: true });
+      return this.json(res, { _data: { _user: { id: this.user.id, lastName: this.user.name, loginId: this.credentials.loginid } }, status: true });
     }
     if (p === "/workflow/request/ViewRequestForwardSPA.jsp") {
       res.writeHead(302, { Location: `/spa/workflow/static4form/index.html?_rdm=1#/main/workflow/req?requestid=${url.searchParams.get("requestid")}` });
@@ -279,6 +314,27 @@ export class OaSim {
         return void res.end(a.data);
       }
       return this.html(res, "not found", 404);
+    }
+    if (p === "/sim/login" && req.method === "POST") {
+      this.loginAttempts++;
+      const { loginid, password } = JSON.parse(body) as { loginid: string; password: string };
+      if (loginid !== this.credentials.loginid || password !== this.credentials.password) return this.json(res, { error: "用户名或密码错误" });
+      if (!this.otpRequired) {
+        this.loggedIn = true;
+        return this.json(res, { ok: true });
+      }
+      return this.json(res, { otp: true });
+    }
+    if (p === "/sim/sendotp" && req.method === "POST") {
+      this.otpSent++;
+      return this.json(res, { ok: true });
+    }
+    if (p === "/sim/otp" && req.method === "POST") {
+      const { code } = JSON.parse(body) as { code: string };
+      if (this.otpSent === 0) return this.json(res, { error: "请先获取动态密码" });
+      if (code !== this.otpCode) return this.json(res, { error: "动态密码不正确" });
+      this.loggedIn = true;
+      return this.json(res, { ok: true });
     }
     if (p === "/sim/approve" && req.method === "POST") {
       const { requestid, opinion } = JSON.parse(body) as { requestid: string; opinion: string };

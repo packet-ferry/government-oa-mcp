@@ -12,6 +12,7 @@ import { indexView, isIndexCursor, readSlice, searchUnits, selectUnits, totalCha
 import { ExtractionService } from "./extract/service.js";
 import type { ExtractionResult } from "./extract/types.js";
 import { OaService, validateRequestId } from "./oa/service.js";
+import { LoginService } from "./oa/login.js";
 import { ReviewServer } from "./review/server.js";
 import { Store } from "./store/db.js";
 import { BrowserLease } from "./store/lease.js";
@@ -35,6 +36,7 @@ export class App {
   readonly oa: OaService;
   readonly submissions: SubmissionService;
   readonly review: ReviewServer;
+  readonly login: LoginService;
 
   constructor(deps: AppDeps = {}) {
     this.config = deps.config ?? loadConfig();
@@ -48,6 +50,8 @@ export class App {
     this.oa = new OaService(this.config, this.store, this.session, this.lease);
     this.submissions = new SubmissionService(this.store, this.config, deps.driver ?? this.oa);
     this.review = new ReviewServer(this.config, this.submissions, this.helper);
+    this.login = new LoginService(this.config, this.store, this.session, this.lease);
+    this.review.login = this.login;
     try {
       const pr = prune(this.store, { retentionDays: this.config.cache.retention_days, maxBytes: this.config.cache.max_bytes });
       if (pr.removed_jobs || pr.removed_blobs) log.info("cache pruned", { ...pr });
@@ -315,6 +319,13 @@ export class App {
   prepareSubmission(items: PrepareItem[]) {
     for (const i of items) validateRequestId(i.request_id);
     return this.submissions.prepare(items);
+  }
+
+  /** 登录：已登录则直接返回；否则打开本机登录确认页（用户点击 + 系统认证后才会填写凭据）。 */
+  async requestLogin(): Promise<{ already_logged_in: boolean; url?: string; expires_at?: string; opened_in_browser?: boolean }> {
+    const fresh = await this.oa.freshLoginCheck().catch(() => null);
+    if (fresh?.state === "logged_in") return { already_logged_in: true };
+    return { already_logged_in: false, ...(await this.review.openLogin()) };
   }
 
   requestApproval(previewId: string) {

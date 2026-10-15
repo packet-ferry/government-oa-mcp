@@ -112,7 +112,28 @@ export async function rawHealth(config: Config, opts: { preferTargetIds?: string
       report.overall = "degraded";
       return { report, wsUrl };
     }
-    const login = classifyLogin(probe, config);
+    let login = classifyLogin(probe, config);
+    // 页面内容尚少无法判断时，以 OA 用户接口为准（只读）
+    if (login === "unknown") {
+      try {
+        const { sessionId } = await cdp.send<{ sessionId: string }>("Target.attachToTarget", { targetId: target.targetId, flatten: true }, config.cdp.rpc_timeout_ms);
+        try {
+          const res = await cdp.send<{ result: { value?: boolean | null } }>(
+            "Runtime.evaluate",
+            { expression: "fetch('/api/ecode/sync',{credentials:'include'}).then(r=>r.json()).then(d=>!!(d&&d._data&&d._data._user&&d._data._user.id)).catch(()=>null)", returnByValue: true, awaitPromise: true, timeout: config.cdp.rpc_timeout_ms },
+            config.cdp.rpc_timeout_ms,
+            sessionId,
+            "PAGE_UNRESPONSIVE",
+          );
+          if (res.result?.value === true) login = "logged_in";
+          else if (res.result?.value === false) login = "login_required";
+        } finally {
+          await cdp.send("Target.detachFromTarget", { sessionId }, 2_000).catch(() => undefined);
+        }
+      } catch {
+        /* 保持 unknown */
+      }
+    }
     report.login = { state: login, page_path: probe.path };
     layers.push({ name: "login", ok: login === "logged_in", ms: 0, ...(login === "logged_in" ? {} : { code: "LOGIN_REQUIRED" as ErrorCode }), detail: { path: probe.path, has_password_input: probe.hasPassword } });
     if (login !== "logged_in") {

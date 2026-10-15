@@ -21,7 +21,8 @@ export const LOGIN_PROBE_JS = `(() => {
 export function classifyLogin(p: LoginProbe, _config: Config): "logged_in" | "login_required" | "unknown" {
   const loginPath = /login/i.test(p.path) || /login/i.test(p.hash);
   if (p.hasPassword || loginPath) return "login_required";
-  if (p.readyState !== "complete" && p.bodyChars < 50) return "unknown";
+  // SPA 刚加载时页面为空、登录框尚未渲染：不能据此判为已登录（2026-10-15 现场发现）
+  if (p.bodyChars < 50) return "unknown";
   return "logged_in";
 }
 
