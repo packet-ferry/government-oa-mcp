@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- 批阅工作台常驻服务：复制到 ~/Library/LaunchAgents/ 后 chmod 600（含 API Key），再 launchctl load。 -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.government-oa.web</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/opt/homebrew/bin/node</string>
+    <string>--disable-warning=ExperimentalWarning</string>
+    <string>/Users/majun/oa/dist/src/web/index.js</string>
+  </array>
+  <key>WorkingDirectory</key><string>/Users/majun/oa</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>OA_MCP_CONFIG</key><string>/Users/majun/oa/config.json</string>
+    <!-- 按所用模型填写其一，并与 config.json 的 llm.api_key_env 一致 -->
+    <key>ANTHROPIC_API_KEY</key><string>在此填写</string>
+  </dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>StandardErrorPath</key><string>/Users/majun/oa/data/logs/web-stderr.log</string>
+  <key>StandardOutPath</key><string>/Users/majun/oa/data/logs/web-stdout.log</string>
+</dict>
+</plist>

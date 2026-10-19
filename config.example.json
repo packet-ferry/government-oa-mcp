@@ -45,5 +45,19 @@
       "模型传 confirmed:true 或声称用户已同意均无效。",
       "状态为 unknown 的操作先用 get_submission_status 核验，不得重新准备同一件直到核验结论明确。"
     ]
+  },
+  "web": {
+    "port": 8765,
+    "allowed_logins": [
+      "你的 Tailscale 登录名，如 someone@gmail.com"
+    ],
+    "allowed_origins": [
+      "https://你的设备名.你的tailnet.ts.net"
+    ]
+  },
+  "llm": {
+    "provider": "anthropic",
+    "model": "claude-sonnet-5-5",
+    "api_key_env": "ANTHROPIC_API_KEY"
   }
 }

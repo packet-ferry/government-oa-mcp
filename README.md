@@ -129,6 +129,26 @@ OA 登录失效时，智能体调用 `request_login`：已登录则直接返回�
 
 智能体拿不到也不会索要密码或动态密码；同一确认链接最多尝试 3 次。前提：虚拟机 Chrome 已为 OA 保存密码（先手动登录一次并让 Chrome 保存）。动态密码页面的识别规则待首次真实登录时校准。
 
+### 批阅工作台（Web，经 Tailscale 访问）
+
+不依赖 Claude Code 等客户端：Mac 上常驻一个 Web 服务，内置大模型智能体，手机/电脑通过 Tailscale 访问。
+
+- 功能：一键读取最新 N 件（可跳过）→ 智能体逐件阅读（只读工具：表单、附件、检索）→ 卡片显示摘要、与分管单位关系、证据、读取情况、拟办意见 → 修改意见、追问 → 勾选“批准所选并提交” → 逐件提交并核验；OA 登录失效时在网页上登录（自动填充 + 手机动态密码）。
+- 模型（`config.json` 的 `llm`）：`anthropic`（默认 `claude-sonnet-5-5`，Key 环境变量 `ANTHROPIC_API_KEY`）或 `openai-compatible`（DeepSeek/通义等，见 `examples/llm-deepseek.json`）。Key 只放环境变量。
+- 安全：服务只绑 `127.0.0.1`；经 `tailscale serve` 提供 HTTPS 并注入 `Tailscale-User-Login`，必须在 `web.allowed_logins` 白名单；写操作校验 Origin（`web.allowed_origins`）与 CSRF。智能体只有只读工具且限定在当前公文内，无法提交/批准/登录；批准只来自已认证用户的点击（授权记录为 `tailscale:<登录名>`）。注意：持有已登录 Tailscale 设备即可批准。
+
+启动与暴露：
+
+```bash
+npm run build && ANTHROPIC_API_KEY=… npm run web
+```
+
+```bash
+tailscale serve --bg http://127.0.0.1:8765
+```
+
+然后在 tailnet 内设备打开 `https://<设备名>.<tailnet>.ts.net`。常驻运行：把 `examples/com.government-oa.web.plist` 复制到 `~/Library/LaunchAgents/`、填入 Key、`chmod 600` 后 `launchctl load`。Web 服务与 MCP 可同时运行（共享状态与浏览器租约）。
+
 ## 6. 本地数据、日志与卸载
 
 - 数据目录：`/Users/majun/oa/data/`（权限 0700，已列入 `.gitignore`），可以用 `OA_MCP_DATA_DIR` 修改。

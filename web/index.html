@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>公文批阅工作台</title>
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">公文批阅工作台</div>
+  <div class="who"><span id="user"></span> · <span id="model"></span></div>
+  <button id="btn-status" class="ghost" type="button">检查连接</button>
+</header>
+
+<section id="status-bar" class="status hidden"></section>
+
+<section id="login-panel" class="panel hidden">
+  <h2>登录 OA</h2>
+  <p id="login-msg" class="muted">OA 登录已失效。账号密码由虚拟机 Chrome 已保存的密码自动填充；动态密码会发到你的手机。</p>
+  <div class="row">
+    <button id="login-start" type="button">登录 OA</button>
+    <button id="login-send" type="button" class="hidden">发送动态密码到手机</button>
+  </div>
+  <form id="login-otp-form" class="row hidden">
+    <input id="login-otp" inputmode="numeric" autocomplete="one-time-code" maxlength="10" placeholder="手机动态密码">
+    <button type="submit">提交动态密码</button>
+  </form>
+  <button id="login-cancel" type="button" class="ghost hidden">取消</button>
+</section>
+
+<section class="panel controls">
+  <form id="batch-form" class="row wrap">
+    <label>读取最新 <input id="limit" type="number" min="1" max="30" value="10"> 件</label>
+    <input id="skip" placeholder="暂缓的 request ID（逗号分隔，可空）">
+    <button type="submit" id="btn-start">开始批阅</button>
+    <button type="button" id="btn-cancel" class="ghost hidden">取消批次</button>
+  </form>
+  <div class="row wrap small">
+    <label>历史批次 <select id="batch-select"></select></label>
+    <span id="batch-note" class="muted"></span>
+  </div>
+</section>
+
+<main class="layout">
+  <section id="cards" class="cards"></section>
+  <aside id="detail" class="detail hidden"></aside>
+</main>
+
+<footer id="approve-bar" class="approve-bar hidden">
+  <span id="approve-count"></span>
+  <button id="btn-approve" type="button">批准所选并提交</button>
+</footer>
+
+<template id="card-tpl">
+  <article class="card">
+    <div class="card-head">
+      <label class="pick"><input type="checkbox" class="sel"></label>
+      <div class="titles">
+        <div class="title"></div>
+        <div class="meta"></div>
+      </div>
+      <span class="badge"></span>
+    </div>
+    <div class="body">
+      <p class="summary"></p>
+      <p class="relevance small"></p>
+      <ul class="evidence small"></ul>
+      <p class="notes small"></p>
+      <label class="small muted">拟办意见（可修改）</label>
+      <textarea class="opinion" rows="3"></textarea>
+      <div class="row wrap">
+        <button type="button" class="ghost save">保存意见</button>
+        <button type="button" class="ghost open">查看原文/附件</button>
+        <button type="button" class="ghost chat-toggle">追问</button>
+        <button type="button" class="ghost recheck hidden">核验结果</button>
+      </div>
+      <div class="chat hidden">
+        <div class="msgs"></div>
+        <form class="row ask-form"><input class="ask" placeholder="就这件公文提问，如：哪条涉及房管所？"><button type="submit">发送</button></form>
+      </div>
+      <p class="error small warn"></p>
+    </div>
+  </article>
+</template>
+
+<script src="/app.js"></script>
+</body>
+</html>

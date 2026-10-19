@@ -1,0 +1,52 @@
+:root {
+  --bg: #f5f6f8; --fg: #1d1f23; --muted: #6b7280; --card: #ffffff; --line: #dfe3e8;
+  --accent: #0a5bd3; --accent-fg: #fff; --warn: #a15c00; --ok: #137333; --bad: #b3261e; --chip: #eef2f7;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #15171a; --fg: #e8eaed; --muted: #9aa0a6; --card: #1f2226; --line: #33373d; --accent: #5b9bff; --accent-fg: #0b1220; --warn: #f0b35a; --ok: #6dd58c; --bad: #f28b82; --chip: #2a2e34; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.6 -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; padding-bottom: 72px; }
+.hidden { display: none !important; }
+.muted { color: var(--muted); }
+.warn { color: var(--warn); }
+.small { font-size: 13px; }
+.row { display: flex; gap: 8px; align-items: center; margin: 6px 0; }
+.wrap { flex-wrap: wrap; }
+button { font: inherit; border: 0; border-radius: 8px; padding: 8px 14px; background: var(--accent); color: var(--accent-fg); cursor: pointer; }
+button.ghost { background: transparent; color: var(--fg); border: 1px solid var(--line); }
+button:disabled { opacity: .5; cursor: default; }
+input, select, textarea { font: inherit; color: var(--fg); background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; }
+#limit { width: 4.2em; }
+#skip { flex: 1; min-width: 180px; }
+textarea { width: 100%; resize: vertical; }
+.top { position: sticky; top: 0; z-index: 5; display: flex; gap: 12px; align-items: center; padding: 10px 16px; background: var(--card); border-bottom: 1px solid var(--line); }
+.brand { font-weight: 600; }
+.who { flex: 1; color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.panel { margin: 12px 16px; padding: 12px 14px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; }
+.panel h2 { margin: 0 0 6px; font-size: 17px; }
+.status { margin: 12px 16px 0; padding: 10px 14px; border-radius: 10px; background: var(--chip); }
+.layout { display: grid; grid-template-columns: 1fr; gap: 12px; padding: 0 16px; }
+@media (min-width: 1100px) { .layout { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .detail { position: sticky; top: 64px; max-height: calc(100vh - 140px); overflow: auto; } }
+.cards { display: flex; flex-direction: column; gap: 10px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+.card-head { display: flex; gap: 10px; align-items: flex-start; }
+.pick { padding-top: 3px; }
+.titles { flex: 1; min-width: 0; }
+.title { font-weight: 600; word-break: break-word; }
+.meta { color: var(--muted); font-size: 12px; }
+.badge { font-size: 12px; padding: 2px 8px; border-radius: 999px; background: var(--chip); white-space: nowrap; }
+.badge.ready { color: var(--accent); } .badge.submitted { color: var(--ok); } .badge.failed, .badge.submit_failed { color: var(--bad); } .badge.unknown { color: var(--warn); }
+.summary { margin: 8px 0 4px; }
+.notes { white-space: pre-line; }
+.evidence { margin: 4px 0; padding-left: 18px; color: var(--muted); }
+.chat { border-top: 1px dashed var(--line); margin-top: 8px; padding-top: 6px; }
+.msgs { max-height: 260px; overflow: auto; font-size: 14px; }
+.msg { margin: 6px 0; white-space: pre-wrap; } .msg.user { color: var(--accent); }
+.ask { flex: 1; }
+.detail { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+.detail pre { white-space: pre-wrap; word-break: break-word; font: 13px/1.6 ui-monospace, "SF Mono", Menlo, monospace; background: var(--chip); padding: 8px; border-radius: 8px; }
+.detail img { max-width: 100%; border: 1px solid var(--line); border-radius: 6px; }
+.attlist button { margin: 2px 4px 2px 0; }
+.approve-bar { position: fixed; left: 0; right: 0; bottom: 0; display: flex; gap: 12px; align-items: center; justify-content: flex-end; padding: 10px 16px calc(10px + env(safe-area-inset-bottom)); background: var(--card); border-top: 1px solid var(--line); }
+@media (max-width: 600px) { .top { flex-wrap: wrap; } .who { order: 3; flex-basis: 100%; } }

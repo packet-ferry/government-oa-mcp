@@ -107,6 +107,46 @@ CREATE TABLE IF NOT EXISTS authorizations (
   method TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS web_batches (
+  batch_id TEXT PRIMARY KEY,
+  created_by TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  status TEXT NOT NULL,
+  limit_n INTEGER NOT NULL,
+  skip_json TEXT NOT NULL,
+  model TEXT NOT NULL,
+  note TEXT
+);
+
+CREATE TABLE IF NOT EXISTS web_cards (
+  card_id TEXT PRIMARY KEY,
+  batch_id TEXT NOT NULL,
+  seq INTEGER NOT NULL,
+  request_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  received_at TEXT,
+  sender TEXT,
+  status TEXT NOT NULL,
+  card_json TEXT,
+  draft_opinion TEXT,
+  final_opinion TEXT,
+  error TEXT,
+  operation_id TEXT,
+  usage_json TEXT,
+  transcript_json TEXT,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS web_cards_batch ON web_cards(batch_id, seq);
+
+CREATE TABLE IF NOT EXISTS web_messages (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  card_id TEXT NOT NULL,
+  role TEXT NOT NULL,
+  content TEXT NOT NULL,
+  created_by TEXT,
+  created_at INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS audit (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   t INTEGER NOT NULL,

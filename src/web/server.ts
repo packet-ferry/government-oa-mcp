@@ -1,0 +1,265 @@
+// 批阅工作台 Web 服务：只绑定 127.0.0.1，经 `tailscale serve` 以 HTTPS 提供给 tailnet。
+// 认证：Tailscale-User-Login 必须在白名单；写操作必须 POST + 允许的 Origin + CSRF 令牌。审计记录身份。
+import { randomBytes, timingSafeEqual } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
+import path from "node:path";
+import type { App } from "../app.js";
+import { PROJECT_ROOT } from "../core/config.js";
+import { OaError, toErrorPayload } from "../core/errors.js";
+import { log } from "../core/log.js";
+import type { LoginStep } from "../oa/login.js";
+import type { Workbench, WorkbenchEvent } from "./workbench.js";
+
+const STATIC_DIR = path.join(PROJECT_ROOT, "web");
+const STATIC: Record<string, string> = { "/": "index.html", "/app.js": "app.js", "/app.css": "app.css" };
+const MIME: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8" };
+
+function safeEq(a: string, b: string): boolean {
+  const x = Buffer.from(a);
+  const y = Buffer.from(b);
+  return x.length === y.length && timingSafeEqual(x, y);
+}
+
+async function body(req: http.IncomingMessage, limit = 64 * 1024): Promise<Record<string, unknown>> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const c of req) {
+    size += (c as Buffer).length;
+    if (size > limit) throw new OaError("INVALID_ARGUMENT", "请求体过大");
+    chunks.push(c as Buffer);
+  }
+  if (!size) return {};
+  try {
+    const v = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    return v && typeof v === "object" ? (v as Record<string, unknown>) : {};
+  } catch {
+    throw new OaError("INVALID_ARGUMENT", "请求体不是合法 JSON");
+  }
+}
+
+export class WebServer {
+  private server: http.Server | undefined;
+  port = 0;
+  private csrf = new Map<string, string>();
+  private sse = new Set<http.ServerResponse>();
+  private login: LoginStep | null = null;
+  private loginBusy = false;
+
+  constructor(
+    private readonly app: App,
+    private readonly wb: Workbench,
+  ) {
+    wb.events.on("event", (e: WorkbenchEvent) => this.broadcast(e));
+  }
+
+  async start(port = this.app.config.web.port): Promise<number> {
+    this.server = http.createServer((req, res) => {
+      this.handle(req, res).catch((e) => {
+        const p = toErrorPayload(e);
+        if (!res.headersSent) this.json(res, p.code === "INVALID_ARGUMENT" ? 400 : p.code === "LOCK_BUSY" ? 409 : 500, { error: p });
+      });
+    });
+    await new Promise<void>((r) => this.server!.listen(port, "127.0.0.1", r));
+    this.port = (this.server.address() as AddressInfo).port;
+    log.info("web workbench listening", { port: this.port });
+    return this.port;
+  }
+
+  async stop(): Promise<void> {
+    for (const r of this.sse) r.end();
+    this.server?.closeAllConnections();
+    await new Promise<void>((r) => (this.server ? this.server.close(() => r()) : r()));
+  }
+
+  private broadcast(e: WorkbenchEvent | Record<string, unknown>): void {
+    const data = `data: ${JSON.stringify(e)}\n\n`;
+    for (const r of this.sse) r.write(data);
+  }
+
+  private json(res: http.ServerResponse, status: number, obj: unknown): void {
+    res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
+    res.end(JSON.stringify(obj));
+  }
+
+  /** 已认证用户（Tailscale 登录名），否则 null */
+  private user(req: http.IncomingMessage): string | null {
+    const login = String(req.headers["tailscale-user-login"] ?? "").trim();
+    if (!login) return null;
+    return this.app.config.web.allowed_logins.includes(login) ? login : null;
+  }
+
+  private originOk(req: http.IncomingMessage): boolean {
+    const origin = String(req.headers.origin ?? "");
+    if (!origin) return false;
+    const allowed = this.app.config.web.allowed_origins;
+    if (allowed.length) return allowed.includes(origin);
+    // 未配置时：Origin 的主机必须与请求 Host 一致（tailscale serve 转发时保留 Host）
+    try {
+      return new URL(origin).host === String(req.headers["x-forwarded-host"] ?? req.headers.host ?? "");
+    } catch {
+      return false;
+    }
+  }
+
+  private async handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+    const url = new URL(req.url ?? "/", "http://localhost");
+    const p = url.pathname;
+    const user = this.user(req);
+    if (!user) {
+      log.warn("web unauthorized", { has_header: !!req.headers["tailscale-user-login"] });
+      res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8" });
+      res.end("未授权：请通过 Tailscale（tailscale serve）以白名单账号访问。");
+      return;
+    }
+    if (p === "/favicon.ico") {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+    // 静态页面
+    if (req.method === "GET" && STATIC[p]) {
+      const file = path.join(STATIC_DIR, STATIC[p]!);
+      const data = await readFile(file);
+      res.writeHead(200, {
+        "Content-Type": MIME[path.extname(file)] ?? "application/octet-stream",
+        "Cache-Control": "no-store",
+        "X-Frame-Options": "DENY",
+        "Referrer-Policy": "no-referrer",
+        "Content-Security-Policy": "default-src 'self'; img-src 'self' blob: data:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'",
+      });
+      res.end(data);
+      return;
+    }
+    if (!p.startsWith("/api/")) return this.json(res, 404, { error: { code: "INVALID_ARGUMENT", message: "未找到" } });
+
+    if (req.method === "GET") return this.get(p, url, user, req, res);
+    if (req.method !== "POST") return this.json(res, 405, { error: { code: "INVALID_ARGUMENT", message: "方法不允许" } });
+    // 写操作：Origin + CSRF
+    const token = String(req.headers["x-csrf-token"] ?? "");
+    const expect = this.csrf.get(user);
+    if (!this.originOk(req) || !expect || !safeEq(token, expect)) {
+      log.warn("web csrf/origin rejected", { user });
+      return this.json(res, 403, { error: { code: "CONFIRMATION_REQUIRED", message: "来源或 CSRF 校验失败，请刷新页面" } });
+    }
+    const b = await body(req);
+    return this.post(p, b, user, res);
+  }
+
+  private async get(p: string, url: URL, user: string, req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+    if (p === "/api/session") {
+      let t = this.csrf.get(user);
+      if (!t) {
+        t = randomBytes(24).toString("base64url");
+        this.csrf.set(user, t);
+      }
+      return this.json(res, 200, { user, csrf: t, model: this.app.config.llm.provider + ":" + this.app.config.llm.model, running_batch: this.wb.runningBatch(), login: this.login });
+    }
+    if (p === "/api/events") {
+      res.writeHead(200, { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-store", Connection: "keep-alive", "X-Accel-Buffering": "no" });
+      res.write(`data: ${JSON.stringify({ type: "hello" })}\n\n`);
+      this.sse.add(res);
+      const ping = setInterval(() => res.write(": ping\n\n"), 25_000);
+      req.on("close", () => {
+        clearInterval(ping);
+        this.sse.delete(res);
+      });
+      return;
+    }
+    if (p === "/api/status") {
+      const h = await this.app.checkConnection();
+      return this.json(res, 200, { overall: h.overall, login: h.login, account: h.account, recommendations: h.recommendations, layers: h.layers.map((l) => ({ name: l.name, ok: l.ok, code: l.code })) });
+    }
+    if (p === "/api/batches") return this.json(res, 200, { batches: this.wb.listBatches(), running: this.wb.runningBatch() });
+    let m = /^\/api\/batches\/([\w-]+)$/.exec(p);
+    if (m) return this.json(res, 200, this.wb.batch(m[1]!));
+    m = /^\/api\/cards\/([\w-]+)\/messages$/.exec(p);
+    if (m) return this.json(res, 200, { messages: this.wb.messages(m[1]!) });
+    m = /^\/api\/cards\/([\w-]+)\/document$/.exec(p);
+    if (m) {
+      const c = this.wb.card(m[1]!);
+      const d = await this.app.readDocument({ request_id: c.request_id, form_text_chars: 0 });
+      return this.json(res, 200, {
+        title: d.title,
+        fields: Object.fromEntries(Object.entries(d.fields).map(([k, v]) => [v.label, v.value])),
+        current_node: d.current_node,
+        actionable: d.actionable,
+        opinions: (d.opinions ?? []).slice(0, 20),
+        attachments: d.attachments.map((a) => ({ attachment_id: a.attachment_id, name: a.name, field: a.field, downloadable: a.downloadable })),
+      });
+    }
+    m = /^\/api\/cards\/([\w-]+)\/attachment$/.exec(p);
+    if (m) {
+      const c = this.wb.card(m[1]!);
+      const att = url.searchParams.get("id") ?? "";
+      if (!att.startsWith(`${c.request_id}:`)) throw new OaError("INVALID_ARGUMENT", "附件不属于该公文");
+      const pages = url.searchParams.get("pages");
+      const cursor = url.searchParams.get("cursor");
+      const r = await this.app.readAttachment({ request_id: c.request_id, attachment_id: att, max_chars: 12_000, ...(pages ? { pages } : {}), ...(cursor ? { cursor } : {}) });
+      return this.json(res, 200, r);
+    }
+    m = /^\/api\/cards\/([\w-]+)\/evidence$/.exec(p);
+    if (m) {
+      const c = this.wb.card(m[1]!);
+      const att = url.searchParams.get("id") ?? "";
+      const unit = url.searchParams.get("unit") ?? "";
+      if (!att.startsWith(`${c.request_id}:`) || !/^[\w.!:-]{1,100}$/.test(unit)) throw new OaError("INVALID_ARGUMENT", "参数无效");
+      const ev = await this.app.pageEvidence({ request_id: c.request_id, attachment_id: att, unit_id: unit, max_edge: 1600 });
+      res.writeHead(200, { "Content-Type": "image/png", "Cache-Control": "no-store" });
+      res.end(ev.png);
+      return;
+    }
+    return this.json(res, 404, { error: { code: "INVALID_ARGUMENT", message: "未找到" } });
+  }
+
+  private async post(p: string, b: Record<string, unknown>, user: string, res: http.ServerResponse): Promise<void> {
+    if (p === "/api/batches") {
+      const limit = Number(b["limit"] ?? 10);
+      const skip = Array.isArray(b["skip"]) ? (b["skip"] as unknown[]).map(String).filter((x) => /^\d{4,12}$/.test(x)) : [];
+      return this.json(res, 200, { batch_id: await this.wb.startBatch(user, limit, skip) });
+    }
+    let m = /^\/api\/batches\/([\w-]+)\/cancel$/.exec(p);
+    if (m) {
+      this.wb.cancelBatch(m[1]!, user);
+      return this.json(res, 200, { ok: true });
+    }
+    m = /^\/api\/cards\/([\w-]+)\/opinion$/.exec(p);
+    if (m) return this.json(res, 200, this.wb.updateOpinion(m[1]!, String(b["opinion"] ?? ""), user));
+    m = /^\/api\/cards\/([\w-]+)\/ask$/.exec(p);
+    if (m) return this.json(res, 200, await this.wb.ask(m[1]!, String(b["question"] ?? ""), user));
+    m = /^\/api\/cards\/([\w-]+)\/recheck$/.exec(p);
+    if (m) return this.json(res, 200, await this.wb.recheck(m[1]!));
+    if (p === "/api/approve") {
+      const ids = Array.isArray(b["card_ids"]) ? (b["card_ids"] as unknown[]).map(String) : [];
+      return this.json(res, 200, await this.wb.approve(ids, user));
+    }
+    // 登录：用户在网页上逐步操作；动态密码只经网页→服务→OA
+    if (p.startsWith("/api/login/")) {
+      if (this.loginBusy) throw new OaError("LOCK_BUSY", "登录操作进行中，请稍候");
+      this.loginBusy = true;
+      try {
+        const step = p.slice("/api/login/".length);
+        if (step === "start") {
+          this.app.store.audit("web_login_start", { user });
+          this.login = await this.app.login.start();
+        } else if (step === "sendotp") {
+          if (this.login?.state !== "otp_required") throw new OaError("INVALID_ARGUMENT", "当前不需要动态密码");
+          this.login = await this.app.login.sendOtp();
+        } else if (step === "otp") {
+          if (this.login?.state !== "otp_required") throw new OaError("INVALID_ARGUMENT", "当前不需要动态密码");
+          this.login = await this.app.login.submitOtp(String(b["otp"] ?? "").trim());
+        } else if (step === "cancel") {
+          await this.app.login.cancel();
+          this.login = { state: "failed", message: "已取消" };
+        } else throw new OaError("INVALID_ARGUMENT", "未知登录步骤");
+        log.info("web login step", { user, state: this.login.state });
+        this.broadcast({ type: "login", state: this.login.state });
+        return this.json(res, 200, { login: this.login });
+      } finally {
+        this.loginBusy = false;
+      }
+    }
+    return this.json(res, 404, { error: { code: "INVALID_ARGUMENT", message: "未找到" } });
+  }
+}

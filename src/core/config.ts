@@ -88,6 +88,26 @@ export const ConfigSchema = z.object({
     max_bytes: z.number().int().positive(),
     retention_days: z.number().int().positive(),
   }),
+  web: z.object({
+    /** 只绑定本机回环；经 `tailscale serve` 对 tailnet 提供 HTTPS */
+    port: z.number().int().positive(),
+    /** 允许访问的 Tailscale 登录名（tailscale serve 注入的 Tailscale-User-Login） */
+    allowed_logins: z.array(z.string()),
+    /** 允许的页面来源（如 https://mac.tailnet.ts.net），写操作校验 Origin */
+    allowed_origins: z.array(z.string()),
+  }),
+  llm: z.object({
+    provider: z.enum(["anthropic", "openai-compatible"]),
+    model: z.string(),
+    base_url: z.string().optional(),
+    /** API Key 所在的环境变量名（Key 本身不写入配置文件） */
+    api_key_env: z.string(),
+    max_tokens: z.number().int().positive(),
+    timeout_ms: z.number().int().positive(),
+    max_steps: z.number().int().positive(),
+    tool_result_chars: z.number().int().positive(),
+    total_chars: z.number().int().positive(),
+  }),
   context: ContextSchema,
   log_level: z.enum(["debug", "info", "warn", "error"]),
 });
@@ -151,6 +171,17 @@ export function defaultConfig(): Config {
     },
     viewer: { per_page_timeout_ms: 10_000, load_timeout_ms: 30_000 },
     cache: { max_bytes: 5 * 1024 ** 3, retention_days: 30 },
+    web: { port: 8765, allowed_logins: [], allowed_origins: [] },
+    llm: {
+      provider: "anthropic",
+      model: "claude-sonnet-5-5",
+      api_key_env: "ANTHROPIC_API_KEY",
+      max_tokens: 4096,
+      timeout_ms: 120_000,
+      max_steps: 14,
+      tool_result_chars: 12_000,
+      total_chars: 60_000,
+    },
     context: {
       role: "住房和城乡建设局副局长",
       supervised_units: ["物业服务中心", "村镇办", "房管所"],
