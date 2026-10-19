@@ -134,7 +134,10 @@ OA 登录失效时，智能体调用 `request_login`：已登录则直接返回�
 不依赖 Claude Code 等客户端：Mac 上常驻一个 Web 服务，内置大模型智能体，手机/电脑通过 Tailscale 访问。
 
 - 功能：一键读取最新 N 件（可跳过）→ 智能体逐件阅读（只读工具：表单、附件、检索）→ 卡片显示摘要、与分管单位关系、证据、读取情况、拟办意见 → 修改意见、追问 → 勾选“批准所选并提交” → 逐件提交并核验；OA 登录失效时在网页上登录（自动填充 + 手机动态密码）。
-- 模型（`config.json` 的 `llm`）：`anthropic`（默认 `claude-sonnet-5-5`，Key 环境变量 `ANTHROPIC_API_KEY`）或 `openai-compatible`（DeepSeek/通义等，见 `examples/llm-deepseek.json`）。Key 只放环境变量。
+- 模型（网页“设置”或 `config.json` 的 `llm`）：
+  - `claude-code`：调用本机已登录的 Claude Code 无头模式（`claude -p`），**使用 Claude 订阅**，不需要 API Key。每件公文一次调用：关闭全部内置工具，只挂载锁定该公文的只读 MCP（`OA_MCP_REVIEW_SCOPE`），不加载用户/项目设置，并去掉 API Key 环境变量。用量计入订阅额度；Claude Code 登录失效时需在 Mac 上重新登录。
+  - `anthropic` / `openai-compatible`（DeepSeek、通义等，见 `examples/llm-deepseek.json`）：Key 来自环境变量，或在设置页保存到本机 `data/secrets/llm-keys.json`（0600，网页从不回显）。
+- 网页设置可修改：模型来源与参数、API Key（只写不读）、处理背景（职务、分管单位、默认意见、拟办规则）、手写识别开关与页数。访问白名单、允许来源、OA/CDP 地址只读显示，需在 Mac 上改配置文件。
 - 安全：服务只绑 `127.0.0.1`；经 `tailscale serve` 提供 HTTPS 并注入 `Tailscale-User-Login`，必须在 `web.allowed_logins` 白名单；写操作校验 Origin（`web.allowed_origins`）与 CSRF。智能体只有只读工具且限定在当前公文内，无法提交/批准/登录；批准只来自已认证用户的点击（授权记录为 `tailscale:<登录名>`）。注意：持有已登录 Tailscale 设备即可批准。
 
 启动与暴露：

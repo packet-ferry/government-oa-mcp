@@ -1,5 +1,5 @@
 // 配置：默认值仅为开发参考，实际以 config.json / 环境变量为准。
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
@@ -97,7 +97,8 @@ export const ConfigSchema = z.object({
     allowed_origins: z.array(z.string()),
   }),
   llm: z.object({
-    provider: z.enum(["anthropic", "openai-compatible"]),
+    /** claude-code：调用本机已登录的 Claude Code（无头模式），使用其订阅账号 */
+    provider: z.enum(["anthropic", "openai-compatible", "claude-code"]),
     model: z.string(),
     base_url: z.string().optional(),
     /** API Key 所在的环境变量名（Key 本身不写入配置文件） */
@@ -107,6 +108,14 @@ export const ConfigSchema = z.object({
     max_steps: z.number().int().positive(),
     tool_result_chars: z.number().int().positive(),
     total_chars: z.number().int().positive(),
+    claude_code: z.object({
+      cli_path: z.string(),
+      /** 留空用 Claude Code 默认模型 */
+      model: z.string(),
+      timeout_ms: z.number().int().positive(),
+      /** 子进程去掉 ANTHROPIC_API_KEY 等变量，确保使用订阅登录 */
+      use_subscription: z.boolean(),
+    }),
   }),
   context: ContextSchema,
   log_level: z.enum(["debug", "info", "warn", "error"]),
@@ -181,6 +190,12 @@ export function defaultConfig(): Config {
       max_steps: 14,
       tool_result_chars: 12_000,
       total_chars: 60_000,
+      claude_code: {
+        cli_path: path.join(process.env.HOME ?? "", ".local", "bin", "claude"),
+        model: "",
+        timeout_ms: 600_000,
+        use_subscription: true,
+      },
     },
     context: {
       role: "住房和城乡建设局副局长",
@@ -204,12 +219,28 @@ export function defaultConfig(): Config {
   };
 }
 
-function deepMerge(base: unknown, patch: unknown): unknown {
+export function deepMerge(base: unknown, patch: unknown): unknown {
   if (Array.isArray(patch) || typeof patch !== "object" || patch === null) return patch;
   if (typeof base !== "object" || base === null || Array.isArray(base)) return patch;
   const out: Record<string, unknown> = { ...(base as Record<string, unknown>) };
   for (const [k, v] of Object.entries(patch)) out[k] = deepMerge(out[k], v);
   return out;
+}
+
+/** 当前使用的配置文件路径（设置页写回此文件） */
+export function configPath(env: NodeJS.ProcessEnv = process.env): string {
+  return env.OA_MCP_CONFIG ?? path.join(PROJECT_ROOT, "config.json");
+}
+
+/** 把部分配置深度合并写回配置文件（原子替换，权限 0600），返回合并后的文件内容。 */
+export function writeConfigPatch(patch: Record<string, unknown>, file = configPath()): Record<string, unknown> {
+  let current: Record<string, unknown> = {};
+  if (existsSync(file)) current = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+  const merged = deepMerge(current, patch) as Record<string, unknown>;
+  const tmp = `${file}.tmp-${process.pid}`;
+  writeFileSync(tmp, JSON.stringify(merged, null, 2) + "\n", { mode: 0o600 });
+  renameSync(tmp, file);
+  return merged;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {

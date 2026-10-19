@@ -38,6 +38,8 @@ export interface SimDoc {
   approveMode?: "normal" | "drop_response" | "delay_commit" | "reject";
   /** 点击批准后的前端交互：原生确认框、确认框文字为退回类、页内弹窗（不提交） */
   clickUi?: "none" | "native_confirm" | "native_confirm_other" | "modal" | "success_modal";
+  /** 同意并流转按钮的名称：批示节点“批准”，办理节点“提交” */
+  approveLabel?: "批准" | "提交";
 }
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
@@ -65,6 +67,7 @@ export class OaSim {
   user = { id: "1001", name: "测试副局长" };
   docs = new Map<string, SimDoc>();
   approveCalls = new Map<string, number>();
+  wrongButtonClicks = 0;
   downloads = new Map<string, number>();
   private logSeq = 1000;
 
@@ -229,7 +232,11 @@ export class OaSim {
           loglist: logs.map((l, i) => ({ logid: String(9000 + d.logs.length - i), displayid: l.userid, displayname: l.user, displaydepname: "测试局", log_nodename: d.node, log_operatedate: l.date, log_operatetime: l.time, operationname: "批准", log_remarkHtml: `<p>${esc(l.opinion)}</p>` })),
         });
       }
-      if (p.endsWith("/rightMenu")) return this.json(res, { rightMenus: (d.actionable ? ["批准", "退回", "保存", "传阅", "表单日志"] : ["表单日志", "打印日志"]).map((m) => ({ menuName: m })) });
+      if (p.endsWith("/rightMenu")) {
+        const main = d.approveLabel ?? "批准";
+        const menus = d.actionable ? (main === "提交" ? ["提交", "保存", "传阅", "转办", "表单日志"] : ["批准", "退回", "保存", "传阅", "表单日志"]) : ["表单日志", "打印日志"];
+        return this.json(res, { rightMenus: menus.map((m) => ({ menuName: m })) });
+      }
       return this.json(res, {});
     }
     if (p === "/api/ec/dev/table/datas") {
@@ -336,6 +343,10 @@ export class OaSim {
       this.loggedIn = true;
       return this.json(res, { ok: true });
     }
+    if (p === "/sim/wrongbutton" && req.method === "POST") {
+      this.wrongButtonClicks++;
+      return this.html(res, "ok");
+    }
     if (p === "/sim/approve" && req.method === "POST") {
       const { requestid, opinion } = JSON.parse(body) as { requestid: string; opinion: string };
       this.approveCalls.set(requestid, (this.approveCalls.get(requestid) ?? 0) + 1);
@@ -371,7 +382,8 @@ Promise.all([post('/api/workflow/reqform/loadForm'), post('/api/workflow/reqform
   if (!lf.params) { app.innerHTML = '<p>流程不存在或无权查看</p>'; return; }
   const m = lf.maindata, e = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'})[c]);
   const files = (m.field73897.specialobj.filedatas || []).map(f => '<a class="wea-field-link" href="javascript:void(0);" title="' + e(f.filename) + '">' + e(f.filename) + '</a>').join('<br>');
-  const canApprove = (menu.rightMenus || []).some(x => x.menuName === '批准');
+  const mainBtn = (menu.rightMenus || []).find(x => x.menuName === '批准' || x.menuName === '提交');
+  const canApprove = !!mainBtn;
   app.innerHTML = '<table class="excelTempDiv">' +
     '<tr><td>标题</td><td>' + e(lf.params.requestname) + '</td></tr>' +
     '<tr><td>来文单位</td><td>' + e(m.field73893.value) + '</td></tr>' +
@@ -381,9 +393,10 @@ Promise.all([post('/api/workflow/reqform/loadForm'), post('/api/workflow/reqform
     '<tr><td>拟办意见</td><td>' + e(window.__proposed || '') + '</td></tr>' +
     '<tr><td>来文文件</td><td>' + files + '</td></tr></table>' +
     '<h4>签字意见</h4>' + (logs.loglist || []).map(l => '<div class="log"><b>' + e(l.displayname) + '</b> ' + l.log_operatedate + ' ' + l.log_operatetime + l.log_remarkHtml + '</div>').join('') +
-    (canApprove ? '<div id="remark_div" class="wf-req-signInput"><div id="remark"><iframe class="cke_wysiwyg_frame cke_reset" srcdoc="<html><body class=&quot;cke_editable&quot; contenteditable=&quot;true&quot;></body></html>"></iframe></div></div><button id="approve" type="button">批 准</button>' : '') +
+    (canApprove ? '<div id="remark_div" class="wf-req-signInput"><div id="remark"><iframe class="cke_wysiwyg_frame cke_reset" srcdoc="<html><body class=&quot;cke_editable&quot; contenteditable=&quot;true&quot;></body></html>"></iframe></div></div><button id="approve" type="button">' + (mainBtn.menuName === '提交' ? '提 交' : '批 准') + '</button><button type="button" id="turn">转 办</button>' : '') +
     '<span id="status"></span>';
   window.__clickUi = lf.params.clickUi;
+  const t = document.getElementById('turn'); if (t) t.onclick = () => fetch('/sim/wrongbutton', { method: 'POST', body: id });
   const b = document.getElementById('approve');
   if (b) b.onclick = async () => {
     const ui = window.__clickUi;

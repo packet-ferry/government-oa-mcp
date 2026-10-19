@@ -135,7 +135,12 @@ export function downloadUrl(config: Config, sourceId: string): string | null {
 
 // ---- 意见编辑与提交 ----
 
-export const APPROVE_BUTTON_NAMES = ["批 准", "批准"];
+/**
+ * 同意并流转到下一节点的按钮。2026-10-19 现场：批示节点叫“批 准”，办理节点叫“提 交”，二者都调用 doSubmitBack()。
+ * 只认这两个名称（且要求页面上恰好一个）；退回、转办、传阅等一律不碰。
+ */
+export const APPROVE_BUTTON_NAMES = ["批 准", "批准", "提 交", "提交"];
+export const APPROVE_BUTTON_RE = /^\s*(批\s*准|提\s*交)\s*$/;
 /** 2026-10-14 现场校准：签字意见输入区 #remark_div.wf-req-signInput 内的 CKEditor iframe（Playwright 中其 URL 为 about:blank）。 */
 export const EDITOR_IFRAME_SELECTOR = "#remark_div iframe.cke_wysiwyg_frame";
 export const EDITOR_IFRAME_FALLBACK = "iframe.cke_wysiwyg_frame";

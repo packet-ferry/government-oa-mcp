@@ -105,6 +105,8 @@ async function until<T>(fn: () => Promise<T>, ok: (v: T) => boolean, ms = 60_000
 
 beforeAll(async () => {
   process.env.OA_MCP_ALLOW_TEST_CONFIRM = "1";
+  // 设置页会写配置文件：指向临时文件，绝不改动真实 config.json
+  process.env.OA_MCP_CONFIG = path.join(mkdtempSync(path.join(os.tmpdir(), "oa-web-cfg-")), "config.json");
   chrome = new TestChrome();
   await chrome.start();
   sim = new OaSim();
@@ -208,5 +210,63 @@ describe("网页登录", () => {
     const r3 = await call("/api/login/otp", { body: { otp: sim.otpCode }, csrf });
     expect(r3.data.login.state).toBe("logged_in");
     expect(sim.loggedIn).toBe(true);
+  });
+});
+
+describe("Claude Code（订阅）作为批阅智能体", () => {
+  it("关闭内置工具、只挂载锁定本件的只读 MCP、去掉 API Key 环境变量；越权读取被拒；卡片与追问正常", async () => {
+    sim.add(doc("28000009", "订阅批阅测试", { attachments: [{ fileid: "3009", name: "c.ofd", data: buildOfd({ pages: 1, keywordPage: 1, keyword: "房管所" }) }] }));
+    const c2 = structuredClone(config);
+    c2.llm.provider = "claude-code";
+    c2.llm.claude_code.cli_path = path.join(import.meta.dirname, "..", "..", "..", "test", "fixtures", "fake_claude.mjs");
+    process.env.ANTHROPIC_API_KEY = "should-be-removed";
+    const app2 = new App({ config: c2 });
+    const wb2 = new Workbench(app2);
+    try {
+      const batchId = await wb2.startBatch(USER, 1, []);
+      let b = wb2.batch(batchId);
+      for (let i = 0; i < 150 && b.batch["status"] !== "done"; i++) {
+        await new Promise((r) => setTimeout(r, 400));
+        b = wb2.batch(batchId);
+      }
+      const card = b.cards[0]!;
+      expect(card.status).toBe("ready");
+      expect(card.final_opinion).toBe("同意拟办意见。请房管所牵头落实。");
+      const info = JSON.parse(card.card!.summary.replace(/^【[^】]*】/, ""));
+      expect(info.checks).toMatchObject({ print: true, tools_empty: true, strict: true, no_settings: true, env_has_api_key: false });
+      expect(info.checks.allowed).toBe("mcp__oa__read_document,mcp__oa__read_attachment,mcp__oa__search_attachment");
+      expect(info.tools).toEqual(["read_attachment", "read_document", "search_attachment"]);
+      expect(info.cross_doc_refused).toBe(true);
+      expect(wb2.reviewerLabel()).toContain("claude-code");
+      const r = await wb2.ask(card.card_id, "还有什么要注意？", USER);
+      expect(r.revised_opinion).toBe("已阅。请房管所跟进。");
+    } finally {
+      delete process.env.ANTHROPIC_API_KEY;
+      await app2.close();
+    }
+  });
+});
+
+describe("网页设置", () => {
+  it("查看设置不含任何 Key；保存 Key 只记状态不回显且文件 0600；修改处理背景即时生效并写回临时配置；越权字段被拒", async () => {
+    const { readFileSync, statSync } = await import("node:fs");
+    const csrf = (await call("/api/session")).data.csrf as string;
+    const v = await call("/api/settings");
+    expect(v.status).toBe(200);
+    expect(v.data.readonly.allowed_logins).toEqual([USER]);
+    const k = await call("/api/settings/key", { body: { env: "TEST_WEB_KEY", key: "sk-test-very-secret-123" }, csrf });
+    expect(k.data.keys["TEST_WEB_KEY"] ?? "saved").toBe("saved");
+    expect(JSON.stringify(k.data)).not.toContain("very-secret");
+    const sf = path.join(config.data_dir, "secrets", "llm-keys.json");
+    expect(statSync(sf).mode & 0o777).toBe(0o600);
+    const u = await call("/api/settings", { body: { context: { role: "测试副局长", supervised_units: ["物业服务中心", "房管所"] }, llm: { max_steps: 10 } }, csrf });
+    expect(u.status).toBe(200);
+    expect(app.processingContext().role).toBe("测试副局长");
+    expect(app.config.llm.max_steps).toBe(10);
+    const onDisk = JSON.parse(readFileSync(process.env.OA_MCP_CONFIG!, "utf8"));
+    expect(onDisk.context.supervised_units).toEqual(["物业服务中心", "房管所"]);
+    expect((await call("/api/settings", { body: { web: { allowed_logins: ["evil@x.com"] } }, csrf })).status).toBe(400);
+    expect((await call("/api/settings", { body: { llm: { api_key_env: "bad name" } }, csrf })).status).toBe(400);
+    expect(app.config.web.allowed_logins).toEqual([USER]);
   });
 });

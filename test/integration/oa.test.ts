@@ -455,6 +455,18 @@ describe("提交", () => {
     }
   });
 
+  it("办理节点的按钮叫“提交”（与“批准”同为同意流转）：可办理并提交成功，不碰转办等其他按钮", async () => {
+    sim.add(doc("26900018", "办理节点", { approveLabel: "提交" }));
+    const d = await app.readDocument({ request_id: "26900018" });
+    expect(d.actionable).toBe(true);
+    const p = await app.prepareSubmission([{ request_id: "26900018", opinion: "已阅。", action: "approve" }]);
+    await approveViaReviewPage(p.preview_id);
+    const r = await app.submitOpinion(p.preview_id);
+    expect(r.results[0]!.status).toBe("succeeded");
+    expect(sim.approveCalls.get("26900018")).toBe(1);
+    expect(sim.wrongButtonClicks).toBe(0);
+  });
+
   it("审核页：GET 不能批准；缺 Origin、错 CSRF、重复使用一次性链接均被拒绝", async () => {
     sim.add(doc("26900012", "审核页安全"));
     const p = await app.prepareSubmission([{ request_id: "26900012", opinion: OPINION, action: "approve" }]);

@@ -112,7 +112,7 @@ function clip(s: string, n: number): string {
 }
 
 /** 执行一个只读工具。附件 ID 必须属于当前公文。返回给模型的文本（JSON）。 */
-async function runTool(app: App, requestId: string, name: string, args: Record<string, unknown>, cap: number): Promise<string> {
+export async function runTool(app: App, requestId: string, name: string, args: Record<string, unknown>, cap: number): Promise<string> {
   const att = typeof args["attachment_id"] === "string" ? (args["attachment_id"] as string) : "";
   if ((name === "read_attachment" || name === "search_attachment") && !att.startsWith(`${requestId}:`)) {
     return JSON.stringify({ error: "attachment_id 不属于当前公文；只能读取 read_document 返回的本件附件" });

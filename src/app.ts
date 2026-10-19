@@ -7,6 +7,7 @@ import { loadConfig, type Config } from "./core/config.js";
 import { OaError, withTimeout } from "./core/errors.js";
 import { Helper } from "./core/helper.js";
 import { PaddleWorker } from "./core/paddle.js";
+import { setSecretsFile } from "./agent/llm.js";
 import { configureLog, log } from "./core/log.js";
 import { indexView, isIndexCursor, readSlice, searchUnits, selectUnits, totalChars } from "./core/output.js";
 import { ExtractionService } from "./extract/service.js";
@@ -42,6 +43,7 @@ export class App {
     this.config = deps.config ?? loadConfig();
     configureLog(path.join(this.config.data_dir, "logs"), this.config.log_level);
     this.store = new Store(this.config.data_dir);
+    setSecretsFile(path.join(this.config.data_dir, "secrets", "llm-keys.json"));
     this.lease = new BrowserLease(this.store, this.config.lease.ttl_ms, this.config.lease.wait_ms);
     this.session = new BrowserSession(this.config, this.store);
     this.helper = new Helper(this.config.ocr.helper_path, this.config.ocr.languages, this.config.ocr.language_correction);

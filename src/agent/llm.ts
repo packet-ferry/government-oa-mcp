@@ -2,6 +2,7 @@
 // API Key 只从环境变量读取，不写日志、不回显。
 import Anthropic from "@anthropic-ai/sdk";
 import OpenAI from "openai";
+import { readFileSync } from "node:fs";
 import { OaError } from "../core/errors.js";
 
 export interface ToolDef {
@@ -35,7 +36,7 @@ export interface LlmClient {
 }
 
 export interface LlmConfig {
-  provider: "anthropic" | "openai-compatible";
+  provider: "anthropic" | "openai-compatible" | "claude-code";
   model: string;
   base_url?: string;
   api_key_env: string;
@@ -43,9 +44,25 @@ export interface LlmConfig {
   timeout_ms: number;
 }
 
+let secretsFile: string | undefined;
+/** 设置密钥文件位置（数据目录内，权限 0600；网页设置页保存的 Key 存于此） */
+export function setSecretsFile(file: string): void {
+  secretsFile = file;
+}
+
+export function readSecret(name: string): string | undefined {
+  if (!secretsFile) return undefined;
+  try {
+    const d = JSON.parse(readFileSync(secretsFile, "utf8")) as Record<string, string>;
+    return typeof d[name] === "string" && d[name] ? d[name] : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function apiKey(cfg: LlmConfig): string {
-  const k = process.env[cfg.api_key_env];
-  if (!k) throw new OaError("CONFIG_INVALID", `未设置大模型 API Key 环境变量 ${cfg.api_key_env}`, undefined, { needs_user_action: true });
+  const k = process.env[cfg.api_key_env] || readSecret(cfg.api_key_env);
+  if (!k) throw new OaError("CONFIG_INVALID", `未设置大模型 API Key（环境变量或设置页中的 ${cfg.api_key_env}）`, undefined, { needs_user_action: true });
   return k;
 }
 
@@ -142,5 +159,6 @@ export class OpenAiCompatibleClient implements LlmClient {
 }
 
 export function createLlm(cfg: LlmConfig): LlmClient {
+  if (cfg.provider === "claude-code") throw new OaError("CONFIG_INVALID", "claude-code 不经此适配层，由 ClaudeCodeReviewer 处理");
   return cfg.provider === "anthropic" ? new AnthropicClient(cfg) : new OpenAiCompatibleClient(cfg);
 }

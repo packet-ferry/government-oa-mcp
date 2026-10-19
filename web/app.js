@@ -372,6 +372,137 @@
     };
   }
 
+  // ---------- 设置 ----------
+  const KEYSTATE = { env: "已通过环境变量设置", saved: "已保存在本机", none: "未设置" };
+  let settingsData = null;
+
+  function setVis() {
+    const pv = $("#s-provider").value;
+    document.querySelectorAll("#settings-panel .grp.cc").forEach((e) => e.classList.toggle("hidden", pv !== "claude-code"));
+    document.querySelectorAll("#settings-panel .grp.api").forEach((e) => e.classList.toggle("hidden", pv === "claude-code"));
+    document.querySelectorAll("#settings-panel .oc").forEach((e) => e.classList.toggle("hidden", pv !== "openai-compatible"));
+  }
+
+  function keyStatus() {
+    if (!settingsData) return;
+    const env = $("#s-keyenv").value.trim();
+    const st = settingsData.keys[env] || "none";
+    $("#s-key-status").textContent = `${env || "（未填 Key 名称）"}：${KEYSTATE[st] || st}`;
+  }
+
+  function fillSettings(v) {
+    settingsData = v;
+    const l = v.llm;
+    $("#s-provider").value = l.provider;
+    $("#s-cc-path").value = l.claude_code.cli_path;
+    $("#s-cc-model").value = l.claude_code.model;
+    $("#s-cc-timeout").value = Math.round(l.claude_code.timeout_ms / 1000);
+    $("#s-cc-sub").checked = l.claude_code.use_subscription;
+    $("#s-cc-status").textContent = v.status.claude_cli_exists ? "已找到 Claude Code 命令行" : "未找到该路径的 Claude Code，请检查";
+    $("#s-model").value = l.model;
+    $("#s-base").value = l.base_url || "";
+    $("#s-keyenv").value = l.api_key_env;
+    $("#s-steps").value = l.max_steps;
+    $("#s-total").value = l.total_chars;
+    $("#s-role").value = v.context.role;
+    $("#s-units").value = v.context.supervised_units.join("、");
+    $("#s-default").value = v.context.default_opinion_when_no_task;
+    $("#s-rules").value = v.context.style_rules.join("\n");
+    $("#s-paddle").checked = v.ocr.paddle.enabled;
+    $("#s-paddle-max").value = v.ocr.paddle.max_pages_per_attachment;
+    $("#s-paddle-status").textContent = v.ocr.paddle.available.ok ? "PaddleOCR 已部署" : `PaddleOCR 不可用：${v.ocr.paddle.available.reason}`;
+    const ro = v.readonly;
+    $("#s-readonly").textContent = `访问白名单：${ro.allowed_logins.join("、") || "（未配置）"}\n允许来源：${ro.allowed_origins.join("、") || "（未配置）"}\nOA 地址：${ro.oa_base_url}\nCDP：${ro.cdp_endpoint}\n数据目录：${ro.data_dir}\n配置文件：${ro.config_file}\n（以上需在 Mac 上修改配置文件）`;
+    $("#model").textContent = `模型 ${v.status.reviewer}`;
+    setVis();
+    keyStatus();
+  }
+
+  async function openSettings() {
+    $("#settings-panel").classList.remove("hidden");
+    $("#s-save-msg").textContent = "";
+    $("#s-test-msg").textContent = "";
+    try {
+      fillSettings(await api("/api/settings"));
+      $("#settings-panel").scrollIntoView({ behavior: "smooth" });
+    } catch (e) {
+      $("#s-save-msg").textContent = e.message;
+    }
+  }
+
+  function collectSettings() {
+    const num = (sel) => Number($(sel).value);
+    return {
+      llm: {
+        provider: $("#s-provider").value,
+        model: $("#s-model").value.trim(),
+        base_url: $("#s-base").value.trim(),
+        api_key_env: $("#s-keyenv").value.trim(),
+        max_steps: num("#s-steps"),
+        total_chars: num("#s-total"),
+        claude_code: { cli_path: $("#s-cc-path").value.trim(), model: $("#s-cc-model").value.trim(), timeout_ms: num("#s-cc-timeout") * 1000, use_subscription: $("#s-cc-sub").checked },
+      },
+      context: {
+        role: $("#s-role").value.trim(),
+        supervised_units: $("#s-units").value.split(/[、,，\s]+/).filter(Boolean),
+        default_opinion_when_no_task: $("#s-default").value.trim(),
+        style_rules: $("#s-rules").value.split("\n").map((x) => x.trim()).filter(Boolean),
+      },
+      ocr: { paddle: { enabled: $("#s-paddle").checked, max_pages_per_attachment: num("#s-paddle-max") } },
+    };
+  }
+
+  async function saveSettings(e) {
+    e.preventDefault();
+    const m = $("#s-save-msg");
+    m.className = "small";
+    m.textContent = "保存中…";
+    try {
+      fillSettings(await api("/api/settings", { body: collectSettings() }));
+      m.className = "small ok";
+      m.textContent = "已保存并生效（MCP 客户端需重连后才读取新设置）";
+    } catch (err) {
+      m.className = "small bad";
+      m.textContent = err.message;
+    }
+  }
+
+  async function saveKey(clear) {
+    const env = $("#s-keyenv").value.trim();
+    const key = clear ? "" : $("#s-key").value.trim();
+    if (!clear && !key) return;
+    if (clear && !confirm(`清除本机保存的 ${env}？`)) return;
+    try {
+      fillSettings(await api("/api/settings/key", { body: { env, key } }));
+      $("#s-key").value = "";
+    } catch (err) {
+      $("#s-key-status").textContent = err.message;
+    }
+  }
+
+  async function testModel() {
+    const m = $("#s-test-msg");
+    m.className = "small";
+    m.textContent = "请先保存设置；正在测试…";
+    try {
+      const r = await api("/api/settings/test", { body: {} });
+      m.className = r.ok ? "small ok" : "small bad";
+      m.textContent = `${r.ok ? "✅" : "❌"} ${r.message}（${Math.round(r.ms / 100) / 10} 秒）`;
+    } catch (err) {
+      m.className = "small bad";
+      m.textContent = err.message;
+    }
+  }
+
+  $("#btn-settings").addEventListener("click", openSettings);
+  $("#settings-close").addEventListener("click", () => $("#settings-panel").classList.add("hidden"));
+  $("#s-provider").addEventListener("change", setVis);
+  $("#s-keyenv").addEventListener("input", keyStatus);
+  $("#settings-form").addEventListener("submit", saveSettings);
+  $("#s-key-save").addEventListener("click", () => saveKey(false));
+  $("#s-key-clear").addEventListener("click", () => saveKey(true));
+  $("#s-test").addEventListener("click", testModel);
+
   // ---------- 绑定 ----------
   $("#btn-status").addEventListener("click", checkStatus);
   $("#login-start").addEventListener("click", () => loginStep("start"));

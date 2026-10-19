@@ -29,6 +29,7 @@ import {
 } from "./ecology.js";
 import {
   APPROVE_BUTTON_NAMES,
+  APPROVE_BUTTON_RE,
   EDITOR_IFRAME_FALLBACK,
   EDITOR_IFRAME_SELECTOR,
   EDITOR_SELECTOR,
@@ -362,7 +363,7 @@ export class OaService implements SubmissionDriver {
       const ed = await this.waitEditor(page);
       hasEditor = !!ed.frame;
       editorReason = ed.reason;
-      approveButtons = await page.getByRole("button", { name: APPROVE_BUTTON_NAMES[0]!, exact: true }).count().catch(() => 0);
+      approveButtons = await page.getByRole("button", { name: APPROVE_BUTTON_RE }).count().catch(() => 0);
     }
 
     const account = await this.resolveAccount(page, params, warnings);
@@ -387,12 +388,12 @@ export class OaService implements SubmissionDriver {
       current_node: fields["current_node"]?.value ?? null,
       actionable: approvable && hasEditor && approveButtons === 1,
       actionable_reason: !approvable
-        ? "没有“批准”操作（可能已办结、非本人待办或无权限）"
+        ? "没有“批准/提交”操作（可能已办结、非本人待办或无权限）"
         : !hasEditor
           ? editorReason
           : approveButtons !== 1
-            ? `页面上“批准”按钮数量为 ${approveButtons}，不唯一`
-            : `可办理：存在“批准”操作、唯一的批准按钮和${editorReason}`,
+            ? `页面上“批准/提交”按钮数量为 ${approveButtons}，不唯一`
+            : `可办理：存在“批准/提交”操作、唯一的对应按钮和${editorReason}`,
       operations: menus.slice(0, 20),
       opinions: ops,
       opinions_total: cap.logList?.totalCount ?? null,
@@ -815,8 +816,8 @@ export class OaService implements SubmissionDriver {
           await editor.fill("", { timeout: 5_000 }).catch(() => undefined);
           throw new SubmitStageError("before_click", "编辑器回读与冻结意见不一致，已清空，未点击批准");
         }
-        const count = await page.getByRole("button", { name: APPROVE_BUTTON_NAMES[0]!, exact: true }).count();
-        if (count !== 1) throw new SubmitStageError("before_click", `批准按钮数量为 ${count}，不唯一，未点击`);
+        const count = await page.getByRole("button", { name: APPROVE_BUTTON_RE }).count();
+        if (count !== 1) throw new SubmitStageError("before_click", `“批准/提交”按钮数量为 ${count}，不唯一，未点击`);
       } catch (e) {
         if (e instanceof SubmitStageError) throw e;
         throw new SubmitStageError("before_click", e instanceof Error ? e.message.split("\n")[0]! : String(e));
@@ -843,7 +844,7 @@ export class OaService implements SubmissionDriver {
       page.once("close", () => (obs.page_closed = true));
       onBeforeClick();
       try {
-        await page.getByRole("button", { name: APPROVE_BUTTON_NAMES[0]!, exact: true }).click({ timeout: 10_000, noWaitAfter: true });
+        await page.getByRole("button", { name: APPROVE_BUTTON_RE }).click({ timeout: 10_000, noWaitAfter: true });
       } catch (e) {
         page.off("response", onResponse);
         throw new SubmitStageError("after_click", e instanceof Error ? e.message.split("\n")[0]! : String(e));

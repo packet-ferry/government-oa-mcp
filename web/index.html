@@ -10,10 +10,59 @@
 <header class="top">
   <div class="brand">公文批阅工作台</div>
   <div class="who"><span id="user"></span> · <span id="model"></span></div>
+  <button id="btn-settings" class="ghost" type="button">设置</button>
   <button id="btn-status" class="ghost" type="button">检查连接</button>
 </header>
 
 <section id="status-bar" class="status hidden"></section>
+
+<section id="settings-panel" class="panel hidden">
+  <div class="row settings-head"><h2>设置</h2><button type="button" id="settings-close" class="ghost">关闭</button></div>
+  <form id="settings-form">
+    <h3>批阅模型</h3>
+    <label class="field">模型来源
+      <select id="s-provider">
+        <option value="claude-code">Claude Code（使用本机 Claude 订阅）</option>
+        <option value="anthropic">Claude API（Anthropic Key）</option>
+        <option value="openai-compatible">OpenAI 兼容 API（DeepSeek、通义等）</option>
+      </select>
+    </label>
+    <div class="grp cc">
+      <label class="field">Claude Code 路径 <input id="s-cc-path"></label>
+      <label class="field">模型（留空用默认） <input id="s-cc-model" placeholder="如 claude-sonnet-5-5"></label>
+      <label class="field">单件超时（秒） <input id="s-cc-timeout" type="number" min="60" max="1800"></label>
+      <label class="check"><input id="s-cc-sub" type="checkbox"> 只用订阅（去掉 API Key 环境变量）</label>
+      <p id="s-cc-status" class="small muted"></p>
+    </div>
+    <div class="grp api">
+      <label class="field">模型名称 <input id="s-model" placeholder="如 claude-sonnet-5-5 / deepseek-chat"></label>
+      <label class="field oc">接口地址 <input id="s-base" placeholder="如 https://api.deepseek.com"></label>
+      <label class="field">Key 名称 <input id="s-keyenv" placeholder="如 ANTHROPIC_API_KEY"></label>
+      <div class="row wrap"><input id="s-key" type="password" autocomplete="off" placeholder="粘贴 API Key（只保存在本机，不会显示）"><button type="button" id="s-key-save" class="ghost">保存 Key</button><button type="button" id="s-key-clear" class="ghost">清除</button></div>
+      <p id="s-key-status" class="small muted"></p>
+    </div>
+    <div class="row wrap">
+      <label class="field inline">每件最多步数 <input id="s-steps" type="number" min="3" max="40"></label>
+      <label class="field inline">每件读取上限（字） <input id="s-total" type="number" min="10000" max="300000" step="1000"></label>
+    </div>
+    <div class="row wrap"><button type="button" id="s-test" class="ghost">测试模型连接</button><span id="s-test-msg" class="small"></span></div>
+
+    <h3>处理背景</h3>
+    <label class="field">我的职务 <input id="s-role"></label>
+    <label class="field">分管单位（用顿号或逗号分隔） <input id="s-units"></label>
+    <label class="field">无具体任务时的默认意见 <input id="s-default"></label>
+    <label class="field">拟办规则（每行一条） <textarea id="s-rules" rows="7"></textarea></label>
+
+    <h3>手写识别</h3>
+    <label class="check"><input id="s-paddle" type="checkbox"> 疑似手写页用 PaddleOCR 复识别</label>
+    <label class="field inline">每个附件最多复识别页数 <input id="s-paddle-max" type="number" min="0" max="200"></label>
+    <p id="s-paddle-status" class="small muted"></p>
+
+    <h3>只读信息</h3>
+    <pre id="s-readonly" class="small"></pre>
+    <div class="row"><button type="submit">保存设置</button><span id="s-save-msg" class="small"></span></div>
+  </form>
+</section>
 
 <section id="login-panel" class="panel hidden">
   <h2>登录 OA</h2>

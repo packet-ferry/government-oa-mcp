@@ -4,7 +4,8 @@ import { EventEmitter } from "node:events";
 import { randomUUID } from "node:crypto";
 import type { App } from "../app.js";
 import { createLlm, type ChatMessage, type LlmClient } from "../agent/llm.js";
-import { askAboutDocument, reviewDocument, type Card, type ReviewOptions } from "../agent/reviewer.js";
+import { askAboutDocument, reviewDocument, type Card, type ReviewOptions, type ReviewResult } from "../agent/reviewer.js";
+import { ClaudeCodeReviewer } from "../agent/claude-code.js";
 import { OaError } from "../core/errors.js";
 import { log } from "../core/log.js";
 import { normalizeOpinion } from "../submit/opinion.js";
@@ -37,14 +38,39 @@ export interface WorkbenchEvent {
   message?: string;
 }
 
+/** 批阅智能体的统一接口：进程内 LLM（API）或 Claude Code（订阅）。 */
+export interface Reviewer {
+  readonly label: string;
+  review(requestId: string, title: string, signal?: AbortSignal): Promise<ReviewResult>;
+  ask(requestId: string, prior: ChatMessage[], question: string): Promise<{ answer: string; revised_opinion: string | null; usage: { input: number; output: number } }>;
+}
+
+class LlmReviewer implements Reviewer {
+  readonly label: string;
+  constructor(
+    private readonly app: App,
+    private readonly llm: LlmClient,
+    private readonly opts: () => ReviewOptions,
+  ) {
+    this.label = llm.label;
+  }
+  review(requestId: string, title: string, signal?: AbortSignal): Promise<ReviewResult> {
+    return reviewDocument(this.app, this.llm, requestId, title, this.opts(), signal);
+  }
+  async ask(requestId: string, prior: ChatMessage[], question: string) {
+    const r = await askAboutDocument(this.app, this.llm, requestId, prior, question, this.opts());
+    return { answer: r.answer, revised_opinion: r.revised_opinion, usage: r.usage };
+  }
+}
+
 export class Workbench {
   readonly events = new EventEmitter();
   private running: { batchId: string; abort: AbortController } | null = null;
-  private llm: LlmClient | undefined;
+  private reviewerInstance: Reviewer | undefined;
 
   constructor(
     private readonly app: App,
-    private readonly llmFactory: () => LlmClient = () => createLlm(app.config.llm),
+    private readonly llmFactory?: () => LlmClient,
   ) {
     this.events.setMaxListeners(50);
     // 进程重启：未完成的批次与卡片如实标记，不自动重跑
@@ -53,9 +79,26 @@ export class Workbench {
     db.prepare("UPDATE web_cards SET status = 'failed', error = '服务重启，批阅中断', updated_at = ? WHERE status IN ('queued','reviewing')").run(Date.now());
   }
 
-  private model(): LlmClient {
-    this.llm ??= this.llmFactory();
-    return this.llm;
+  /** 当前批阅智能体（按配置创建；设置变更后调用 resetReviewer 重新创建） */
+  private reviewer(): Reviewer {
+    if (!this.reviewerInstance) {
+      if (this.llmFactory) this.reviewerInstance = new LlmReviewer(this.app, this.llmFactory(), () => this.opts());
+      else if (this.app.config.llm.provider === "claude-code") this.reviewerInstance = new ClaudeCodeReviewer(this.app);
+      else this.reviewerInstance = new LlmReviewer(this.app, createLlm(this.app.config.llm), () => this.opts());
+    }
+    return this.reviewerInstance;
+  }
+
+  resetReviewer(): void {
+    this.reviewerInstance = undefined;
+  }
+
+  reviewerLabel(): string {
+    try {
+      return this.reviewer().label;
+    } catch (e) {
+      return `未就绪：${e instanceof Error ? e.message : String(e)}`;
+    }
   }
 
   private opts(): ReviewOptions {
@@ -120,7 +163,7 @@ export class Workbench {
   async startBatch(user: string, limit: number, skip: string[]): Promise<string> {
     if (this.running) throw new OaError("LOCK_BUSY", "已有批次正在批阅，请等待完成或取消");
     if (!Number.isInteger(limit) || limit < 1 || limit > 30) throw new OaError("INVALID_ARGUMENT", "件数需在 1~30 之间");
-    const model = this.model().label;
+    const model = this.reviewer().label;
     const batchId = `b_${Date.now().toString(36)}_${randomUUID().slice(0, 6)}`;
     this.app.store.db
       .prepare("INSERT INTO web_batches(batch_id, created_by, created_at, status, limit_n, skip_json, model) VALUES (?, ?, ?, 'running', ?, ?, ?)")
@@ -171,7 +214,7 @@ export class Workbench {
           continue;
         }
         this.setCard(c.card_id, { status: "reviewing" });
-        const r = await reviewDocument(this.app, this.model(), c.request_id, c.title, this.opts(), signal);
+        const r = await this.reviewer().review(c.request_id, c.title, signal);
         if (r.card) {
           const op = normalizeOpinion(r.card.opinion);
           this.setCard(c.card_id, { status: "ready", card_json: JSON.stringify(r.card), draft_opinion: op, final_opinion: op, usage_json: JSON.stringify(r.usage), transcript_json: JSON.stringify(r.transcript.slice(-40)), error: null });
@@ -213,7 +256,7 @@ export class Workbench {
     ];
     for (const m of this.messages(cardId).slice(-10)) prior.push(m.role === "user" ? { role: "user", content: m.content } : { role: "assistant", content: m.content });
     this.app.store.db.prepare("INSERT INTO web_messages(card_id, role, content, created_by, created_at) VALUES (?, 'user', ?, ?, ?)").run(cardId, q, user, Date.now());
-    const r = await askAboutDocument(this.app, this.model(), c.request_id, prior, q, this.opts());
+    const r = await this.reviewer().ask(c.request_id, prior, q);
     const answer = r.answer || (r.revised_opinion ? "已给出修改后的意见草稿。" : "（无回答）");
     this.app.store.db.prepare("INSERT INTO web_messages(card_id, role, content, created_by, created_at) VALUES (?, 'assistant', ?, NULL, ?)").run(cardId, answer + (r.revised_opinion ? `\n\n【建议意见】${r.revised_opinion}` : ""), Date.now());
     this.emit({ type: "card", card_id: cardId, batch_id: c.batch_id, status: c.status });

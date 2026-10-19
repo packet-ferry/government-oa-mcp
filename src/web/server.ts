@@ -11,6 +11,7 @@ import { OaError, toErrorPayload } from "../core/errors.js";
 import { log } from "../core/log.js";
 import type { LoginStep } from "../oa/login.js";
 import type { Workbench, WorkbenchEvent } from "./workbench.js";
+import { Settings } from "./settings.js";
 
 const STATIC_DIR = path.join(PROJECT_ROOT, "web");
 const STATIC: Record<string, string> = { "/": "index.html", "/app.js": "app.js", "/app.css": "app.css" };
@@ -46,11 +47,13 @@ export class WebServer {
   private sse = new Set<http.ServerResponse>();
   private login: LoginStep | null = null;
   private loginBusy = false;
+  private settings: Settings;
 
   constructor(
     private readonly app: App,
     private readonly wb: Workbench,
   ) {
+    this.settings = new Settings(app, wb);
     wb.events.on("event", (e: WorkbenchEvent) => this.broadcast(e));
   }
 
@@ -154,7 +157,7 @@ export class WebServer {
         t = randomBytes(24).toString("base64url");
         this.csrf.set(user, t);
       }
-      return this.json(res, 200, { user, csrf: t, model: this.app.config.llm.provider + ":" + this.app.config.llm.model, running_batch: this.wb.runningBatch(), login: this.login });
+      return this.json(res, 200, { user, csrf: t, model: this.wb.reviewerLabel(), running_batch: this.wb.runningBatch(), login: this.login });
     }
     if (p === "/api/events") {
       res.writeHead(200, { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-store", Connection: "keep-alive", "X-Accel-Buffering": "no" });
@@ -172,6 +175,7 @@ export class WebServer {
       return this.json(res, 200, { overall: h.overall, login: h.login, account: h.account, recommendations: h.recommendations, layers: h.layers.map((l) => ({ name: l.name, ok: l.ok, code: l.code })) });
     }
     if (p === "/api/batches") return this.json(res, 200, { batches: this.wb.listBatches(), running: this.wb.runningBatch() });
+    if (p === "/api/settings") return this.json(res, 200, this.settings.view());
     let m = /^\/api\/batches\/([\w-]+)$/.exec(p);
     if (m) return this.json(res, 200, this.wb.batch(m[1]!));
     m = /^\/api\/cards\/([\w-]+)\/messages$/.exec(p);
@@ -230,6 +234,9 @@ export class WebServer {
     if (m) return this.json(res, 200, await this.wb.ask(m[1]!, String(b["question"] ?? ""), user));
     m = /^\/api\/cards\/([\w-]+)\/recheck$/.exec(p);
     if (m) return this.json(res, 200, await this.wb.recheck(m[1]!));
+    if (p === "/api/settings") return this.json(res, 200, this.settings.update(b, user));
+    if (p === "/api/settings/key") return this.json(res, 200, this.settings.setKey(String(b["env"] ?? ""), String(b["key"] ?? ""), user));
+    if (p === "/api/settings/test") return this.json(res, 200, await this.settings.test());
     if (p === "/api/approve") {
       const ids = Array.isArray(b["card_ids"]) ? (b["card_ids"] as unknown[]).map(String) : [];
       return this.json(res, 200, await this.wb.approve(ids, user));
