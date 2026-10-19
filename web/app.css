@@ -80,3 +80,50 @@ button, input, select, textarea, .panel, .card, .detail, .status { border-radius
 .approve-bar { border-top: 2px solid var(--gold); }
 .status { background: var(--chip); border-left: 3px solid var(--gold); }
 @media (max-width: 600px) { .top { gap: 8px; } .brand { flex: 1; font-size: 16px; letter-spacing: 1px; } .top button { padding: 5px 9px; font-size: 13px; } }
+
+/* 页签、提醒、归档、督办、知识库 */
+body:not(.v-review) .view-review { display: none !important; }
+body:not(.v-tasks) .view-tasks { display: none !important; }
+body:not(.v-kb) .view-kb { display: none !important; }
+.tabs { display: flex; gap: 4px; padding: 8px 16px 0; border-bottom: 1px solid var(--line); background: var(--bg); }
+.tab { background: transparent; color: var(--muted); border: 1px solid transparent; border-bottom: 0; border-radius: 4px 4px 0 0; padding: 6px 18px; font-family: var(--title-font); font-weight: 700; }
+.tab.active { color: var(--head); background: var(--card); border-color: var(--line); border-top: 2px solid var(--accent); margin-bottom: -1px; }
+.tab-badge { display: inline-block; margin-left: 6px; min-width: 18px; padding: 0 5px; border-radius: 9px; background: var(--accent); color: #fff; font: 12px/18px sans-serif; }
+.reminder { margin: 10px 16px 0; padding: 8px 14px; border-left: 3px solid var(--gold); background: var(--chip); border-radius: 4px; cursor: pointer; }
+.reminder.bad { border-left-color: var(--bad); color: var(--bad); }
+.grow { flex: 1; min-width: 160px; }
+h4 { margin: 10px 0 4px; font: 700 14px var(--title-font); color: var(--head); }
+.archive { margin-top: 8px; border-top: 1px dashed var(--line); padding-top: 6px; }
+.archive > summary { cursor: pointer; font-family: var(--title-font); color: var(--head); font-weight: 700; }
+.archive-body { padding: 4px 0; }
+.chip { display: inline-flex; align-items: center; gap: 3px; font-size: 13px; padding: 2px 8px; border: 1px solid var(--line); border-radius: 3px; background: var(--card); }
+.excl { color: var(--muted); }
+.task-edit { margin: 6px 0; padding: 6px 8px; border: 1px solid var(--line); border-radius: 4px; background: var(--card); }
+.task-edit input.grow { min-width: 200px; }
+.task-edit.uncertain { border-color: var(--warn); background: color-mix(in srgb, var(--warn) 8%, var(--card)); }
+.task-edit .hl { border-color: var(--gold); font-weight: 600; }
+.task-edit input[type=date] { width: auto; }
+.small-btn { padding: 3px 8px; font-size: 13px; }
+.task { margin: 8px 0; padding: 10px 12px; background: var(--card); border: 1px solid var(--line); border-left: 3px solid var(--line); border-radius: 4px; }
+.task.due-overdue { border-left-color: var(--bad); }
+.task.due-overdue .meta { color: var(--bad); }
+.task.due-soon { border-left-color: var(--gold); }
+.task.due-closed { opacity: .7; }
+.task .badge.done { color: var(--ok); }
+.progress { margin: 4px 0; color: var(--muted); }
+.btn-link { font-size: 14px; color: var(--accent); text-decoration: none; border: 1px solid var(--line); border-radius: 4px; padding: 6px 12px; }
+.kb-answer { margin: 8px 0 14px; padding: 10px 14px; border-left: 3px solid var(--gold); background: var(--op-bg); border-radius: 4px; }
+.kb-answer .answer { white-space: pre-wrap; margin: 0 0 6px; }
+.kb-doc { margin: 8px 0; padding: 8px 12px; border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 4px; background: var(--card); }
+.kb-doc > summary { cursor: pointer; }
+.kb-doc.st-superseded, .kb-doc.st-repealed, .kb-doc.st-expired { border-left-color: var(--line); opacity: .8; }
+.badge.st-active { color: var(--ok); }
+.snippet { color: var(--muted); }
+.kb-body p { white-space: pre-wrap; }
+.related .warn { color: var(--bad); }
+#view-tasks h3, #view-kb h3 { font: 700 15px var(--title-font); color: var(--head); margin: 14px 0 4px; }
+.task-edit.link { border-left: 3px solid var(--gold); }
+.entity { gap: 4px; }
+.chip-x { background: transparent; color: var(--muted); padding: 0 2px; border: 0; font-size: 14px; line-height: 1; }
+.entity-hist p { margin: 2px 0; }
+.style-out { margin: 6px 0 10px; padding: 8px 12px; border-left: 3px solid var(--gold); background: var(--op-bg); border-radius: 4px; }

@@ -10,6 +10,8 @@ const PROJECT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 
 const ContextSchema = z.object({
   role: z.string(),
   supervised_units: z.array(z.string()).min(1),
+  /** 业务领域（归档分类用） */
+  domains: z.array(z.string()).default(["房地产市场", "物业管理", "村镇建设", "住房保障", "城市建设", "建筑业与工程质量", "安全生产", "生态环保", "综合行政"]),
   style_rules: z.array(z.string()),
   default_opinion_when_no_task: z.string(),
   submission_rules: z.array(z.string()),
@@ -118,6 +120,13 @@ export const ConfigSchema = z.object({
     }),
   }),
   context: ContextSchema,
+  backup: z
+    .object({
+      /** 留空 = 数据目录下 backups/ */
+      dir: z.string().default(""),
+      keep: z.number().int().min(1).max(365).default(30),
+    })
+    .default({ dir: "", keep: 30 }),
   log_level: z.enum(["debug", "info", "warn", "error"]),
 });
 
@@ -200,6 +209,7 @@ export function defaultConfig(): Config {
     context: {
       role: "住房和城乡建设局副局长",
       supervised_units: ["物业服务中心", "村镇办", "房管所"],
+      domains: ["房地产市场", "物业管理", "村镇建设", "住房保障", "城市建设", "建筑业与工程质量", "安全生产", "生态环保", "综合行政"],
       style_rules: [
         "只按分管单位（物业服务中心、村镇办、房管所）的职责拟办，不把其他单位职责推给这三个单位，不点名其他科室或领导。",
         "不得仅凭标题判断职责，须阅读正文和必要附件核对责任单位；建设项目可能属于项目室等其他单位。",
@@ -215,6 +225,7 @@ export function defaultConfig(): Config {
         "状态为 unknown 的操作先用 get_submission_status 核验，不得重新准备同一件直到核验结论明确。",
       ],
     },
+    backup: { dir: "", keep: 30 },
     log_level: "info",
   };
 }

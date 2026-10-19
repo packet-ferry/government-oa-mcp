@@ -37,5 +37,25 @@ export function buildReviewServer(app: App, requestId: string): McpServer {
     },
     async (args) => text(await runTool(app, requestId, "search_attachment", args, cap)),
   );
+  server.registerTool(
+    "search_knowledge",
+    {
+      title: "检索政策知识库",
+      description: "检索本机政策知识库中已入库的旧政策（含失效/被替代的并标明状态），返回 doc_id、标题、文号、状态、要点和命中段落。",
+      inputSchema: { query: z.string().min(1).max(200) },
+      annotations: { readOnlyHint: true },
+    },
+    async (args) => text(await runTool(app, requestId, "search_knowledge", args, cap)),
+  );
+  server.registerTool(
+    "search_tasks",
+    {
+      title: "检索督办台账",
+      description: "检索督办台账中未办结的事项（事项、责任单位、截止日期、来源公文），用于判断本件是否是某事项的回复，或催办、补充、延期通知。",
+      inputSchema: { query: z.string().min(1).max(200) },
+      annotations: { readOnlyHint: true },
+    },
+    async (args) => text(await runTool(app, requestId, "search_tasks", args, cap)),
+  );
   return server;
 }

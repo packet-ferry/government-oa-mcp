@@ -5,6 +5,7 @@ import { App } from "./app.js";
 import { log } from "./core/log.js";
 import { buildServer } from "./mcp/server.js";
 import { buildReviewServer } from "./mcp/review-scope.js";
+import { buildKnowledgeServer } from "./mcp/knowledge.js";
 
 // 防止依赖库误写 stdout 污染协议流
 console.log = (...args: unknown[]) => process.stderr.write(args.map(String).join(" ") + "\n");
@@ -16,7 +17,7 @@ async function main(): Promise<void> {
   // 批阅专用模式：只读工具、锁定一件公文（由 Web 工作台为 Claude Code 无头模式启动）
   const scope = process.env.OA_MCP_REVIEW_SCOPE;
   if (scope !== undefined && !/^\d{4,12}$/.test(scope)) throw new Error("OA_MCP_REVIEW_SCOPE 必须是 request ID");
-  const server = scope ? buildReviewServer(app, scope) : buildServer(app);
+  const server = scope ? buildReviewServer(app, scope) : process.env.OA_MCP_KB_SCOPE === "1" ? buildKnowledgeServer(app) : buildServer(app);
   const transport = new StdioServerTransport();
   let closing = false;
   const shutdown = async (reason: string) => {

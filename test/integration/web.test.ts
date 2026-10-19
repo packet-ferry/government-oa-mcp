@@ -24,6 +24,17 @@ class FakeLlm implements LlmClient {
     const toolMsgs = req.messages.filter((m) => m.role === "tool") as Extract<ChatMessage, { role: "tool" }>[];
     const last = req.messages[req.messages.length - 1]!;
     const id = `t${this.calls}`;
+    if (req.tools.some((t) => t.name === "propose_rules")) {
+      return { text: "", toolCalls: [{ id, name: "propose_rules", arguments: { rules: ["无具体任务时只写“已阅。”", "点名单位时写全称"] } }], usage, stop: "tool" };
+    }
+    if (req.tools.some((t) => t.name === "answer")) {
+      // 知识库问答：先检索，再带出处回答；没命中就说没有
+      const found = toolMsgs.find((m) => m.name === "search_knowledge");
+      if (!found) return { text: "", toolCalls: [{ id, name: "search_knowledge", arguments: { query: (req.messages[0] as { content: string }).content } }], usage, stop: "tool" };
+      const r = JSON.parse(found.content) as { results: { doc_id: string; title: string }[] };
+      const top = r.results[0];
+      return { text: "", toolCalls: [{ id, name: "answer", arguments: top ? { answer: `依据《${top.title}》作答。`, citations: [{ doc_id: top.doc_id, title: top.title, location: "表单" }] } : { answer: "知识库中没有找到相关规定", citations: [] } }], usage, stop: "tool" };
+    }
     if (req.tools.some((t) => t.name === "revise_opinion")) {
       if (last.role === "user") return { text: "", toolCalls: [{ id, name: "revise_opinion", arguments: { opinion: "已阅。请房管所按期报送巡查台账。" } }], usage, stop: "tool" };
       return { text: "涉及房管所的是公房安全巡查一条。", toolCalls: [], usage, stop: "end" };
@@ -45,6 +56,31 @@ class FakeLlm implements LlmClient {
     }
     const attText = toolMsgs.filter((m) => m.name === "read_attachment").map((m) => m.content).join("\n");
     const hit = attText.includes("房管所");
+    const title = /标题“(.+)”/.exec((req.messages[0] as { content: string }).content)?.[1] ?? "";
+    const isPolicy = title.includes("办法");
+    // 政策件先查一次知识库
+    if (isPolicy && !toolMsgs.find((m) => m.name === "search_knowledge")) return { text: "", toolCalls: [{ id, name: "search_knowledge", arguments: { query: "物业服务 管理办法" } }], usage, stop: "tool" };
+    const isReply = title.includes("报送") && title.includes("回复");
+    const isUrge = title.includes("催办");
+    if ((isReply || isUrge) && !toolMsgs.find((m) => m.name === "search_tasks")) return { text: "", toolCalls: [{ id, name: "search_tasks", arguments: { query: "幸福小区 公房安全巡查" } }], usage, stop: "tool" };
+    const ts = toolMsgs.find((m) => m.name === "search_tasks");
+    const openTasks = (ts ? (JSON.parse(ts.content) as { tasks?: { task_id: string; item: string; source_title: string }[] }).tasks ?? [] : []).filter((t) => t.source_title.includes("幸福小区"));
+    const kb = toolMsgs.find((m) => m.name === "search_knowledge");
+    const kbHits = kb ? (JSON.parse(kb.content) as { results?: { doc_id: string; title: string }[] }).results ?? [] : [];
+    const archive = {
+      handling: [...(isPolicy ? ["policy"] : []), ...(hit || title.includes("核对") ? ["task"] : []), ...(!isPolicy && !hit ? ["info"] : [])],
+      domains: ["物业管理"],
+      policy: isPolicy ? { doc_no: `测政发〔2026〕${rid.slice(-2)}号`, issuer: "测试市政府", issued_date: "2026-10-01", effective_date: "2026-11-01", expiry_date: null, supersedes: title.includes("修订") ? ["测政发〔2026〕21号"] : [], points: [{ text: "物业服务收费实行政府指导价", source: "表单", location: "表单" }] } : null,
+      tasks: hit && !isReply && !isUrge
+        ? [{ item: "开展公房安全巡查", units: ["房管所"], direction: "down", deadline: "2020-01-01", deadline_text: "立即", quote: "请房管所牵头落实", source: "附件 p1", uncertain: false }]
+        : title.includes("核对")
+          ? [{ item: "报送统计表", units: [], direction: "up", deadline: null, quote: "按时报送", source: "表单", uncertain: true }]
+          : [],
+      meeting: null,
+      task_links: openTasks.slice(0, 1).map((t) => ({ task_id: t.task_id, item: t.item, action: isReply ? "done" : "merge", note: isReply ? "房管所已报送巡查台账" : "上级催办", new_deadline: isUrge ? "2099-12-31" : null })),
+      entities: title.includes("幸福小区") ? [{ name: "幸福小区", type: "community" }] : [],
+      related: kbHits.slice(0, 1).map((h) => ({ doc_id: h.doc_id, title: h.title, relation: title.includes("修订") ? "supersedes" : "related", note: "同一事项" })),
+    };
     return {
       text: "",
       toolCalls: [
@@ -58,6 +94,7 @@ class FakeLlm implements LlmClient {
             opinion: hit ? "同意拟办意见。请房管所牵头落实。" : "已阅。",
             completeness_notes: "已完整读取",
             needs_human_check: [],
+            archive,
           },
         },
       ],
@@ -163,7 +200,7 @@ describe("批阅与批准", () => {
     expect(a.final_opinion).toBe("同意拟办意见。请房管所牵头落实。");
     expect(b.final_opinion).toBe("已阅。");
     // 只读工具集，且越权读取被拒（记录在 transcript 中）
-    expect(fake.toolsSeen.sort()).toEqual(["finish_card", "read_attachment", "read_document", "search_attachment"]);
+    expect(fake.toolsSeen.sort()).toEqual(["finish_card", "read_attachment", "read_document", "search_attachment", "search_knowledge", "search_tasks"]);
     const tr = JSON.parse(String(app.store.db.prepare("SELECT transcript_json FROM web_cards WHERE card_id = ?").get(a.card_id)!["transcript_json" as never]));
     expect(JSON.stringify(tr)).toContain("attachment_id 不属于当前公文");
     // 修改意见并批准两件
@@ -205,7 +242,7 @@ describe("批阅与批准", () => {
   it("追问：回答并给出修改意见草稿（不自动替换）", async () => {
     sim.add(doc("28000003", "巡查通知", { attachments: [{ fileid: "3003", name: "a.ofd", data: buildOfd({ pages: 1, keywordPage: 1, keyword: "房管所" }) }] }));
     const csrf = (await call("/api/session")).data.csrf as string;
-    const batchId = (await call("/api/batches", { body: { limit: 1 }, csrf })).data.batch_id as string;
+    const batchId = (await call("/api/batches", { body: { limit: 1, skip: [...sim.docs.keys()].filter((k) => k !== "28000003") }, csrf })).data.batch_id as string;
     const done = await until(() => call(`/api/batches/${batchId}`), (r) => r.data.batch?.status === "done");
     const c = (done.data.cards as any[])[0];
     const r = await call(`/api/cards/${c.card_id}/ask`, { body: { question: "哪条涉及房管所？" }, csrf });
@@ -255,8 +292,8 @@ describe("Claude Code（订阅）作为批阅智能体", () => {
       expect(card.final_opinion).toBe("同意拟办意见。请房管所牵头落实。");
       const info = JSON.parse(card.card!.summary.replace(/^【[^】]*】/, ""));
       expect(info.checks).toMatchObject({ print: true, tools_empty: true, strict: true, no_settings: true, env_has_api_key: false });
-      expect(info.checks.allowed).toBe("mcp__oa__read_document,mcp__oa__read_attachment,mcp__oa__search_attachment");
-      expect(info.tools).toEqual(["read_attachment", "read_document", "search_attachment"]);
+      expect(info.checks.allowed).toBe("mcp__oa__read_document,mcp__oa__read_attachment,mcp__oa__search_attachment,mcp__oa__search_knowledge,mcp__oa__search_tasks");
+      expect(info.tools).toEqual(["read_attachment", "read_document", "search_attachment", "search_knowledge", "search_tasks"]);
       expect(info.cross_doc_refused).toBe(true);
       expect(wb2.reviewerLabel()).toContain("claude-code");
       const r = await wb2.ask(card.card_id, "还有什么要注意？", USER);
@@ -289,5 +326,136 @@ describe("网页设置", () => {
     expect((await call("/api/settings", { body: { web: { allowed_logins: ["evil@x.com"] } }, csrf })).status).toBe(400);
     expect((await call("/api/settings", { body: { llm: { api_key_env: "bad name" } }, csrf })).status).toBe(400);
     expect(app.config.web.allowed_logins).toEqual([USER]);
+  });
+});
+
+describe("记忆：归档、督办、知识库", () => {
+  it("提交成功后才入库；拿不准的事项须先核对；不入库的件不进台账；替代关系与问答出处", async () => {
+    const csrf = (await call("/api/session")).data.csrf as string;
+    sim.add(doc("28000021", "关于开展公房安全巡查的通知", { attachments: [{ fileid: "3021", name: "通知.ofd", data: buildOfd({ pages: 1, keywordPage: 1, keyword: "房管所" }) }] }));
+    sim.add(doc("28000022", "测试市物业服务管理办法"));
+    sim.add(doc("28000023", "报送统计表（需核对）"));
+    sim.add(doc("28000024", "涉密通知（不入库）", { attachments: [{ fileid: "3024", name: "通知.ofd", data: buildOfd({ pages: 1, keywordPage: 1, keyword: "房管所" }) }] }));
+    const start = await call("/api/batches", { body: { limit: 4, skip: [...sim.docs.keys()].filter((k) => !["28000021", "28000022", "28000023", "28000024"].includes(k)) }, csrf });
+    const batchId = start.data.batch_id as string;
+    const done = await until(() => call(`/api/batches/${batchId}`), (r) => r.data.batch?.status === "done");
+    const cards = done.data.cards as any[];
+    const by = (rid: string) => cards.find((c) => c.request_id === rid);
+    const inspect = by("28000021"), policy = by("28000022"), unsure = by("28000023"), secret = by("28000024");
+    expect(inspect.archive.tasks[0].units).toEqual(["房管所"]);
+    expect(policy.archive.handling).toContain("policy");
+    // 未提交前不入库
+    expect((await call("/api/tasks?status=all")).data.tasks.filter((t: any) => t.request_id === "28000021")).toHaveLength(0);
+    // 需核对的事项挡住批准
+    const blocked = await call("/api/approve", { body: { card_ids: [unsure.card_id] }, csrf });
+    expect(blocked.status).toBe(400);
+    expect(blocked.data.error.message).toContain("核对");
+    const fixed = { ...unsure.archive, tasks: [{ ...unsure.archive.tasks[0], units: ["本局"], uncertain: false, deadline: "2099-01-01" }] };
+    expect((await call(`/api/cards/${unsure.card_id}/archive`, { body: { archive: fixed, excluded: false }, csrf })).status).toBe(200);
+    // 标“不入库”
+    expect((await call(`/api/cards/${secret.card_id}/archive`, { body: { archive: secret.archive, excluded: true }, csrf })).status).toBe(200);
+    const ap = await call("/api/approve", { body: { card_ids: [inspect.card_id, policy.card_id, unsure.card_id, secret.card_id] }, csrf });
+    expect(ap.status).toBe(200);
+    await until(() => call(`/api/batches/${batchId}`), (r) => (r.data.cards as any[]).every((c) => c.status === "submitted"));
+    const after = (await call(`/api/batches/${batchId}`)).data.cards as any[];
+    expect(after.find((c) => c.request_id === "28000024").archive_status).toBe("excluded");
+    expect(after.find((c) => c.request_id === "28000021").archive_status).toBe("committed");
+    const tasks = (await call("/api/tasks?status=all")).data.tasks as any[];
+    expect(tasks.map((t) => t.request_id).filter((r) => r >= "28000021").sort()).toEqual(["28000021", "28000023"]);
+    const up = tasks.find((t) => t.request_id === "28000023");
+    expect(up.direction).toBe("up");
+    expect(tasks.find((t) => t.request_id === "28000021").due).toBe("overdue");
+    expect((await call("/api/reminders")).data.overdue).toBeGreaterThanOrEqual(1);
+    // 重复核验不重复入库
+    await call(`/api/cards/${inspect.card_id}/commit`, { body: {}, csrf });
+    expect(((await call("/api/tasks?status=all")).data.tasks as any[]).filter((t) => t.request_id === "28000021")).toHaveLength(1);
+    // 记进展、办结
+    const t1 = tasks.find((t) => t.request_id === "28000021");
+    const upd = await call(`/api/tasks/${t1.task_id}`, { body: { progress: "已督促房管所", status: "done" }, csrf });
+    expect(upd.data.status).toBe("done");
+    expect(upd.data.progress.at(-1).text).toContain("已督促房管所");
+    // 知识库：政策已入库，正文写入全文索引
+    const kb = await until(() => call("/api/kb?status=all"), (r) => (r.data.docs as any[]).some((d) => d.request_id === "28000022" && d.text_status === "ready"));
+    const pdoc = (kb.data.docs as any[]).find((d) => d.request_id === "28000022");
+    expect(pdoc.doc_no).toBe("测政发〔2026〕22号");
+    expect((await call(`/api/kb/search?q=${encodeURIComponent("物业服务管理办法")}`)).data.results[0].doc_id).toBe(pdoc.doc_id);
+    // 第二份“修订”办法替代第一份
+    sim.add(doc("28000025", "测试市物业服务管理办法（修订）"));
+    const b2 = (await call("/api/batches", { body: { limit: 1, skip: [...sim.docs.keys()].filter((k) => k !== "28000025") }, csrf })).data.batch_id as string;
+    const d2 = await until(() => call(`/api/batches/${b2}`), (r) => r.data.batch?.status === "done");
+    const c2 = (d2.data.cards as any[])[0];
+    expect(c2.request_id).toBe("28000025");
+    expect(c2.archive.related[0]).toMatchObject({ doc_id: pdoc.doc_id, relation: "supersedes" });
+    await call("/api/approve", { body: { card_ids: [c2.card_id] }, csrf });
+    await until(() => call(`/api/kb/${pdoc.doc_id}`), (r) => r.data.doc.status === "superseded");
+    // 问答：带出处；没有的说没有
+    const a1 = await call("/api/kb/ask", { body: { question: "物业服务 管理办法" }, csrf });
+    expect(a1.data.citations.length).toBe(1);
+    const a2 = await call("/api/kb/ask", { body: { question: "量子计算机采购" }, csrf });
+    expect(a2.data.answer).toContain("没有找到");
+    // 导出与备份
+    const md = await fetch(`${base}/api/kb/export.md`, { headers: { "Tailscale-User-Login": USER } }).then((r) => r.text());
+    expect(md).toContain("测试市物业服务管理办法");
+    expect(md).not.toContain("涉密通知");
+    const file = app.memory.backup();
+    expect(file).toMatch(/state-\d{4}-\d{2}-\d{2}\.sqlite$/);
+  });
+});
+
+describe("第二期：回文对账、催办合并、线索、批示习惯", () => {
+  it("回复件办结原事项、催办件改期限且不新建事项；同一线索提示历史；从修改记录总结规则", async () => {
+    const csrf = (await call("/api/session")).data.csrf as string;
+    const run = async (ids: string[]) => {
+      const b = (await call("/api/batches", { body: { limit: ids.length, skip: [...sim.docs.keys()].filter((k) => !ids.includes(k)) }, csrf })).data.batch_id as string;
+      const d = await until(() => call(`/api/batches/${b}`), (r) => r.data.batch?.status === "done");
+      return { b, cards: d.data.cards as any[] };
+    };
+    const submit = async (b: string, cards: any[]) => {
+      expect((await call("/api/approve", { body: { card_ids: cards.map((c) => c.card_id) }, csrf })).status).toBe(200);
+      await until(() => call(`/api/batches/${b}`), (r) => (r.data.cards as any[]).every((c) => c.status === "submitted"));
+    };
+    // 1) 交办：幸福小区公房巡查 → 新事项
+    const att = (n: string) => [{ fileid: n, name: "通知.ofd", data: buildOfd({ pages: 1, keywordPage: 1, keyword: "房管所" }) }];
+    sim.add(doc("28000031", "关于幸福小区公房安全巡查的通知", { attachments: att("3031") }));
+    const r1 = await run(["28000031"]);
+    // 改一下意见（供学习习惯）
+    await call(`/api/cards/${r1.cards[0].card_id}/opinion`, { body: { opinion: "同意。请房管所牵头落实幸福小区巡查。" }, csrf });
+    await submit(r1.b, r1.cards);
+    const before = ((await call("/api/tasks?status=all")).data.tasks as any[]).filter((t) => t.request_id === "28000031");
+    expect(before).toHaveLength(1);
+    // 2) 催办：合并、改期限，不新建
+    sim.add(doc("28000032", "关于公房安全巡查的催办通知（幸福小区）", { attachments: att("3032") }));
+    const r2 = await run(["28000032"]);
+    expect(r2.cards[0].archive.task_links[0]).toMatchObject({ action: "merge" });
+    expect(r2.cards[0].archive.tasks).toHaveLength(0);
+    // 线索提示
+    const hist = await call(`/api/entities?names=${encodeURIComponent("幸福小区")}&exclude=28000032`);
+    expect(hist.data.history[0].count).toBe(1);
+    await call(`/api/cards/${r2.cards[0].card_id}/opinion`, { body: { opinion: "已阅。请房管所抓紧。" }, csrf });
+    await submit(r2.b, r2.cards);
+    let t = (await call(`/api/tasks?status=all`)).data.tasks.find((x: any) => x.task_id === before[0].task_id);
+    expect(t.deadline).toBe("2099-12-31");
+    expect(t.progress.at(-1).text).toContain("催办");
+    // 3) 回复：办结
+    sim.add(doc("28000033", "房管所关于报送幸福小区巡查台账的回复", { attachments: att("3033") }));
+    const r3 = await run(["28000033"]);
+    expect(r3.cards[0].archive.task_links[0]).toMatchObject({ task_id: before[0].task_id, action: "done" });
+    await call(`/api/cards/${r3.cards[0].card_id}/opinion`, { body: { opinion: "已阅。办结。" }, csrf });
+    await submit(r3.b, r3.cards);
+    t = (await call(`/api/tasks?status=all`)).data.tasks.find((x: any) => x.task_id === before[0].task_id);
+    expect(t.status).toBe("done");
+    // 重复核验不重复记进展
+    const n = t.progress.length;
+    await call(`/api/cards/${r3.cards[0].card_id}/commit`, { body: {}, csrf });
+    t = (await call(`/api/tasks?status=all`)).data.tasks.find((x: any) => x.task_id === before[0].task_id);
+    expect(t.progress.length).toBe(n);
+    expect(((await call("/api/tasks?status=all")).data.tasks as any[]).filter((x) => ["28000032", "28000033"].includes(x.request_id))).toHaveLength(0);
+    // 4) 批示习惯：有 ≥3 条修改后可总结；只返回建议，不改规则
+    const rulesBefore = (await call("/api/settings")).data.context.style_rules.length;
+    const st = await call("/api/style/summarize", { body: {}, csrf });
+    expect(st.status).toBe(200);
+    expect(st.data.changed).toBeGreaterThanOrEqual(3);
+    expect(st.data.rules).toHaveLength(2);
+    expect((await call("/api/settings")).data.context.style_rules.length).toBe(rulesBefore);
   });
 });

@@ -147,6 +147,94 @@ CREATE TABLE IF NOT EXISTS web_messages (
   created_at INTEGER NOT NULL
 );
 
+-- 记忆：政策知识库、督办台账、会议
+CREATE TABLE IF NOT EXISTS kb_docs (
+  doc_id TEXT PRIMARY KEY,
+  request_id TEXT NOT NULL UNIQUE,
+  title TEXT NOT NULL,
+  doc_no TEXT,
+  issuer TEXT,
+  issued_date TEXT,
+  effective_date TEXT,
+  expiry_date TEXT,
+  status TEXT NOT NULL DEFAULT 'active',
+  superseded_by TEXT,
+  supersedes_json TEXT NOT NULL DEFAULT '[]',
+  domains_json TEXT NOT NULL DEFAULT '[]',
+  points_json TEXT NOT NULL DEFAULT '[]',
+  text_status TEXT NOT NULL DEFAULT 'pending',
+  card_id TEXT,
+  created_by TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS kb_chunks (
+  chunk_id INTEGER PRIMARY KEY AUTOINCREMENT,
+  doc_id TEXT NOT NULL,
+  source TEXT NOT NULL,
+  location TEXT NOT NULL,
+  text TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS kb_chunks_doc ON kb_chunks(doc_id);
+CREATE VIRTUAL TABLE IF NOT EXISTS kb_fts USING fts5(text, content='kb_chunks', content_rowid='chunk_id', tokenize='trigram');
+CREATE TRIGGER IF NOT EXISTS kb_chunks_ai AFTER INSERT ON kb_chunks BEGIN INSERT INTO kb_fts(rowid, text) VALUES (new.chunk_id, new.text); END;
+CREATE TRIGGER IF NOT EXISTS kb_chunks_ad AFTER DELETE ON kb_chunks BEGIN INSERT INTO kb_fts(kb_fts, rowid, text) VALUES ('delete', old.chunk_id, old.text); END;
+
+CREATE TABLE IF NOT EXISTS tasks (
+  task_id TEXT PRIMARY KEY,
+  request_id TEXT NOT NULL,
+  source_title TEXT NOT NULL,
+  seq INTEGER NOT NULL,
+  item TEXT NOT NULL,
+  units_json TEXT NOT NULL DEFAULT '[]',
+  direction TEXT NOT NULL DEFAULT 'down',
+  deadline TEXT,
+  deadline_text TEXT,
+  quote TEXT,
+  source TEXT,
+  status TEXT NOT NULL DEFAULT 'open',
+  progress_json TEXT NOT NULL DEFAULT '[]',
+  created_by TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  UNIQUE(request_id, seq)
+);
+
+CREATE TABLE IF NOT EXISTS meetings (
+  request_id TEXT PRIMARY KEY,
+  source_title TEXT NOT NULL,
+  time_text TEXT,
+  date TEXT,
+  place TEXT,
+  requirements TEXT,
+  created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS opinion_edits (
+  card_id TEXT PRIMARY KEY,
+  request_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  draft TEXT NOT NULL,
+  final TEXT NOT NULL,
+  changed INTEGER NOT NULL,
+  created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS entities (
+  entity_id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL UNIQUE,
+  type TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS entity_links (
+  entity_id INTEGER NOT NULL,
+  request_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (entity_id, request_id)
+);
+
 CREATE TABLE IF NOT EXISTS audit (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   t INTEGER NOT NULL,
@@ -176,8 +264,15 @@ export class Store {
     this.retryBusy(() => this.db.exec("PRAGMA journal_mode = WAL;"));
     this.db.exec("PRAGMA foreign_keys = ON;");
     this.retryBusy(() => this.db.exec(SCHEMA));
+    this.retryBusy(() => this.addColumns("web_cards", { archive_json: "TEXT", archive_status: "TEXT NOT NULL DEFAULT 'none'" }));
     if (fresh) chmodSync(file, 0o600);
     this.db.prepare("INSERT OR IGNORE INTO meta(key, value) VALUES ('schema_version', ?)").run(String(SCHEMA_VERSION));
+  }
+
+  /** 增量加列（旧库升级）。 */
+  private addColumns(table: string, cols: Record<string, string>): void {
+    const have = new Set((this.db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((r) => r.name));
+    for (const [c, def] of Object.entries(cols)) if (!have.has(c)) this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${c} ${def}`);
   }
 
   private retryBusy(fn: () => void): void {

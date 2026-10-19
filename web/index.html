@@ -6,7 +6,7 @@
 <title>公文批阅工作台</title>
 <link rel="stylesheet" href="/app.css">
 </head>
-<body>
+<body class="v-review">
 <header class="top">
   <div class="emblem" aria-hidden="true">阅</div>
   <div class="brand">公文批阅工作台</div>
@@ -15,6 +15,12 @@
   <button id="btn-status" class="ghost" type="button">检查连接</button>
 </header>
 
+<nav class="tabs" aria-label="页面">
+  <button type="button" class="tab active" data-view="review">批阅</button>
+  <button type="button" class="tab" data-view="tasks">督办<span id="tab-tasks-badge" class="tab-badge hidden"></span></button>
+  <button type="button" class="tab" data-view="kb">知识库</button>
+</nav>
+<section id="reminder-bar" class="reminder hidden"></section>
 <section id="status-bar" class="status hidden"></section>
 
 <section id="settings-panel" class="panel hidden">
@@ -25,7 +31,7 @@
       <select id="s-provider">
         <option value="claude-code">Claude Code（使用本机 Claude 订阅）</option>
         <option value="anthropic">Claude API（Anthropic Key）</option>
-        <option value="openai-compatible">OpenAI 兼容 API（DeepSeek、通义等）</option>
+        <option value="openai-compatible">OpenAI 兼容 API（Gemini、DeepSeek、通义等）</option>
       </select>
     </label>
     <div class="grp cc">
@@ -36,9 +42,17 @@
       <p id="s-cc-status" class="small muted"></p>
     </div>
     <div class="grp api">
+      <label class="field oc">常用服务（选择后自动填入接口地址和 Key 名称）
+        <select id="s-preset">
+          <option value="">— 自定义 —</option>
+          <option value="gemini">Google Gemini</option>
+          <option value="deepseek">DeepSeek</option>
+          <option value="dashscope">通义千问（阿里云百炼）</option>
+        </select>
+      </label>
       <label class="field">模型名称 <input id="s-model" placeholder="如 claude-sonnet-5-5 / deepseek-chat"></label>
       <label class="field oc">接口地址 <input id="s-base" placeholder="如 https://api.deepseek.com"></label>
-      <label class="field">Key 名称 <input id="s-keyenv" placeholder="如 ANTHROPIC_API_KEY"></label>
+      <label class="field">Key 名称（名称，不是 Key 本身；选常用服务会自动填） <input id="s-keyenv" placeholder="如 GEMINI_API_KEY" autocomplete="off"></label>
       <div class="row wrap"><input id="s-key" type="password" autocomplete="off" placeholder="粘贴 API Key（只保存在本机，不会显示）"><button type="button" id="s-key-save" class="ghost">保存 Key</button><button type="button" id="s-key-clear" class="ghost">清除</button></div>
       <p id="s-key-status" class="small muted"></p>
     </div>
@@ -51,8 +65,11 @@
     <h3>处理背景</h3>
     <label class="field">我的职务 <input id="s-role"></label>
     <label class="field">分管单位（用顿号或逗号分隔） <input id="s-units"></label>
+    <label class="field">业务领域（归档分类用，顿号分隔） <input id="s-domains"></label>
     <label class="field">无具体任务时的默认意见 <input id="s-default"></label>
     <label class="field">拟办规则（每行一条） <textarea id="s-rules" rows="7"></textarea></label>
+    <div class="row wrap"><button type="button" id="s-style-learn" class="ghost">从我的修改记录总结批示习惯</button><span id="s-style-msg" class="small muted"></span></div>
+    <div id="s-style-out" class="style-out hidden"></div>
 
     <h3>手写识别</h3>
     <label class="check"><input id="s-paddle" type="checkbox"> 疑似手写页用 PaddleOCR 复识别</label>
@@ -79,7 +96,7 @@
   <button id="login-cancel" type="button" class="ghost hidden">取消</button>
 </section>
 
-<section class="panel controls">
+<section class="panel controls view-review">
   <form id="batch-form" class="row wrap">
     <label>读取最新 <input id="limit" type="number" min="1" max="30" value="10"> 件</label>
     <input id="skip" placeholder="暂缓的 request ID（逗号分隔，可空）">
@@ -93,15 +110,47 @@
   </div>
 </section>
 
-<main class="layout">
+<main class="layout view-review">
   <section id="cards" class="cards"></section>
   <aside id="detail" class="detail hidden"></aside>
 </main>
 
-<footer id="approve-bar" class="approve-bar hidden">
+<footer id="approve-bar" class="approve-bar hidden view-review">
   <span id="approve-count"></span>
   <button id="btn-approve" type="button">批准所选并提交</button>
 </footer>
+
+<section id="view-tasks" class="view-tasks panel">
+  <div class="row wrap">
+    <h2 class="grow">督办台账</h2>
+    <select id="t-status"><option value="open">未办结</option><option value="closed">已办结/取消</option><option value="all">全部</option></select>
+    <select id="t-dir"><option value="">全部方向</option><option value="down">交办分管单位</option><option value="up">向上报送</option></select>
+    <select id="t-unit"><option value="">全部单位</option></select>
+  </div>
+  <div id="task-list"></div>
+  <h3>会议活动</h3>
+  <div id="meeting-list" class="small"></div>
+</section>
+
+<section id="view-kb" class="view-kb panel">
+  <div class="row wrap">
+    <h2 class="grow">政策知识库</h2>
+    <a class="btn-link" href="/api/kb/export.md">导出 Markdown</a>
+    <a class="btn-link" href="/api/kb/export.json">导出 JSON</a>
+  </div>
+  <form id="kb-ask-form" class="row wrap">
+    <input id="kb-question" class="grow" placeholder="向知识库提问，如：老旧小区改造的补助标准是多少？" maxlength="500">
+    <button type="submit">提问</button>
+  </form>
+  <div id="kb-answer" class="kb-answer hidden"></div>
+  <form id="kb-search-form" class="row wrap">
+    <input id="kb-q" class="grow" placeholder="检索关键词（留空列出全部）">
+    <select id="kb-domain"><option value="">全部领域</option></select>
+    <select id="kb-status"><option value="active">有效</option><option value="inactive">失效/被替代</option><option value="all">全部</option></select>
+    <button type="submit" class="ghost">检索</button>
+  </form>
+  <div id="kb-list"></div>
+</section>
 
 <template id="card-tpl">
   <article class="card">
@@ -130,11 +179,16 @@
         <div class="msgs"></div>
         <form class="row ask-form"><input class="ask" placeholder="就这件公文提问，如：哪条涉及房管所？"><button type="submit">发送</button></form>
       </div>
+      <details class="archive">
+        <summary>归档 <span class="archive-state small"></span></summary>
+        <div class="archive-body"></div>
+      </details>
       <p class="error small warn"></p>
     </div>
   </article>
 </template>
 
+<script src="/memory.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

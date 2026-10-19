@@ -38,6 +38,7 @@ export const SettingsPatchSchema = z
       .object({
         role: z.string().min(1).max(100),
         supervised_units: z.array(z.string().min(1).max(30)).min(1).max(20),
+        domains: z.array(z.string().min(1).max(20)).min(1).max(30),
         style_rules: z.array(z.string().min(1).max(300)).max(30),
         default_opinion_when_no_task: z.string().min(1).max(100),
       })
@@ -59,7 +60,7 @@ export class Settings {
 
   view(): Record<string, unknown> {
     const c = this.app.config;
-    const envs = [...new Set([c.llm.api_key_env, "ANTHROPIC_API_KEY", "DEEPSEEK_API_KEY", "DASHSCOPE_API_KEY", "OPENAI_API_KEY"])];
+    const envs = [...new Set([c.llm.api_key_env, "ANTHROPIC_API_KEY", "DEEPSEEK_API_KEY", "DASHSCOPE_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY"])];
     return {
       llm: { ...c.llm, base_url: c.llm.base_url ?? "" },
       keys: Object.fromEntries(envs.map((e) => [e, process.env[e] ? "env" : readSecret(e) ? "saved" : "none"])),

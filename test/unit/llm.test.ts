@@ -18,6 +18,8 @@ beforeAll(async () => {
       res.setHeader("content-type", "application/json");
       if ((req.url ?? "").includes("/messages")) {
         res.end(JSON.stringify({ id: "m1", type: "message", role: "assistant", model: body.model, stop_reason: "tool_use", stop_sequence: null, usage: { input_tokens: 11, output_tokens: 7 }, content: [{ type: "text", text: "先读表单" }, { type: "tool_use", id: "tu_1", name: "read_document", input: {} }] }));
+      } else if (body.model === "gemini-test") {
+        res.end(JSON.stringify({ id: "g1", object: "chat.completion", created: 0, model: body.model, choices: [{ index: 0, finish_reason: "tool_calls", message: { role: "assistant", content: null, tool_calls: [{ id: "g_1", type: "function", function: { name: "read_document", arguments: "{}" }, extra_content: { google: { thought_signature: "SIG_ABC" } } }] } }] }));
       } else {
         res.end(JSON.stringify({ id: "c1", object: "chat.completion", created: 0, model: body.model, usage: { prompt_tokens: 13, completion_tokens: 5, total_tokens: 18 }, choices: [{ index: 0, finish_reason: "tool_calls", message: { role: "assistant", content: null, tool_calls: [{ id: "call_1", type: "function", function: { name: "search_attachment", arguments: '{"attachment_id":"1:file:2","keywords":["房管所"]}' } }] } }] }));
       }
@@ -63,6 +65,15 @@ describe("LLM 适配层", () => {
     const msgs = req.body["messages"] as { role: string; tool_calls?: unknown[]; tool_call_id?: string }[];
     expect(msgs.map((m) => m.role)).toEqual(["system", "user", "assistant", "tool"]);
     expect(msgs[3]!.tool_call_id).toBe("t0");
+  });
+
+  it("Gemini：工具调用的思考签名在下一轮原样带回", async () => {
+    const llm = createLlm({ provider: "openai-compatible", model: "gemini-test", base_url: base, api_key_env: "TEST_LLM_KEY", max_tokens: 100, timeout_ms: 5000 });
+    const r1 = await llm.chat({ system: "sys", messages: [{ role: "user", content: "批阅" }], tools });
+    expect(r1.toolCalls[0]!.extra).toEqual({ extra_content: { google: { thought_signature: "SIG_ABC" } } });
+    await llm.chat({ system: "sys", messages: [{ role: "user", content: "批阅" }, { role: "assistant", content: "", toolCalls: r1.toolCalls }, { role: "tool", toolCallId: "g_1", name: "read_document", content: "{}" }], tools });
+    const sent = (seen.at(-1)!.body["messages"] as { tool_calls?: { extra_content?: unknown }[] }[])[2]!.tool_calls![0]!;
+    expect(sent.extra_content).toEqual({ google: { thought_signature: "SIG_ABC" } });
   });
 
   it("缺少 API Key 环境变量时报 CONFIG_INVALID", () => {

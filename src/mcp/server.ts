@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { App } from "../app.js";
 import { OaError, toErrorPayload } from "../core/errors.js";
 import { log } from "../core/log.js";
+import { registerKnowledgeTools } from "./knowledge.js";
 
 const RequestId = z.string().regex(/^\d{4,12}$/).describe("公文 request ID（数字）");
 const AttachmentId = z.string().min(3).max(200).describe("read_document 返回的 attachment_id（含所属 request ID）");
@@ -374,6 +375,7 @@ export function buildServer(app: App): McpServer {
   );
 
   // 无 prompt/resource 能力的客户端：get_processing_context 返回同样内容
+  registerKnowledgeTools(server, app, { tasks: true });
   return server;
 }
 

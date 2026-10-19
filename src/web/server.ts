@@ -14,7 +14,7 @@ import type { Workbench, WorkbenchEvent } from "./workbench.js";
 import { Settings } from "./settings.js";
 
 const STATIC_DIR = path.join(PROJECT_ROOT, "web");
-const STATIC: Record<string, string> = { "/": "index.html", "/app.js": "app.js", "/app.css": "app.css" };
+const STATIC: Record<string, string> = { "/": "index.html", "/app.js": "app.js", "/app.css": "app.css", "/memory.js": "memory.js" };
 const MIME: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8" };
 
 function safeEq(a: string, b: string): boolean {
@@ -176,7 +176,41 @@ export class WebServer {
     }
     if (p === "/api/batches") return this.json(res, 200, { batches: this.wb.listBatches(), running: this.wb.runningBatch() });
     if (p === "/api/settings") return this.json(res, 200, this.settings.view());
-    let m = /^\/api\/batches\/([\w-]+)$/.exec(p);
+    const q = url.searchParams;
+    if (p === "/api/reminders") return this.json(res, 200, this.app.memory.reminders());
+    if (p === "/api/tasks") {
+      const st = q.get("status");
+      const dir = q.get("direction");
+      return this.json(res, 200, {
+        tasks: this.app.memory.listTasks({
+          ...(st === "closed" || st === "all" || st === "open" ? { status: st } : {}),
+          ...(q.get("unit") ? { unit: q.get("unit")! } : {}),
+          ...(dir === "up" || dir === "down" ? { direction: dir } : {}),
+        }),
+        units: this.app.config.context.supervised_units,
+      });
+    }
+    if (p === "/api/entities") {
+      const names = (q.get("names") ?? "").split(",").map((x) => x.trim()).filter(Boolean).slice(0, 10);
+      return this.json(res, 200, { history: this.app.memory.entityHistory(names, q.get("exclude") ?? undefined) });
+    }
+    if (p === "/api/meetings") return this.json(res, 200, { meetings: this.app.memory.listMeetings() });
+    if (p === "/api/kb") {
+      const st = q.get("status");
+      return this.json(res, 200, { docs: this.app.memory.listDocs({ ...(q.get("domain") ? { domain: q.get("domain")! } : {}), status: st === "inactive" || st === "all" ? st : "active" }), domains: this.app.config.context.domains });
+    }
+    if (p === "/api/kb/search") return this.json(res, 200, { results: this.app.memory.search(q.get("q") ?? "", { include_inactive: q.get("inactive") === "1", limit: 20 }) });
+    if (p === "/api/kb/export.md" || p === "/api/kb/export.json") {
+      const md = p.endsWith(".md");
+      const body = md ? this.app.memory.exportMarkdown() : JSON.stringify(this.app.memory.exportJson(), null, 1);
+      this.app.store.audit("kb_export", { user, format: md ? "md" : "json" });
+      res.writeHead(200, { "Content-Type": md ? "text/markdown; charset=utf-8" : "application/json; charset=utf-8", "Content-Disposition": `attachment; filename="knowledge-${new Date().toISOString().slice(0, 10)}.${md ? "md" : "json"}"`, "Cache-Control": "no-store" });
+      res.end(body);
+      return;
+    }
+    let m = /^\/api\/kb\/([\w-]+)$/.exec(p);
+    if (m) return this.json(res, 200, this.app.memory.read(m[1]!, Number(q.get("from") ?? 0), 20000));
+    m = /^\/api\/batches\/([\w-]+)$/.exec(p);
     if (m) return this.json(res, 200, this.wb.batch(m[1]!));
     m = /^\/api\/cards\/([\w-]+)\/messages$/.exec(p);
     if (m) return this.json(res, 200, { messages: this.wb.messages(m[1]!) });
@@ -235,7 +269,37 @@ export class WebServer {
     m = /^\/api\/cards\/([\w-]+)\/ask$/.exec(p);
     if (m) return this.json(res, 200, await this.wb.ask(m[1]!, String(b["question"] ?? ""), user));
     m = /^\/api\/cards\/([\w-]+)\/recheck$/.exec(p);
-    if (m) return this.json(res, 200, await this.wb.recheck(m[1]!));
+    if (m) return this.json(res, 200, await this.wb.recheck(m[1]!, user));
+    m = /^\/api\/cards\/([\w-]+)\/archive$/.exec(p);
+    if (m) return this.json(res, 200, this.wb.updateArchive(m[1]!, b["archive"], b["excluded"] === true, user));
+    m = /^\/api\/cards\/([\w-]+)\/commit$/.exec(p);
+    if (m) return this.json(res, 200, this.wb.commitArchive(m[1]!, user));
+    m = /^\/api\/tasks\/([\w-]+)$/.exec(p);
+    if (m)
+      return this.json(
+        res,
+        200,
+        this.app.memory.updateTask(
+          m[1]!,
+          {
+            ...(typeof b["status"] === "string" ? { status: b["status"] as never } : {}),
+            ...(b["deadline"] === null || typeof b["deadline"] === "string" ? { deadline: (b["deadline"] as string | null) || null } : {}),
+            ...(typeof b["progress"] === "string" ? { progress: b["progress"] as string } : {}),
+            ...(typeof b["item"] === "string" ? { item: b["item"] as string } : {}),
+            ...(Array.isArray(b["units"]) ? { units: (b["units"] as unknown[]).map(String) } : {}),
+          },
+          user,
+        ),
+      );
+    m = /^\/api\/kb\/([\w-]+)\/status$/.exec(p);
+    if (m) return this.json(res, 200, this.app.memory.setDocStatus(m[1]!, String(b["status"]) as never, user));
+    m = /^\/api\/kb\/([\w-]+)\/refill$/.exec(p);
+    if (m) {
+      await this.app.memory.fillText(m[1]!);
+      return this.json(res, 200, this.app.memory.doc(m[1]!));
+    }
+    if (p === "/api/style/summarize") return this.json(res, 200, await this.wb.summarizeStyle(user));
+    if (p === "/api/kb/ask") return this.json(res, 200, await this.wb.askKnowledge(String(b["question"] ?? ""), user));
     if (p === "/api/settings") return this.json(res, 200, this.settings.update(b, user));
     if (p === "/api/settings/key") return this.json(res, 200, this.settings.setKey(String(b["env"] ?? ""), String(b["key"] ?? ""), user));
     if (p === "/api/settings/test") return this.json(res, 200, await this.settings.test());

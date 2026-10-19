@@ -10,10 +10,10 @@ import { PROJECT_ROOT } from "../core/config.js";
 import { OaError } from "../core/errors.js";
 import { log } from "../core/log.js";
 import type { ChatMessage } from "./llm.js";
-import { CardSchema, systemPrompt, type ReviewResult } from "./reviewer.js";
+import { ARCHIVE_JSON, CardSchema, systemPrompt, type ReviewResult } from "./reviewer.js";
 
 const MCP_NAME = "oa";
-const ALLOWED = ["read_document", "read_attachment", "search_attachment"].map((t) => `mcp__${MCP_NAME}__${t}`);
+const ALLOWED = ["read_document", "read_attachment", "search_attachment", "search_knowledge", "search_tasks"].map((t) => `mcp__${MCP_NAME}__${t}`);
 /** 去掉这些变量，避免 Claude Code 改用 API Key 计费 */
 const API_ENV = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX"];
 
@@ -33,8 +33,9 @@ export const CARD_JSON_SCHEMA = {
     opinion: { type: "string", description: "拟办意见原文" },
     completeness_notes: { type: "string" },
     needs_human_check: { type: "array", items: { type: "string" } },
+    archive: ARCHIVE_JSON,
   },
-  required: ["summary", "relevance", "evidence", "opinion", "completeness_notes", "needs_human_check"],
+  required: ["summary", "relevance", "evidence", "opinion", "completeness_notes", "needs_human_check", "archive"],
 };
 
 const ASK_JSON_SCHEMA = {
@@ -43,7 +44,9 @@ const ASK_JSON_SCHEMA = {
   required: ["answer", "revised_opinion"],
 };
 
-interface CliResult {
+export const KB_ALLOWED = ["search_knowledge", "read_knowledge"].map((t) => `mcp__${MCP_NAME}__${t}`);
+
+export interface CliResult {
   is_error?: boolean;
   subtype?: string;
   result?: string;
@@ -67,6 +70,11 @@ export class ClaudeCodeReviewer {
 
   /** 运行一次 claude -p；返回解析后的结果 JSON。 */
   private async run(requestId: string, prompt: string, system: string, schema: object, signal?: AbortSignal): Promise<CliResult> {
+    return this.runScoped({ OA_MCP_REVIEW_SCOPE: requestId }, ALLOWED, prompt, system, schema, signal);
+  }
+
+  /** 运行 claude -p，挂载按 env 锁定范围的只读 MCP。 */
+  async runScoped(scopeEnv: Record<string, string>, allowed: string[], prompt: string, system: string, schema: object, signal?: AbortSignal): Promise<CliResult> {
     const cc = this.app.config.llm.claude_code;
     const dir = this.tmpDir();
     const id = randomUUID();
@@ -82,7 +90,7 @@ export class ClaudeCodeReviewer {
             type: "stdio",
             command: process.execPath,
             args: ["--disable-warning=ExperimentalWarning", path.join(PROJECT_ROOT, "dist", "src", "index.js")],
-            env: { OA_MCP_CONFIG: cfgFile, OA_MCP_REVIEW_SCOPE: requestId },
+            env: { OA_MCP_CONFIG: cfgFile, ...scopeEnv },
           },
         },
       }),
@@ -101,7 +109,7 @@ export class ClaudeCodeReviewer {
       "--tools",
       "",
       "--allowedTools",
-      ALLOWED.join(","),
+      allowed.join(","),
       "--permission-mode",
       "dontAsk",
       "--no-session-persistence",
@@ -149,7 +157,7 @@ export class ClaudeCodeReviewer {
     }
   }
 
-  private usage(r: CliResult): { input: number; output: number } {
+  usage(r: CliResult): { input: number; output: number } {
     const u = r.usage ?? {};
     return { input: (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0), output: u.output_tokens ?? 0 };
   }

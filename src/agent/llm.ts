@@ -14,6 +14,8 @@ export interface ToolDef {
 
 export interface ToolCall {
   id: string;
+  /** 服务商附带、须原样回传的字段（如 Gemini 的 extra_content.google.thought_signature） */
+  extra?: Record<string, unknown>;
   name: string;
   arguments: Record<string, unknown>;
 }
@@ -138,7 +140,7 @@ export class OpenAiCompatibleClient implements LlmClient {
         msgs.push({
           role: "assistant",
           content: m.content || null,
-          ...(m.toolCalls?.length ? { tool_calls: m.toolCalls.map((c) => ({ id: c.id, type: "function" as const, function: { name: c.name, arguments: JSON.stringify(c.arguments) } })) } : {}),
+          ...(m.toolCalls?.length ? { tool_calls: m.toolCalls.map((c) => ({ id: c.id, type: "function" as const, function: { name: c.name, arguments: JSON.stringify(c.arguments) }, ...(c.extra ?? {}) })) } : {}),
         });
       } else msgs.push({ role: "tool", tool_call_id: m.toolCallId, content: m.content });
     }
@@ -152,7 +154,10 @@ export class OpenAiCompatibleClient implements LlmClient {
     const msg = choice?.message;
     const toolCalls: ToolCall[] = [];
     for (const c of msg?.tool_calls ?? []) {
-      if (c.type === "function") toolCalls.push({ id: c.id, name: c.function.name, arguments: parseArgs(c.function.arguments) });
+      if (c.type !== "function") continue;
+      // Gemini 要求下一轮原样带回思考签名，否则 400
+      const ec = (c as unknown as { extra_content?: unknown }).extra_content;
+      toolCalls.push({ id: c.id, name: c.function.name, arguments: parseArgs(c.function.arguments), ...(ec ? { extra: { extra_content: ec } } : {}) });
     }
     return { text: msg?.content ?? "", toolCalls, usage: { input: res.usage?.prompt_tokens ?? 0, output: res.usage?.completion_tokens ?? 0 }, stop: String(choice?.finish_reason) };
   }

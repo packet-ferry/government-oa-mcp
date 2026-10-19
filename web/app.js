@@ -9,7 +9,7 @@
   const selected = new Set();
   const openChats = new Set();
 
-  async function api(path, opts = {}) {
+  async function api(path, opts = {}, retried = false) {
     const init = { method: opts.method || "GET", headers: {} };
     if (opts.body !== undefined) {
       init.method = "POST";
@@ -20,6 +20,12 @@
     const r = await fetch(path, init);
     const ct = r.headers.get("content-type") || "";
     const data = ct.includes("json") ? await r.json() : null;
+    // 服务重启后旧令牌失效：重新取会话令牌后自动重试一次
+    if (r.status === 403 && opts.body !== undefined && !retried && /CSRF/.test((data && data.error && data.error.message) || "")) {
+      const s = await fetch("/api/session").then((x) => x.json());
+      csrf = s.csrf;
+      return api(path, opts, true);
+    }
     if (!r.ok) throw new Error((data && data.error && data.error.message) || `请求失败（${r.status}）`);
     return data;
   }
@@ -220,6 +226,7 @@
         }
       });
       $(".error", el).textContent = c.error || "";
+      if (window.OAMemory) window.OAMemory.renderArchive(el, c);
       box.appendChild(el);
     }
     renderApproveBar();
@@ -413,10 +420,12 @@
     $("#s-model").value = l.model;
     $("#s-base").value = l.base_url || "";
     $("#s-keyenv").value = l.api_key_env;
+    $("#s-preset").value = /generativelanguage\.googleapis/.test(l.base_url || "") ? "gemini" : /deepseek/.test(l.base_url || "") ? "deepseek" : /dashscope/.test(l.base_url || "") ? "dashscope" : "";
     $("#s-steps").value = l.max_steps;
     $("#s-total").value = l.total_chars;
     $("#s-role").value = v.context.role;
     $("#s-units").value = v.context.supervised_units.join("、");
+    $("#s-domains").value = (v.context.domains || []).join("、");
     $("#s-default").value = v.context.default_opinion_when_no_task;
     $("#s-rules").value = v.context.style_rules.join("\n");
     $("#s-paddle").checked = v.ocr.paddle.enabled;
@@ -456,6 +465,7 @@
       context: {
         role: $("#s-role").value.trim(),
         supervised_units: $("#s-units").value.split(/[、,，\s]+/).filter(Boolean),
+        domains: $("#s-domains").value.split(/[、,，\s]+/).filter(Boolean),
         default_opinion_when_no_task: $("#s-default").value.trim(),
         style_rules: $("#s-rules").value.split("\n").map((x) => x.trim()).filter(Boolean),
       },
@@ -463,9 +473,27 @@
     };
   }
 
+  // “Key 名称”是环境变量名（如 GEMINI_API_KEY），不是 Key 本身；误粘贴 Key 时清空并提示，绝不提交
+  function keyEnvOk(msgEl) {
+    const el = $("#s-keyenv");
+    const v = el.value.trim().toUpperCase();
+    if (/^[A-Z][A-Z0-9_]{2,40}$/.test(v)) {
+      el.value = v;
+      return true;
+    }
+    const looksLikeKey = /[a-z]/.test(el.value) || /^(AIza|sk-)/i.test(el.value.trim()) || el.value.trim().length > 30;
+    if (looksLikeKey) el.value = "";
+    msgEl.className = "small bad";
+    msgEl.textContent = looksLikeKey
+      ? "“Key 名称”里像是粘贴了 API Key 本身，已清空。这里应填名称（如 GEMINI_API_KEY）；Key 本身请粘贴到下面的输入框，再点“保存 Key”。"
+      : "“Key 名称”应为大写字母、数字、下划线组成的名称，如 GEMINI_API_KEY。";
+    return false;
+  }
+
   async function saveSettings(e) {
     e.preventDefault();
     const m = $("#s-save-msg");
+    if (!keyEnvOk(m)) return;
     m.className = "small";
     m.textContent = "保存中…";
     try {
@@ -479,6 +507,7 @@
   }
 
   async function saveKey(clear) {
+    if (!keyEnvOk($("#s-key-status"))) return;
     const env = $("#s-keyenv").value.trim();
     const key = clear ? "" : $("#s-key").value.trim();
     if (!clear && !key) return;
@@ -508,6 +537,20 @@
   $("#btn-settings").addEventListener("click", openSettings);
   $("#settings-close").addEventListener("click", () => $("#settings-panel").classList.add("hidden"));
   $("#s-provider").addEventListener("change", setVis);
+  const PRESETS = {
+    gemini: { base: "https://generativelanguage.googleapis.com/v1beta/openai/", env: "GEMINI_API_KEY", hint: "在 Google AI Studio 查看可用模型名，如 gemini-…-pro" },
+    deepseek: { base: "https://api.deepseek.com", env: "DEEPSEEK_API_KEY", hint: "如 deepseek-chat" },
+    dashscope: { base: "https://dashscope.aliyuncs.com/compatible-mode/v1", env: "DASHSCOPE_API_KEY", hint: "如 qwen-max" },
+  };
+  $("#s-preset").addEventListener("change", (e) => {
+    const p = PRESETS[e.target.value];
+    if (!p) return;
+    $("#s-base").value = p.base;
+    $("#s-keyenv").value = p.env;
+    $("#s-model").value = "";
+    $("#s-model").placeholder = p.hint;
+    keyStatus();
+  });
   $("#s-keyenv").addEventListener("input", keyStatus);
   $("#settings-form").addEventListener("submit", saveSettings);
   $("#s-key-save").addEventListener("click", () => saveKey(false));
@@ -559,5 +602,6 @@
   $("#batch-select").addEventListener("change", (e) => loadBatch(e.target.value));
   $("#btn-approve").addEventListener("click", approve);
 
+  window.OA = { api, toast, $, reloadBatch: () => (batchId ? loadBatch(batchId) : Promise.resolve()) };
   init().catch((e) => toast(e.message, true));
 })();

@@ -15,6 +15,7 @@ import type { ExtractionResult } from "./extract/types.js";
 import { OaService, validateRequestId } from "./oa/service.js";
 import { LoginService } from "./oa/login.js";
 import { ReviewServer } from "./review/server.js";
+import { Memory } from "./memory/store.js";
 import { Store } from "./store/db.js";
 import { BrowserLease } from "./store/lease.js";
 import { prune } from "./store/retention.js";
@@ -38,6 +39,7 @@ export class App {
   readonly submissions: SubmissionService;
   readonly review: ReviewServer;
   readonly login: LoginService;
+  readonly memory: Memory;
 
   constructor(deps: AppDeps = {}) {
     this.config = deps.config ?? loadConfig();
@@ -54,6 +56,7 @@ export class App {
     this.review = new ReviewServer(this.config, this.submissions, this.helper);
     this.login = new LoginService(this.config, this.store, this.session, this.lease);
     this.review.login = this.login;
+    this.memory = new Memory(this);
     try {
       const pr = prune(this.store, { retentionDays: this.config.cache.retention_days, maxBytes: this.config.cache.max_bytes });
       if (pr.removed_jobs || pr.removed_blobs) log.info("cache pruned", { ...pr });
@@ -278,6 +281,12 @@ export class App {
   }
 
   // ---------- search_attachment ----------
+  /** 知识库入库用：取附件全部提取单元（走缓存）。 */
+  async attachmentUnits(requestId: string, attachmentId: string): Promise<{ name: string; units: { id: string; page?: number; text: string }[] }> {
+    const ex = await this.ensureExtracted(requestId, attachmentId, false);
+    return { name: ex.name, units: ex.result.units.map((u) => ({ id: u.id, ...(u.page !== undefined ? { page: u.page } : {}), text: u.text })) };
+  }
+
   async searchAttachment(args: { request_id: string; attachment_id: string; keywords: string[]; context_chars?: number; max_hits?: number }) {
     const ex = await this.ensureExtracted(args.request_id, args.attachment_id, false);
     const r = searchUnits(ex.result.units, args.keywords, Math.min(args.context_chars ?? 80, 400), Math.min(args.max_hits ?? 30, 200));

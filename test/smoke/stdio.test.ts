@@ -11,7 +11,8 @@ describe("MCP stdio", () => {
     const r = await smoke({ OA_MCP_DATA_DIR: dir, OA_MCP_CDP_ENDPOINT: "http://127.0.0.1:9" }, false);
     expect(r.stdout_non_protocol).toEqual([]);
     expect(r.stdout_lines).toBeGreaterThanOrEqual(2);
-    expect(r.tools).toHaveLength(13);
+    expect(r.tools).toHaveLength(16);
+    expect(r.tools).toEqual(expect.arrayContaining(["search_knowledge", "read_knowledge", "list_tasks"]));
     expect(r.tools).toContain("request_login");
     expect(r.prompts).toContain("process_pending_batch");
     expect(r.resources).toContain("oa://context");

@@ -1,0 +1,561 @@
+// 记忆功能前端：卡片归档区、督办台账、政策知识库。依赖 app.js 暴露的 window.OA（api、toast）。
+// 所有文本经 textContent 写入，避免注入。
+(() => {
+  "use strict";
+  const $ = (s, el = document) => el.querySelector(s);
+  const H = { policy: "政策文件", task: "督办事项", meeting: "会议活动", info: "信息通报" };
+  const REL = { related: "相关", supplements: "补充", conflicts: "可能冲突", supersedes: "替代" };
+  const DOCST = { active: "有效", expired: "已过有效期", superseded: "已被替代", repealed: "已废止" };
+  const TST = { open: "待办", doing: "办理中", done: "已办结", cancelled: "已取消" };
+  let domains = [];
+  let units = [];
+  const drafts = {}; // card_id -> { archive, excluded }（未保存的修改，重绘时保留）
+  const opened = new Set();
+
+  function el(tag, attrs = {}, ...kids) {
+    const e = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs)) {
+      if (k === "class") e.className = v;
+      else if (k === "text") e.textContent = v;
+      else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+      else if (v === true) e.setAttribute(k, "");
+      else if (v !== false && v != null) e.setAttribute(k, v);
+    }
+    for (const c of kids) if (c) e.appendChild(typeof c === "string" ? document.createTextNode(c) : c);
+    return e;
+  }
+  const clone = (o) => JSON.parse(JSON.stringify(o));
+
+  // ---------- 卡片归档区 ----------
+  function renderArchive(cardEl, c) {
+    const box = $(".archive", cardEl);
+    const body = $(".archive-body", cardEl);
+    const stateEl = $(".archive-state", cardEl);
+    const has = !!c.archive;
+    box.classList.toggle("hidden", !has);
+    if (!has) return;
+    const d = drafts[c.card_id] || { archive: clone(c.archive), excluded: c.archive_status === "excluded" };
+    const a = d.archive;
+    const editable = ["ready", "submit_failed", "unknown", "submitted"].includes(c.status);
+    const dirty = () => {
+      drafts[c.card_id] = d;
+      stateEl.textContent = "（有未保存的修改）";
+    };
+    const uncertain = a.tasks.some((t) => t.uncertain || !t.units.length);
+    stateEl.textContent = drafts[c.card_id]
+      ? "（有未保存的修改）"
+      : c.archive_status === "committed"
+        ? "已入库"
+        : c.archive_status === "excluded"
+          ? "不入库"
+          : `${a.handling.map((h) => H[h]).join("、") || "未分类"}${a.tasks.length ? ` · ${a.tasks.length} 项事项` : ""}${uncertain ? " · ⚠️ 需核对" : ""}`;
+    stateEl.classList.toggle("warn", uncertain && c.archive_status !== "committed");
+    if (opened.has(c.card_id) || uncertain) box.open = true;
+    box.ontoggle = () => (box.open ? opened.add(c.card_id) : opened.delete(c.card_id));
+    body.textContent = "";
+
+    // 不入库
+    const ex = el("input", { type: "checkbox", disabled: !editable });
+    ex.checked = d.excluded;
+    ex.addEventListener("change", () => {
+      d.excluded = ex.checked;
+      dirty();
+    });
+    body.appendChild(el("label", { class: "check excl" }, ex, "不入库（涉密或敏感文件：不进入知识库和台账）"));
+
+    // 处理方式
+    const hRow = el("div", { class: "row wrap" }, el("span", { class: "small muted", text: "处理方式：" }));
+    for (const [k, label] of Object.entries(H)) {
+      const cb = el("input", { type: "checkbox", disabled: !editable });
+      cb.checked = a.handling.includes(k);
+      cb.addEventListener("change", () => {
+        a.handling = cb.checked ? [...new Set([...a.handling, k])] : a.handling.filter((x) => x !== k);
+        if (k === "policy" && cb.checked && !a.policy) a.policy = { doc_no: null, issuer: null, issued_date: null, effective_date: null, expiry_date: null, validity_quote: null, supersedes: [], points: [] };
+        dirty();
+        rerender();
+      });
+      hRow.appendChild(el("label", { class: "chip" }, cb, label));
+    }
+    body.appendChild(hRow);
+
+    // 业务领域
+    const dRow = el("div", { class: "row wrap" }, el("span", { class: "small muted", text: "业务领域：" }));
+    for (const dm of [...new Set([...domains, ...a.domains])]) {
+      const cb = el("input", { type: "checkbox", disabled: !editable });
+      cb.checked = a.domains.includes(dm);
+      cb.addEventListener("change", () => {
+        a.domains = cb.checked ? [...new Set([...a.domains, dm])] : a.domains.filter((x) => x !== dm);
+        dirty();
+      });
+      dRow.appendChild(el("label", { class: "chip" }, cb, dm));
+    }
+    body.appendChild(dRow);
+
+    // 政策要素
+    if (a.handling.includes("policy") && a.policy) {
+      const p = a.policy;
+      const f = (label, key, type = "text") => {
+        const i = el("input", { type, value: p[key] || "", disabled: !editable });
+        i.addEventListener("input", () => {
+          p[key] = i.value.trim() || null;
+          dirty();
+        });
+        return el("label", { class: "field inline" }, label, i);
+      };
+      body.appendChild(el("h4", { text: "政策信息" }));
+      body.appendChild(el("div", { class: "row wrap" }, f("文号", "doc_no"), f("发文机关", "issuer"), f("成文日期", "issued_date", "date"), f("施行日期", "effective_date", "date"), f("有效期至", "expiry_date", "date")));
+      if (p.validity_quote) body.appendChild(el("p", { class: "small muted", text: `原文：${p.validity_quote}` }));
+      const sup = el("input", { value: (p.supersedes || []).join("；"), disabled: !editable, placeholder: "本文件废止或替代的旧文件（文号或标题，分号分隔）" });
+      sup.addEventListener("input", () => {
+        p.supersedes = sup.value.split(/[;；\n]+/).map((x) => x.trim()).filter(Boolean);
+        dirty();
+      });
+      body.appendChild(el("label", { class: "field" }, "替代/废止的旧文件（入库时会把它们标为“已被替代”）", sup));
+      if (p.points && p.points.length) {
+        const ul = el("ul", { class: "small" });
+        for (const pt of p.points) ul.appendChild(el("li", { text: `${pt.text}（${pt.source} ${pt.location}）` }));
+        body.appendChild(el("div", {}, el("span", { class: "small muted", text: "要点：" }), ul));
+      }
+    }
+
+    // 相关旧文件
+    if (a.related && a.related.length) {
+      const ul = el("ul", { class: "small related" });
+      for (const r of a.related) ul.appendChild(el("li", { class: r.relation === "conflicts" ? "warn" : "", text: `【${REL[r.relation] || r.relation}】${r.title}${r.note ? `：${r.note}` : ""}` }));
+      body.appendChild(el("div", {}, el("h4", { text: "知识库中的相关文件" }), ul));
+    }
+
+    // 关联已有督办事项（回文对账、催办合并）
+    const LA = { progress: "记进展", done: "记进展并办结", merge: "合并（催办/延期）" };
+    if (a.task_links && a.task_links.length) {
+      body.appendChild(el("h4", { text: "关联已有督办事项" }));
+      a.task_links.forEach((l, i) => {
+        const act = el("select", { disabled: !editable }, ...Object.entries(LA).map(([k, v]) => el("option", { value: k, text: v })));
+        act.value = l.action;
+        act.addEventListener("change", () => {
+          l.action = act.value;
+          dirty();
+        });
+        const nd = el("input", { type: "date", value: l.new_deadline || "", disabled: !editable, class: "hl" });
+        nd.addEventListener("input", () => {
+          l.new_deadline = nd.value || null;
+          dirty();
+        });
+        const rm = el("button", { type: "button", class: "ghost small-btn", text: "不关联", disabled: !editable });
+        rm.addEventListener("click", () => {
+          a.task_links.splice(i, 1);
+          dirty();
+          rerender();
+        });
+        body.appendChild(
+          el(
+            "div",
+            { class: "task-edit link" },
+            el("div", { text: `↳ ${l.item || l.task_id}` }),
+            el("div", { class: "row wrap" }, act, el("label", { class: "small" }, "新截止日期 ", nd), rm),
+            l.note ? el("p", { class: "small muted", text: l.note }) : null,
+          ),
+        );
+      });
+      body.appendChild(el("p", { class: "small muted", text: "提交成功后，会在这些事项下记进展（或办结、改期限），不新建事项。" }));
+    }
+
+    // 线索：项目、小区、企业
+    if (a.entities && a.entities.length) {
+      const row = el("div", { class: "row wrap" }, el("span", { class: "small muted", text: "线索：" }));
+      a.entities.forEach((e, i) => {
+        const chip = el("span", { class: "chip entity" }, e.name);
+        chip.dataset.name = e.name;
+        if (editable) {
+          const x = el("button", { type: "button", class: "chip-x", text: "×", title: "移除" });
+          x.addEventListener("click", () => {
+            a.entities.splice(i, 1);
+            dirty();
+            rerender();
+          });
+          chip.appendChild(x);
+        }
+        row.appendChild(chip);
+      });
+      body.appendChild(row);
+      const hist = el("div", { class: "small entity-hist" });
+      body.appendChild(hist);
+      loadHistory(a.entities.map((e) => e.name), c.request_id, hist);
+    }
+
+    // 督办事项
+    body.appendChild(el("h4", { text: "督办事项" }));
+    if (!a.tasks.length) body.appendChild(el("p", { class: "small muted", text: "没有需要跟进的事项。" }));
+    a.tasks.forEach((t, i) => {
+      const item = el("input", { value: t.item, disabled: !editable, class: "grow" });
+      item.addEventListener("input", () => {
+        t.item = item.value;
+        dirty();
+      });
+      const un = el("input", { value: t.units.join("、"), disabled: !editable, class: "hl", placeholder: "责任单位" });
+      un.addEventListener("input", () => {
+        t.units = un.value.split(/[、,，\s]+/).filter(Boolean);
+        dirty();
+      });
+      const dl = el("input", { type: "date", value: t.deadline || "", disabled: !editable, class: "hl" });
+      dl.addEventListener("input", () => {
+        t.deadline = dl.value || null;
+        dirty();
+      });
+      const dir = el("select", { disabled: !editable }, el("option", { value: "down", text: "交办分管单位" }), el("option", { value: "up", text: "向上报送" }));
+      dir.value = t.direction;
+      dir.addEventListener("change", () => {
+        t.direction = dir.value;
+        dirty();
+      });
+      const unc = el("input", { type: "checkbox", disabled: !editable });
+      unc.checked = !!t.uncertain;
+      unc.addEventListener("change", () => {
+        t.uncertain = unc.checked;
+        dirty();
+        rerender();
+      });
+      const del = el("button", { type: "button", class: "ghost small-btn", text: "删除", disabled: !editable });
+      del.addEventListener("click", () => {
+        a.tasks.splice(i, 1);
+        dirty();
+        rerender();
+      });
+      const row = el(
+        "div",
+        { class: `task-edit${t.uncertain || !t.units.length ? " uncertain" : ""}` },
+        el("div", { class: "row wrap" }, el("b", { text: `${i + 1}.` }), item),
+        el("div", { class: "row wrap" }, el("label", { class: "small" }, "责任单位 ", un), el("label", { class: "small" }, "截止 ", dl), dir, el("label", { class: "small" }, unc, " 需核对"), del),
+        el("p", { class: "small muted", text: `${t.deadline_text ? `原文期限：${t.deadline_text}；` : ""}依据：${t.quote || "—"}${t.source ? `（${t.source}）` : ""}` }),
+      );
+      body.appendChild(row);
+    });
+    if (editable) {
+      const add = el("button", { type: "button", class: "ghost", text: "添加事项" });
+      add.addEventListener("click", () => {
+        a.tasks.push({ item: "", units: [], direction: "down", deadline: null, deadline_text: null, quote: "人工添加", source: "", uncertain: false });
+        if (!a.handling.includes("task")) a.handling.push("task");
+        dirty();
+        rerender();
+      });
+      body.appendChild(add);
+    }
+
+    // 会议
+    if (a.handling.includes("meeting")) {
+      const m = a.meeting || (a.meeting = { date: null, time_text: null, place: null, requirements: null });
+      const f = (label, key, type = "text") => {
+        const i = el("input", { type, value: m[key] || "", disabled: !editable });
+        i.addEventListener("input", () => {
+          m[key] = i.value.trim() || null;
+          dirty();
+        });
+        return el("label", { class: "field inline" }, label, i);
+      };
+      body.appendChild(el("h4", { text: "会议" }));
+      body.appendChild(el("div", { class: "row wrap" }, f("日期", "date", "date"), f("时间", "time_text"), f("地点", "place")));
+    }
+
+    // 操作
+    const actions = el("div", { class: "row wrap" });
+    if (editable) {
+      const save = el("button", { type: "button", class: "ghost", text: c.status === "submitted" ? "保存并重新入库" : "保存归档信息" });
+      save.addEventListener("click", async () => {
+        try {
+          await OA.api(`/api/cards/${c.card_id}/archive`, { body: { archive: d.archive, excluded: d.excluded } });
+          delete drafts[c.card_id];
+          OA.toast("归档信息已保存");
+          await OA.reloadBatch();
+        } catch (e) {
+          OA.toast(e.message, true);
+        }
+      });
+      actions.appendChild(save);
+    }
+    if (c.status === "submitted" && c.archive_status === "none") {
+      const commit = el("button", { type: "button", text: "补录入库" });
+      commit.addEventListener("click", async () => {
+        try {
+          const r = await OA.api(`/api/cards/${c.card_id}/commit`, { body: {} });
+          OA.toast(r.archive_status === "committed" ? "已入库" : r.error || "未入库");
+          await OA.reloadBatch();
+          refreshReminders();
+        } catch (e) {
+          OA.toast(e.message, true);
+        }
+      });
+      actions.appendChild(commit);
+    }
+    actions.appendChild(el("span", { class: "small muted", text: c.status === "submitted" ? "" : "提交成功后自动入库" }));
+    body.appendChild(actions);
+
+    function rerender() {
+      drafts[c.card_id] = d;
+      opened.add(c.card_id);
+      renderArchive(cardEl, c);
+    }
+  }
+
+  const histCache = {};
+  async function loadHistory(names, rid, box) {
+    const key = `${rid}|${names.join(",")}`;
+    try {
+      const r = histCache[key] || (histCache[key] = await OA.api(`/api/entities?${new URLSearchParams({ names: names.join(","), exclude: rid })}`));
+      box.textContent = "";
+      for (const h of r.history) {
+        box.appendChild(el("p", { class: "warn", text: `“${h.name}”此前已有 ${h.count} 份相关公文：${h.docs.slice(0, 3).map((d) => `《${d.title}》`).join("、")}${h.count > 3 ? " 等" : ""}` }));
+      }
+    } catch {
+      /* 忽略 */
+    }
+  }
+
+  // ---------- 批示习惯 ----------
+  async function learnStyle() {
+    const msg = $("#s-style-msg");
+    const out = $("#s-style-out");
+    msg.textContent = "正在分析最近的修改记录…";
+    out.classList.add("hidden");
+    try {
+      const r = await OA.api("/api/style/summarize", { body: {} });
+      msg.textContent = `分析了 ${r.edits} 件，其中 ${r.changed} 件改过意见。勾选要采用的规则：`;
+      out.textContent = "";
+      const boxes = r.rules.map((rule) => {
+        const cb = el("input", { type: "checkbox" });
+        out.appendChild(el("label", { class: "check" }, cb, ` ${rule}`));
+        return [cb, rule];
+      });
+      if (!boxes.length) out.appendChild(el("p", { class: "muted", text: "没有总结出稳定的规律。" }));
+      const add = el("button", { type: "button", class: "ghost", text: "加入拟办规则（还需点“保存设置”）" });
+      add.addEventListener("click", () => {
+        const chosen = boxes.filter(([cb]) => cb.checked).map(([, rule]) => rule);
+        if (!chosen.length) return;
+        const ta = $("#s-rules");
+        ta.value = [ta.value.trim(), ...chosen].filter(Boolean).join("\n");
+        msg.textContent = `已加入 ${chosen.length} 条，请检查后点“保存设置”。`;
+        out.classList.add("hidden");
+      });
+      if (boxes.length) out.appendChild(add);
+      out.classList.remove("hidden");
+    } catch (e) {
+      msg.textContent = e.message;
+    }
+  }
+
+  // ---------- 页签 ----------
+  let view = "review";
+  function show(v) {
+    view = v;
+    document.body.className = `v-${v}`;
+    document.querySelectorAll(".tab").forEach((b) => b.classList.toggle("active", b.dataset.view === v));
+    if (v === "tasks") loadTasks();
+    if (v === "kb") loadKb();
+  }
+
+  async function refreshReminders() {
+    try {
+      const r = await OA.api("/api/reminders");
+      const bar = $("#reminder-bar");
+      const badge = $("#tab-tasks-badge");
+      const msg = [r.overdue ? `逾期 ${r.overdue} 件` : "", r.soon ? `3 天内到期 ${r.soon} 件` : ""].filter(Boolean).join("，");
+      bar.classList.toggle("hidden", !msg);
+      bar.textContent = msg ? `督办提醒：${msg}（点击查看）` : "";
+      bar.classList.toggle("bad", r.overdue > 0);
+      badge.classList.toggle("hidden", !(r.overdue + r.soon));
+      badge.textContent = String(r.overdue + r.soon);
+    } catch {
+      /* 忽略 */
+    }
+  }
+
+  // ---------- 督办 ----------
+  async function loadTasks() {
+    const qs = new URLSearchParams({ status: $("#t-status").value });
+    if ($("#t-dir").value) qs.set("direction", $("#t-dir").value);
+    if ($("#t-unit").value) qs.set("unit", $("#t-unit").value);
+    try {
+      const r = await OA.api(`/api/tasks?${qs}`);
+      if (!units.length) {
+        units = r.units;
+        for (const u of units) $("#t-unit").appendChild(el("option", { value: u, text: u }));
+      }
+      renderTasks(r.tasks);
+      const m = await OA.api("/api/meetings");
+      const ml = $("#meeting-list");
+      ml.textContent = "";
+      if (!m.meetings.length) ml.appendChild(el("p", { class: "muted", text: "暂无会议记录。" }));
+      for (const x of m.meetings) ml.appendChild(el("p", { text: `${x.date || x.time_text || "时间未定"} · ${x.place || "地点未定"} · ${x.source_title}${x.requirements ? `（${x.requirements}）` : ""}` }));
+    } catch (e) {
+      OA.toast(e.message, true);
+    }
+  }
+
+  function renderTasks(tasks) {
+    const box = $("#task-list");
+    box.textContent = "";
+    if (!tasks.length) box.appendChild(el("p", { class: "muted", text: "没有符合条件的事项。" }));
+    const groups = [
+      ["up", "向上报送"],
+      ["down", "交办分管单位"],
+    ];
+    for (const [dir, label] of groups) {
+      const list = tasks.filter((t) => t.direction === dir);
+      if (!list.length) continue;
+      box.appendChild(el("h3", { text: `${label}（${list.length}）` }));
+      for (const t of list) box.appendChild(taskCard(t));
+    }
+  }
+
+  function taskCard(t) {
+    const dueText = { overdue: "已逾期", soon: "即将到期", later: "", none: "无明确期限", closed: "" }[t.due];
+    const card = el(
+      "div",
+      { class: `task due-${t.due}` },
+      el("div", { class: "row" }, el("div", { class: "grow title", text: t.item }), el("span", { class: `badge ${t.status}`, text: TST[t.status] })),
+      el("div", { class: "meta", text: `责任单位：${t.units.join("、") || "—"} · 截止：${t.deadline || t.deadline_text || "—"}${dueText ? ` · ${dueText}` : ""}` }),
+      el("div", { class: "meta", text: `来源：${t.source_title}（${t.request_id}）${t.quote ? ` · 依据：${t.quote}` : ""}` }),
+    );
+    if (t.progress.length) {
+      const ul = el("ul", { class: "small progress" });
+      for (const p of t.progress) ul.appendChild(el("li", { text: `${new Date(p.at).toLocaleString("zh-CN")} ${p.text}` }));
+      card.appendChild(ul);
+    }
+    const note = el("input", { class: "grow", placeholder: "记录进展，如：已督促房管所，周五前报送" });
+    const st = el("select", {}, ...Object.entries(TST).map(([k, v]) => el("option", { value: k, text: v })));
+    st.value = t.status;
+    const dl = el("input", { type: "date", value: t.deadline || "" });
+    const save = el("button", { type: "button", class: "ghost", text: "保存" });
+    save.addEventListener("click", async () => {
+      const body = {};
+      if (note.value.trim()) body.progress = note.value.trim();
+      if (st.value !== t.status) body.status = st.value;
+      if ((dl.value || null) !== t.deadline) body.deadline = dl.value || null;
+      if (!Object.keys(body).length) return;
+      try {
+        await OA.api(`/api/tasks/${t.task_id}`, { body });
+        OA.toast("已更新");
+        loadTasks();
+        refreshReminders();
+      } catch (e) {
+        OA.toast(e.message, true);
+      }
+    });
+    card.appendChild(el("div", { class: "row wrap" }, note, st, dl, save));
+    return card;
+  }
+
+  // ---------- 知识库 ----------
+  async function loadKb() {
+    const q = $("#kb-q").value.trim();
+    const box = $("#kb-list");
+    try {
+      if (q) {
+        const st = $("#kb-status").value;
+        const r = await OA.api(`/api/kb/search?${new URLSearchParams({ q, inactive: st === "active" ? "0" : "1" })}`);
+        const dm = $("#kb-domain").value;
+        renderDocs(r.results.filter((d) => (!dm || d.domains.includes(dm)) && (st === "all" || (st === "active") === (d.status === "active"))));
+      } else {
+        const qs = new URLSearchParams({ status: $("#kb-status").value });
+        if ($("#kb-domain").value) qs.set("domain", $("#kb-domain").value);
+        const r = await OA.api(`/api/kb?${qs}`);
+        if ($("#kb-domain").options.length <= 1) for (const d of r.domains) $("#kb-domain").appendChild(el("option", { value: d, text: d }));
+        renderDocs(r.docs);
+      }
+    } catch (e) {
+      box.textContent = e.message;
+    }
+  }
+
+  function renderDocs(docs) {
+    const box = $("#kb-list");
+    box.textContent = "";
+    if (!docs.length) box.appendChild(el("p", { class: "muted", text: "没有找到文件。政策文件在批准提交成功后自动入库。" }));
+    for (const d of docs) {
+      const det = el(
+        "details",
+        { class: `kb-doc st-${d.status}` },
+        el("summary", {}, el("span", { class: "title", text: d.title }), " ", el("span", { class: `badge st-${d.status}`, text: DOCST[d.status] || d.status })),
+      );
+      det.appendChild(el("div", { class: "meta", text: [d.doc_no, d.issuer, d.issued_date, (d.domains || []).join("、")].filter(Boolean).join(" · ") }));
+      if (d.points && d.points.length) {
+        const ul = el("ul", { class: "small" });
+        for (const p of d.points) ul.appendChild(el("li", { text: `${p.text}（${p.source} ${p.location}）` }));
+        det.appendChild(ul);
+      }
+      for (const s of d.snippets || []) det.appendChild(el("p", { class: "small snippet", text: `${s.source} ${s.location}：${s.text}` }));
+      const body = el("div", { class: "kb-body small" });
+      const more = el("button", { type: "button", class: "ghost", text: "查看正文" });
+      more.addEventListener("click", async () => {
+        try {
+          const r = await OA.api(`/api/kb/${d.doc_id}`);
+          body.textContent = "";
+          if (!r.chunks.length) body.appendChild(el("p", { class: "muted", text: `正文尚未入库（${r.doc.text_status}）` }));
+          for (const c of r.chunks) body.appendChild(el("p", {}, el("b", { text: `${c.source} ${c.location}　` }), c.text));
+        } catch (e) {
+          body.textContent = e.message;
+        }
+      });
+      const stSel = el("select", {}, el("option", { value: "", text: "改状态…" }), el("option", { value: "active", text: "有效" }), el("option", { value: "superseded", text: "已被替代" }), el("option", { value: "repealed", text: "已废止" }));
+      stSel.addEventListener("change", async () => {
+        if (!stSel.value) return;
+        try {
+          await OA.api(`/api/kb/${d.doc_id}/status`, { body: { status: stSel.value } });
+          loadKb();
+        } catch (e) {
+          OA.toast(e.message, true);
+        }
+      });
+      det.appendChild(el("div", { class: "row wrap" }, more, stSel));
+      det.appendChild(body);
+      box.appendChild(det);
+    }
+  }
+
+  async function ask(e) {
+    e.preventDefault();
+    const q = $("#kb-question").value.trim();
+    if (!q) return;
+    const box = $("#kb-answer");
+    box.classList.remove("hidden");
+    box.textContent = "正在查阅知识库…";
+    try {
+      const r = await OA.api("/api/kb/ask", { body: { question: q } });
+      box.textContent = "";
+      box.appendChild(el("p", { class: "answer", text: r.answer }));
+      if (r.citations.length) {
+        const ul = el("ul", { class: "small" });
+        for (const c of r.citations) ul.appendChild(el("li", { text: `${c.title} ${c.location}` }));
+        box.appendChild(el("div", {}, el("span", { class: "small muted", text: "出处：" }), ul));
+      }
+    } catch (err) {
+      box.textContent = err.message;
+    }
+  }
+
+  document.addEventListener("DOMContentLoaded", () => {
+    document.querySelectorAll(".tab").forEach((b) => b.addEventListener("click", () => show(b.dataset.view)));
+    $("#reminder-bar").addEventListener("click", () => show("tasks"));
+    for (const id of ["#t-status", "#t-dir", "#t-unit"]) $(id).addEventListener("change", loadTasks);
+    $("#kb-search-form").addEventListener("submit", (e) => {
+      e.preventDefault();
+      loadKb();
+    });
+    $("#kb-domain").addEventListener("change", loadKb);
+    $("#kb-status").addEventListener("change", loadKb);
+    $("#kb-ask-form").addEventListener("submit", ask);
+    $("#s-style-learn").addEventListener("click", learnStyle);
+    setTimeout(async () => {
+      try {
+        const r = await OA.api("/api/kb?status=all");
+        domains = r.domains;
+        await OA.reloadBatch();
+      } catch {
+        /* 忽略 */
+      }
+      refreshReminders();
+    }, 300);
+    setInterval(refreshReminders, 300_000);
+  });
+
+  window.OAMemory = { renderArchive, refreshReminders };
+})();
