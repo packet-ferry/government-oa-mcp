@@ -6,6 +6,7 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
 import type { App } from "../app.js";
+import { calendarIcs, weekStart, weeklyData, weeklyMarkdown } from "../memory/report.js";
 import { PROJECT_ROOT } from "../core/config.js";
 import { OaError, toErrorPayload } from "../core/errors.js";
 import { log } from "../core/log.js";
@@ -190,6 +191,18 @@ export class WebServer {
         units: this.app.config.context.supervised_units,
       });
     }
+    if (p === "/api/weekly") return this.json(res, 200, weeklyData(this.app, weekStart(q.get("week") ?? undefined)));
+    if (p === "/api/weekly.md") {
+      const w = weekStart(q.get("week") ?? undefined);
+      res.writeHead(200, { "Content-Type": "text/markdown; charset=utf-8", "Content-Disposition": `attachment; filename="weekly-${w}.md"`, "Cache-Control": "no-store" });
+      res.end(weeklyMarkdown(weeklyData(this.app, w)));
+      return;
+    }
+    if (p === "/api/calendar.ics") {
+      res.writeHead(200, { "Content-Type": "text/calendar; charset=utf-8", "Content-Disposition": 'inline; filename="oa-calendar.ics"', "Cache-Control": "no-store" });
+      res.end(calendarIcs(this.app));
+      return;
+    }
     if (p === "/api/entities") {
       const names = (q.get("names") ?? "").split(",").map((x) => x.trim()).filter(Boolean).slice(0, 10);
       return this.json(res, 200, { history: this.app.memory.entityHistory(names, q.get("exclude") ?? undefined) });
@@ -298,6 +311,7 @@ export class WebServer {
       await this.app.memory.fillText(m[1]!);
       return this.json(res, 200, this.app.memory.doc(m[1]!));
     }
+    if (p === "/api/weekly/summary") return this.json(res, 200, await this.wb.weeklySummary(weekStart(typeof b["week"] === "string" ? (b["week"] as string) : undefined), user));
     if (p === "/api/style/summarize") return this.json(res, 200, await this.wb.summarizeStyle(user));
     if (p === "/api/kb/ask") return this.json(res, 200, await this.wb.askKnowledge(String(b["question"] ?? ""), user));
     if (p === "/api/settings") return this.json(res, 200, this.settings.update(b, user));

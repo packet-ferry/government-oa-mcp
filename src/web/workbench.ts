@@ -6,6 +6,7 @@ import type { App } from "../app.js";
 import { createLlm, type ChatMessage, type LlmClient } from "../agent/llm.js";
 import { ArchiveSchema, EMPTY_ARCHIVE, askAboutDocument, reviewDocument, type Archive, type Card, type ReviewOptions, type ReviewResult } from "../agent/reviewer.js";
 import { Memory } from "../memory/store.js";
+import { weeklyData, weeklyFacts, type WeeklyData } from "../memory/report.js";
 import { askKnowledgeClaudeCode, askKnowledgeLlm, type KbAnswer } from "../memory/qa.js";
 import { ClaudeCodeReviewer } from "../agent/claude-code.js";
 import { OaError } from "../core/errors.js";
@@ -462,5 +463,27 @@ export class Workbench {
     if (r instanceof ClaudeCodeReviewer) return askKnowledgeClaudeCode(this.app, r, q);
     const llm = this.llmFactory ? this.llmFactory() : createLlm(this.app.config.llm);
     return askKnowledgeLlm(this.app, llm, q, this.app.config.llm.max_steps);
+  }
+
+  /** 周报综述：数据由代码统计，模型只写 3~5 句综述（不读公文正文）。 */
+  async weeklySummary(week: string, user: string): Promise<WeeklyData> {
+    const d = weeklyData(this.app, week);
+    const ctx = this.app.processingContext();
+    const system = `你是${ctx.role}的秘书。根据给出的本周统计，写一段 3~5 句的工作周报综述：先总体情况，再点出逾期和本周到期的重点事项（写明责任单位），最后一句提示下周需要关注的事。只依据材料，不编造；不用列表，不加标题。`;
+    const facts = weeklyFacts(d);
+    let text = "";
+    const r = this.reviewer();
+    if (r instanceof ClaudeCodeReviewer) {
+      const out = await r.runScoped({ OA_MCP_KB_SCOPE: "1" }, [], facts, `${system}\n按要求的 JSON 结构输出。`, { type: "object", properties: { summary: { type: "string" } }, required: ["summary"] });
+      text = String(((out.structured_output ?? {}) as { summary?: unknown }).summary ?? "");
+    } else {
+      const llm = this.llmFactory ? this.llmFactory() : createLlm(this.app.config.llm);
+      text = (await llm.chat({ system, messages: [{ role: "user", content: facts }], tools: [] })).text;
+    }
+    text = text.trim().slice(0, 1500);
+    if (!text) throw new OaError("INTERNAL", "模型没有给出综述");
+    this.app.store.db.prepare("INSERT INTO weekly_reports(week, summary, created_by, created_at) VALUES (?, ?, ?, ?) ON CONFLICT(week) DO UPDATE SET summary = excluded.summary, created_by = excluded.created_by, created_at = excluded.created_at").run(week, text, user, Date.now());
+    this.app.store.audit("weekly_summary", { user, week });
+    return weeklyData(this.app, week);
   }
 }

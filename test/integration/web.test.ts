@@ -24,6 +24,10 @@ class FakeLlm implements LlmClient {
     const toolMsgs = req.messages.filter((m) => m.role === "tool") as Extract<ChatMessage, { role: "tool" }>[];
     const last = req.messages[req.messages.length - 1]!;
     const id = `t${this.calls}`;
+    if (req.tools.length === 0 && req.system.includes("周报综述")) {
+      const overdue = /已逾期：\n- (.+)/.exec((req.messages[0] as { content: string }).content)?.[1] ?? "无";
+      return { text: `本周工作总体平稳。逾期事项：${overdue}。`, toolCalls: [], usage, stop: "end" };
+    }
     if (req.tools.some((t) => t.name === "propose_rules")) {
       return { text: "", toolCalls: [{ id, name: "propose_rules", arguments: { rules: ["无具体任务时只写“已阅。”", "点名单位时写全称"] } }], usage, stop: "tool" };
     }
@@ -457,5 +461,41 @@ describe("第二期：回文对账、催办合并、线索、批示习惯", () =
     expect(st.data.changed).toBeGreaterThanOrEqual(3);
     expect(st.data.rules).toHaveLength(2);
     expect((await call("/api/settings")).data.context.style_rules.length).toBe(rulesBefore);
+  });
+});
+
+describe("第三期：周报与日历", () => {
+  it("周报统计本周数据、综述只依据统计且可导出；日历含未办结事项截止日并按规范折行", async () => {
+    const csrf = (await call("/api/session")).data.csrf as string;
+    const w = (await call("/api/weekly")).data;
+    expect(w.week).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(new Date(`${w.week}T00:00:00`).getDay()).toBe(1);
+    expect(w.submitted.length).toBeGreaterThan(0);
+    expect(w.new_tasks.length).toBeGreaterThan(0);
+    expect(w.overdue.length).toBeGreaterThan(0);
+    expect(w.summary).toBeNull();
+    const g = await call("/api/weekly/summary", { body: { week: w.week }, csrf });
+    expect(g.status).toBe(200);
+    expect(g.data.summary).toContain("逾期事项：");
+    const md = await fetch(`${base}/api/weekly.md?week=${w.week}`, { headers: { "Tailscale-User-Login": USER } }).then((r) => r.text());
+    expect(md).toContain("# 工作周报");
+    expect(md).toContain("## 综述");
+    // 上一周没有数据
+    const prev = new Date(`${w.week}T00:00:00`);
+    prev.setDate(prev.getDate() - 7);
+    const pw = `${prev.getFullYear()}-${String(prev.getMonth() + 1).padStart(2, "0")}-${String(prev.getDate()).padStart(2, "0")}`;
+    expect((await call(`/api/weekly?week=${pw}`)).data.submitted).toHaveLength(0);
+    // 日历
+    const r = await fetch(`${base}/api/calendar.ics`, { headers: { "Tailscale-User-Login": USER } });
+    expect(r.headers.get("content-type")).toContain("text/calendar");
+    const ics = await r.text();
+    expect(ics.startsWith("BEGIN:VCALENDAR\r\n")).toBe(true);
+    expect(ics).toContain("SUMMARY:【督办截止】");
+    expect(ics).toContain("TRIGGER:-PT15H");
+    expect(ics.split("\r\n").every((l) => Buffer.byteLength(l) <= 75)).toBe(true);
+    const open = ((await call("/api/tasks")).data.tasks as any[]).filter((t) => t.deadline);
+    expect((ics.match(/BEGIN:VEVENT/g) ?? []).length).toBeGreaterThanOrEqual(open.length);
+    // 无身份不能取日历
+    expect((await fetch(`${base}/api/calendar.ics`)).status).toBe(403);
   });
 });

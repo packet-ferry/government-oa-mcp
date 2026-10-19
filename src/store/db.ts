@@ -235,6 +235,13 @@ CREATE TABLE IF NOT EXISTS entity_links (
   PRIMARY KEY (entity_id, request_id)
 );
 
+CREATE TABLE IF NOT EXISTS weekly_reports (
+  week TEXT PRIMARY KEY,
+  summary TEXT NOT NULL,
+  created_by TEXT,
+  created_at INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS audit (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   t INTEGER NOT NULL,

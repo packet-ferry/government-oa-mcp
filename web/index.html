@@ -19,6 +19,7 @@
   <button type="button" class="tab active" data-view="review">批阅</button>
   <button type="button" class="tab" data-view="tasks">督办<span id="tab-tasks-badge" class="tab-badge hidden"></span></button>
   <button type="button" class="tab" data-view="kb">知识库</button>
+  <button type="button" class="tab" data-view="weekly">周报</button>
 </nav>
 <section id="reminder-bar" class="reminder hidden"></section>
 <section id="status-bar" class="status hidden"></section>
@@ -127,6 +128,12 @@
     <select id="t-dir"><option value="">全部方向</option><option value="down">交办分管单位</option><option value="up">向上报送</option></select>
     <select id="t-unit"><option value="">全部单位</option></select>
   </div>
+  <div class="row wrap small cal-row">
+    <span class="muted">手机日历：</span>
+    <a class="btn-link" href="/api/calendar.ics">下载日历文件</a>
+    <button type="button" id="cal-copy" class="ghost">复制订阅地址</button>
+    <span id="cal-msg" class="muted"></span>
+  </div>
   <div id="task-list"></div>
   <h3>会议活动</h3>
   <div id="meeting-list" class="small"></div>
@@ -150,6 +157,23 @@
     <button type="submit" class="ghost">检索</button>
   </form>
   <div id="kb-list"></div>
+</section>
+
+<section id="view-weekly" class="view-weekly panel">
+  <div class="row wrap">
+    <h2 class="grow">工作周报</h2>
+    <button type="button" id="w-prev" class="ghost">上一周</button>
+    <span id="w-range" class="small"></span>
+    <button type="button" id="w-next" class="ghost">下一周</button>
+  </div>
+  <div class="row wrap">
+    <button type="button" id="w-gen">生成综述</button>
+    <a id="w-export" class="btn-link" href="/api/weekly.md">导出 Markdown</a>
+    <span id="w-msg" class="small muted"></span>
+  </div>
+  <div id="w-summary" class="kb-answer hidden"></div>
+  <div id="w-stats" class="w-stats"></div>
+  <div id="w-body"></div>
 </section>
 
 <template id="card-tpl">

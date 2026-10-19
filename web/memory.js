@@ -342,6 +342,69 @@
     }
   }
 
+  // ---------- 周报 ----------
+  let week = null;
+  const shift = (w, n) => {
+    const d = new Date(`${w}T00:00:00`);
+    d.setDate(d.getDate() + n);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  };
+  function renderWeekly(d) {
+    week = d.week;
+    $("#w-range").textContent = `${d.range.from} 至 ${d.range.to}`;
+    $("#w-export").href = `/api/weekly.md?week=${d.week}`;
+    const sum = $("#w-summary");
+    sum.classList.toggle("hidden", !d.summary);
+    sum.textContent = d.summary || "";
+    const stats = $("#w-stats");
+    stats.textContent = "";
+    for (const [n, label, bad] of [
+      [d.reviewed, "批阅"],
+      [d.submitted.length, "提交"],
+      [d.new_tasks.length, "新增事项"],
+      [d.closed_tasks.length, "办结"],
+      [d.due_this_week.length, "本周到期"],
+      [d.overdue.length, "已逾期", d.overdue.length > 0],
+      [d.new_policies.length, "新入库政策"],
+    ])
+      stats.appendChild(el("div", { class: `stat${bad ? " bad" : ""}` }, el("b", { text: String(n) }), el("span", { text: label })));
+    const body = $("#w-body");
+    body.textContent = "";
+    const sec = (title, items) => {
+      body.appendChild(el("h3", { text: `${title}（${items.length}）` }));
+      const ul = el("ul", { class: "small" });
+      if (!items.length) ul.appendChild(el("li", { class: "muted", text: "无" }));
+      for (const x of items) ul.appendChild(el("li", { text: x }));
+      body.appendChild(ul);
+    };
+    const tl = (t) => `${t.item}（${(t.units || []).join("、") || "—"}，截止 ${t.deadline || "未定"}）`;
+    sec("已逾期事项", d.overdue.map(tl));
+    sec("本周到期", d.due_this_week.map(tl));
+    sec("新增督办事项", d.new_tasks.map((t) => `${tl(t)}${t.direction === "up" ? " · 向上报送" : ""}`));
+    sec("本周办结", d.closed_tasks.map((t) => t.item));
+    sec("办理进展", d.progress.map((p) => `${p.item}：${p.text}`));
+    sec("新入库政策", d.new_policies.map((p) => `${p.title}${p.doc_no ? `（${p.doc_no}）` : ""}`));
+    sec("会议活动", d.meetings.map((m) => `${m.date || ""} ${m.title}${m.place ? `（${m.place}）` : ""}`));
+    sec("高频线索", d.hot_entities.map((e) => `${e.name}（${e.count} 份）`));
+  }
+  async function loadWeekly(w) {
+    try {
+      renderWeekly(await OA.api(`/api/weekly${w ? `?week=${w}` : ""}`));
+    } catch (e) {
+      OA.toast(e.message, true);
+    }
+  }
+  async function genWeekly() {
+    const msg = $("#w-msg");
+    msg.textContent = "正在生成综述…";
+    try {
+      renderWeekly(await OA.api("/api/weekly/summary", { body: { week } }));
+      msg.textContent = "";
+    } catch (e) {
+      msg.textContent = e.message;
+    }
+  }
+
   // ---------- 页签 ----------
   let view = "review";
   function show(v) {
@@ -350,6 +413,7 @@
     document.querySelectorAll(".tab").forEach((b) => b.classList.toggle("active", b.dataset.view === v));
     if (v === "tasks") loadTasks();
     if (v === "kb") loadKb();
+    if (v === "weekly") loadWeekly(week);
   }
 
   async function refreshReminders() {
@@ -544,6 +608,18 @@
     $("#kb-status").addEventListener("change", loadKb);
     $("#kb-ask-form").addEventListener("submit", ask);
     $("#s-style-learn").addEventListener("click", learnStyle);
+    $("#w-prev").addEventListener("click", () => loadWeekly(shift(week, -7)));
+    $("#w-next").addEventListener("click", () => loadWeekly(shift(week, 7)));
+    $("#w-gen").addEventListener("click", genWeekly);
+    $("#cal-copy").addEventListener("click", async () => {
+      const url = `${location.origin}/api/calendar.ics`;
+      try {
+        await navigator.clipboard.writeText(url);
+        $("#cal-msg").textContent = "已复制。iPhone：设置 → 日历 → 账户 → 添加账户 → 其他 → 添加已订阅的日历，粘贴地址（手机需连着 Tailscale）。";
+      } catch {
+        $("#cal-msg").textContent = url;
+      }
+    });
     setTimeout(async () => {
       try {
         const r = await OA.api("/api/kb?status=all");
