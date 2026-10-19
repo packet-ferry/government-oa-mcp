@@ -228,6 +228,8 @@ export class WebServer {
       this.wb.cancelBatch(m[1]!, user);
       return this.json(res, 200, { ok: true });
     }
+    m = /^\/api\/batches\/([\w-]+)\/retry$/.exec(p);
+    if (m) return this.json(res, 200, { count: this.wb.retryFailed(m[1]!, user) });
     m = /^\/api\/cards\/([\w-]+)\/opinion$/.exec(p);
     if (m) return this.json(res, 200, this.wb.updateOpinion(m[1]!, String(b["opinion"] ?? ""), user));
     m = /^\/api\/cards\/([\w-]+)\/ask$/.exec(p);

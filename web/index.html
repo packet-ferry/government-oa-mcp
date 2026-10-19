@@ -8,6 +8,7 @@
 </head>
 <body>
 <header class="top">
+  <div class="emblem" aria-hidden="true">阅</div>
   <div class="brand">公文批阅工作台</div>
   <div class="who"><span id="user"></span> · <span id="model"></span></div>
   <button id="btn-settings" class="ghost" type="button">设置</button>
@@ -84,6 +85,7 @@
     <input id="skip" placeholder="暂缓的 request ID（逗号分隔，可空）">
     <button type="submit" id="btn-start">开始批阅</button>
     <button type="button" id="btn-cancel" class="ghost hidden">取消批次</button>
+    <button type="button" id="btn-retry" class="ghost hidden">重新批阅失败件</button>
   </form>
   <div class="row wrap small">
     <label>历史批次 <select id="batch-select"></select></label>

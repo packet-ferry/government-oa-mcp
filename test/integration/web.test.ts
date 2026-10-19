@@ -181,6 +181,27 @@ describe("批阅与批准", () => {
     expect((await call("/api/approve", { body: { card_ids: [a.card_id] }, csrf })).status).toBe(400);
   });
 
+  it("服务重启：批阅中的件标为失败并可重新批阅；提交中的件改为待核验、不自动重提", async () => {
+    sim.add(doc("28000011", "重启中断件一"));
+    sim.add(doc("28000012", "重启中断件二"));
+    const db = app.store.db;
+    const batchId = "b_restart_test";
+    db.prepare("INSERT INTO web_batches(batch_id, created_by, created_at, status, limit_n, skip_json, model) VALUES (?, ?, ?, 'running', 2, '[]', 'fake')").run(batchId, USER, Date.now());
+    const ins = db.prepare("INSERT INTO web_cards(card_id, batch_id, seq, request_id, title, status, operation_id, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
+    ins.run("c_rs1", batchId, 1, "28000011", "重启中断件一", "reviewing", null, Date.now());
+    ins.run("c_rs2", batchId, 2, "28000012", "重启中断件二", "submitting", "op_x", Date.now());
+    const wb2 = new Workbench(app, () => fake);
+    expect(wb2.card("c_rs1").status).toBe("failed");
+    expect(wb2.card("c_rs1").error).toContain("服务重启");
+    expect(wb2.card("c_rs2").status).toBe("unknown");
+    expect(wb2.retryFailed(batchId, USER)).toBe(1);
+    expect(() => wb2.retryFailed(batchId, USER)).toThrow(/正在批阅/);
+    await until(async () => wb2.batch(batchId).batch["status"], (v) => v === "done");
+    expect(wb2.card("c_rs1").status).toBe("ready");
+    expect(wb2.card("c_rs2").status).toBe("unknown");
+    expect(sim.approveCalls.get("28000012")).toBeUndefined();
+  });
+
   it("追问：回答并给出修改意见草稿（不自动替换）", async () => {
     sim.add(doc("28000003", "巡查通知", { attachments: [{ fileid: "3003", name: "a.ofd", data: buildOfd({ pages: 1, keywordPage: 1, keyword: "房管所" }) }] }));
     const csrf = (await call("/api/session")).data.csrf as string;

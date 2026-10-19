@@ -95,6 +95,16 @@
     if (batchId) sel.value = batchId;
     $("#btn-cancel").classList.toggle("hidden", !running);
     $("#btn-start").disabled = !!running;
+    isRunning = !!running;
+    renderRetry();
+  }
+
+  let isRunning = false;
+  function renderRetry() {
+    const n = cards.filter((c) => c.status === "failed" || c.status === "skipped").length;
+    const b = $("#btn-retry");
+    b.textContent = `重新批阅失败件（${n}）`;
+    b.classList.toggle("hidden", !n || isRunning);
   }
 
   async function loadBatch(id) {
@@ -104,6 +114,7 @@
     $("#batch-note").textContent = r.batch.note || "";
     for (const id2 of [...selected]) if (!cards.find((c) => c.card_id === id2 && (c.status === "ready" || c.status === "submit_failed"))) selected.delete(id2);
     renderCards();
+    renderRetry();
   }
 
   async function refreshBatches() {
@@ -531,6 +542,16 @@
   $("#btn-cancel").addEventListener("click", async () => {
     try {
       await api(`/api/batches/${batchId}/cancel`, { body: {} });
+    } catch (e) {
+      toast(e.message, true);
+    }
+  });
+  $("#btn-retry").addEventListener("click", async () => {
+    try {
+      const r = await api(`/api/batches/${batchId}/retry`, { body: {} });
+      toast(`已开始重新批阅 ${r.count} 件`);
+      await refreshBatches();
+      await loadBatch(batchId);
     } catch (e) {
       toast(e.message, true);
     }

@@ -76,7 +76,9 @@ export class Workbench {
     // 进程重启：未完成的批次与卡片如实标记，不自动重跑
     const db = app.store.db;
     db.prepare("UPDATE web_batches SET status = 'interrupted' WHERE status = 'running'").run();
-    db.prepare("UPDATE web_cards SET status = 'failed', error = '服务重启，批阅中断', updated_at = ? WHERE status IN ('queued','reviewing')").run(Date.now());
+    db.prepare("UPDATE web_cards SET status = 'failed', error = '服务重启，批阅中断（可点“重新批阅失败件”）', updated_at = ? WHERE status IN ('queued','reviewing')").run(Date.now());
+    // 提交中被打断：OA 侧可能已生效，标为待核验，由用户点“核验结果”按日志确认，绝不自动重提
+    db.prepare("UPDATE web_cards SET status = 'unknown', error = '服务重启时正在提交，结果未知，请核验', updated_at = ? WHERE status = 'submitting'").run(Date.now());
   }
 
   /** 当前批阅智能体（按配置创建；设置变更后调用 resetReviewer 重新创建） */
@@ -183,6 +185,24 @@ export class Workbench {
     this.app.store.audit("web_batch_cancel", { batch_id: batchId, user });
   }
 
+  /** 逐件批阅（串行）。取消后余下的件标为已跳过。 */
+  private async reviewCards(cards: CardRow[], signal: AbortSignal): Promise<void> {
+    for (const c of cards) {
+      if (signal.aborted) {
+        this.setCard(c.card_id, { status: "skipped", error: "批次已取消" });
+        continue;
+      }
+      this.setCard(c.card_id, { status: "reviewing" });
+      const r = await this.reviewer().review(c.request_id, c.title, signal);
+      if (r.card) {
+        const op = normalizeOpinion(r.card.opinion);
+        this.setCard(c.card_id, { status: "ready", card_json: JSON.stringify(r.card), draft_opinion: op, final_opinion: op, usage_json: JSON.stringify(r.usage), transcript_json: JSON.stringify(r.transcript.slice(-40)), error: null });
+      } else {
+        this.setCard(c.card_id, { status: signal.aborted ? "skipped" : "failed", error: r.error, usage_json: JSON.stringify(r.usage), transcript_json: JSON.stringify(r.transcript.slice(-40)) });
+      }
+    }
+  }
+
   private async runBatch(batchId: string, limit: number, skip: string[], signal: AbortSignal): Promise<void> {
     const db = this.app.store.db;
     const setBatch = (status: string, note?: string) => {
@@ -208,26 +228,44 @@ export class Workbench {
       });
       const note = `待办共 ${list.portal_total ?? "?"} 件，本批 ${items.length} 件${list.warnings.length ? `；${list.warnings.join("；")}` : ""}`;
       setBatch("running", note);
-      for (const c of this.batch(batchId).cards) {
-        if (signal.aborted) {
-          this.setCard(c.card_id, { status: "skipped", error: "批次已取消" });
-          continue;
-        }
-        this.setCard(c.card_id, { status: "reviewing" });
-        const r = await this.reviewer().review(c.request_id, c.title, signal);
-        if (r.card) {
-          const op = normalizeOpinion(r.card.opinion);
-          this.setCard(c.card_id, { status: "ready", card_json: JSON.stringify(r.card), draft_opinion: op, final_opinion: op, usage_json: JSON.stringify(r.usage), transcript_json: JSON.stringify(r.transcript.slice(-40)), error: null });
-        } else {
-          this.setCard(c.card_id, { status: signal.aborted ? "skipped" : "failed", error: r.error, usage_json: JSON.stringify(r.usage), transcript_json: JSON.stringify(r.transcript.slice(-40)) });
-        }
-      }
+      await this.reviewCards(this.batch(batchId).cards, signal);
       await this.app.closeOwnedPages().catch(() => undefined);
       setBatch(signal.aborted ? "cancelled" : "done");
     } catch (e) {
       log.error("batch failed", { batch_id: batchId, error: e instanceof Error ? e.message : String(e) });
       setBatch("failed", e instanceof Error ? e.message.slice(0, 200) : String(e));
     }
+  }
+
+
+  /** 重新批阅本批中失败或跳过的件（如服务重启中断、模型超时）；已就绪/已提交的件不动。 */
+  retryFailed(batchId: string, user: string): number {
+    if (this.running) throw new OaError("LOCK_BUSY", "已有批次正在批阅，请等待完成或取消");
+    const cards = this.batch(batchId).cards.filter((c) => c.status === "failed" || c.status === "skipped");
+    if (!cards.length) throw new OaError("INVALID_ARGUMENT", "本批没有失败或跳过的件");
+    const db = this.app.store.db;
+    for (const c of cards) this.setCard(c.card_id, { status: "queued", error: null });
+    db.prepare("UPDATE web_batches SET status = 'running' WHERE batch_id = ?").run(batchId);
+    this.emit({ type: "batch", batch_id: batchId, status: "running" });
+    this.app.store.audit("web_batch_retry", { batch_id: batchId, user, count: cards.length });
+    const abort = new AbortController();
+    this.running = { batchId, abort };
+    void (async () => {
+      let status = "done";
+      try {
+        await this.reviewCards(cards, abort.signal);
+        await this.app.closeOwnedPages().catch(() => undefined);
+        if (abort.signal.aborted) status = "cancelled";
+      } catch (e) {
+        log.error("batch retry failed", { batch_id: batchId, error: e instanceof Error ? e.message : String(e) });
+        status = "failed";
+      }
+      db.prepare("UPDATE web_batches SET status = ? WHERE batch_id = ?").run(status, batchId);
+      this.emit({ type: "batch", batch_id: batchId, status });
+    })().finally(() => {
+      this.running = null;
+    });
+    return cards.length;
   }
 
   /** 用户修改拟办意见（只改本地草稿，提交前需批准）。 */

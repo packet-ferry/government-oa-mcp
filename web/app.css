@@ -1,9 +1,11 @@
 :root {
-  --bg: #f5f6f8; --fg: #1d1f23; --muted: #6b7280; --card: #ffffff; --line: #dfe3e8;
-  --accent: #0a5bd3; --accent-fg: #fff; --warn: #a15c00; --ok: #137333; --bad: #b3261e; --chip: #eef2f7;
+  --bg: #fbf8f1; --fg: #2a2420; --muted: #857a6a; --card: #fffdf8; --line: #e3d9c6;
+  --accent: #a61b1b; --accent-fg: #fff; --warn: #a15c00; --ok: #2f6f3a; --bad: #b3261e; --chip: #f4ecdc;
+  --head: #8c1515; --gold: #c9a45c; --gold-light: #e6c77a; --top-bg: #a61b1b; --op-bg: #fffaf0;
+  --title-font: "Songti SC", "STSong", "SimSun", serif; --op-font: "Kaiti SC", "STKaiti", "KaiTi", serif;
 }
 @media (prefers-color-scheme: dark) {
-  :root { --bg: #15171a; --fg: #e8eaed; --muted: #9aa0a6; --card: #1f2226; --line: #33373d; --accent: #5b9bff; --accent-fg: #0b1220; --warn: #f0b35a; --ok: #6dd58c; --bad: #f28b82; --chip: #2a2e34; }
+  :root { --bg: #1a1614; --fg: #ece4d8; --muted: #a8998a; --card: #241e1b; --line: #3d332c; --accent: #d9534a; --accent-fg: #fff; --warn: #f0b35a; --ok: #7cc48a; --bad: #f28b82; --chip: #2f2722; --head: #e8a598; --gold: #b8955a; --gold-light: #e6c77a; --top-bg: #6e1212; --op-bg: #2a221e; }
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.6 -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; padding-bottom: 72px; }
@@ -62,3 +64,19 @@ textarea { width: 100%; resize: vertical; }
 #s-readonly { white-space: pre-wrap; word-break: break-all; background: var(--chip); padding: 8px; border-radius: 8px; }
 .ok { color: var(--ok); } .bad { color: var(--bad); }
 .settings-head h2 { flex: 1; margin: 0; }
+
+/* 党政风：红头、金线、宋体标题、楷体意见 */
+.top { background: var(--top-bg); color: #fff; border-bottom: 3px double var(--gold); padding: 10px 16px; }
+.top button.ghost { color: #fff; border-color: rgba(255, 255, 255, .45); }
+.emblem { flex: none; width: 28px; height: 28px; border-radius: 50%; border: 2px solid var(--gold-light); color: var(--gold-light); display: grid; place-items: center; font: 700 14px var(--title-font); }
+.brand { font: 700 18px var(--title-font); letter-spacing: 3px; }
+.who { color: rgba(255, 255, 255, .8); }
+button, input, select, textarea, .panel, .card, .detail, .status { border-radius: 4px; }
+.panel h2, .title, #settings-panel h3, .detail h2, .detail h3 { font-family: var(--title-font); color: var(--head); }
+.title { font-size: 16px; }
+.card { border-left: 3px solid var(--accent); }
+.badge { border-radius: 3px; background: transparent; border: 1px solid currentColor; color: var(--accent); }
+.opinion, .card textarea { font: 16px/1.7 var(--op-font); background: var(--op-bg); }
+.approve-bar { border-top: 2px solid var(--gold); }
+.status { background: var(--chip); border-left: 3px solid var(--gold); }
+@media (max-width: 600px) { .top { gap: 8px; } .brand { flex: 1; font-size: 16px; letter-spacing: 1px; } .top button { padding: 5px 9px; font-size: 13px; } }
