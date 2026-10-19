@@ -5,11 +5,14 @@
 - 连接诊断：分层检查，并给出恢复建议。
 - 读取待办列表和公文表单，一律按 request ID 定位。
 - 附件处理：下载原文件，本地离线提取文字或 OCR，按内容哈希缓存，分页返回，支持检索，可调出页图作证据。
-- 提交意见：要经过冻结 → 本机审核页人工批准（Touch ID/系统密码）→ 串行提交 → 核验。
+- 提交意见：要经过冻结 → 人工批准（本机审核页 Touch ID/系统密码，或批阅工作台中已认证用户的点击）→ 串行提交 → 核验。
+- 登录：Chrome 已保存密码自动填充 + 用户输入手机动态密码。
+- 批阅工作台（Web，经 Tailscale 在手机和电脑上使用）：内置智能体逐件批阅生成卡片，可切换模型（Claude 订阅 / Claude API / Gemini、DeepSeek、通义等 OpenAI 兼容接口）。
+- 记忆：批阅后的归档分类、督办台账（回文对账、催办合并、到期提醒）、政策知识库（检索、问答、有效期与替代关系）、线索、批示习惯学习、工作周报、手机日历订阅。
 
-服务**不内置大模型、不上传附件、不对外监听**。摘要、职责判断和拟办意见由调用它的智能体完成，最终由用户批准。
+MCP 服务本身**不内置大模型、不对外监听**，摘要、职责判断和拟办意见由调用它的智能体完成。批阅工作台会把公文内容发给所选的大模型服务（见第 5 节）。所有数据只存本机；最终提交一律由用户批准。
 
-> 当前状态见文末“交付状态”。真实 OA 的提交功能**尚未在现场验证**。
+> 已在真实 OA 上现场验证：读取、附件提取与兜底、手写复识别、登录、提交与核验、批阅工作台。交付状态见 `docs/测试报告.md`。
 
 ---
 
@@ -127,30 +130,39 @@ OA 登录失效时，智能体调用 `request_login`：已登录则直接返回�
 3. OA 向手机发送动态密码，你在**确认页**输入，服务填入 OA 并提交；输错可重新输入；
 4. 服务核验已登录，并与此前在 OA 页面上核验过的账号比对，不一致时明确报告。
 
-智能体拿不到也不会索要密码或动态密码；同一确认链接最多尝试 3 次。前提：虚拟机 Chrome 已为 OA 保存密码（先手动登录一次并让 Chrome 保存）。动态密码页面的识别规则待首次真实登录时校准。
+智能体拿不到也不会索要密码或动态密码；同一确认链接最多尝试 3 次。前提：虚拟机 Chrome 已为 OA 保存密码（先手动登录一次并让 Chrome 保存）。
 
 ### 批阅工作台（Web，经 Tailscale 访问）
 
 不依赖 Claude Code 等客户端：Mac 上常驻一个 Web 服务，内置大模型智能体，手机/电脑通过 Tailscale 访问。
 
-- 功能：一键读取最新 N 件（可跳过）→ 智能体逐件阅读（只读工具：表单、附件、检索）→ 卡片显示摘要、与分管单位关系、证据、读取情况、拟办意见 → 修改意见、追问 → 勾选“批准所选并提交” → 逐件提交并核验；OA 登录失效时在网页上登录（自动填充 + 手机动态密码）。
+- 功能：一键读取最新 N 件（可跳过）→ 智能体逐件阅读（只读工具：表单、附件、检索、知识库与督办台账检索）→ 卡片显示摘要、与分管单位关系、证据、读取情况、拟办意见和归档草稿 → 修改意见、追问 → 勾选“批准所选并提交” → 逐件提交并核验；OA 登录失效时在网页上登录（自动填充 + 手机动态密码）。
+- 页签：批阅 / 督办 / 知识库 / 周报（见 7.1 节）。界面为党政风（红头、金线、宋体标题、楷体意见），适配手机与深色模式。
+- 中断处理：服务重启时批阅中的件标为“批阅失败”，可点“重新批阅失败件”只重跑这些件；提交中的件改为“结果待核验”，点“核验结果”按 OA 签字日志确认，绝不自动重提。
 - 模型（网页“设置”或 `config.json` 的 `llm`）：
   - `claude-code`：调用本机已登录的 Claude Code 无头模式（`claude -p`），**使用 Claude 订阅**，不需要 API Key。每件公文一次调用：关闭全部内置工具，只挂载锁定该公文的只读 MCP（`OA_MCP_REVIEW_SCOPE`），不加载用户/项目设置，并去掉 API Key 环境变量。用量计入订阅额度；Claude Code 登录失效时需在 Mac 上重新登录。
-  - `anthropic` / `openai-compatible`（DeepSeek、通义等，见 `examples/llm-deepseek.json`）：Key 来自环境变量，或在设置页保存到本机 `data/secrets/llm-keys.json`（0600，网页从不回显）。
-- 网页设置可修改：模型来源与参数、API Key（只写不读）、处理背景（职务、分管单位、默认意见、拟办规则）、手写识别开关与页数。访问白名单、允许来源、OA/CDP 地址只读显示，需在 Mac 上改配置文件。
+  - `anthropic` / `openai-compatible`（Gemini、DeepSeek、通义等，见 `examples/llm-deepseek.json`；设置页“常用服务”可一键填入接口地址与 Key 名称）：Key 来自环境变量，或在设置页保存到本机 `data/secrets/llm-keys.json`（0600，网页从不回显）。Gemini 走其 OpenAI 兼容接口（`https://generativelanguage.googleapis.com/v1beta/openai/`），工具调用的思考签名会原样回传。
+- 网页设置可修改：模型来源与参数、API Key（只写不读；“Key 名称”填的是名称如 `GEMINI_API_KEY`，误贴 Key 本身会被拦下）、处理背景（职务、分管单位、业务领域、默认意见、拟办规则）、手写识别开关与页数，以及“从我的修改记录总结批示习惯”。
+- 数据外发：所选模型服务会收到正在批阅的公文内容（表单与附件文字）；境外服务（Claude、Gemini）请勿用于涉密或敏感文件。访问白名单、允许来源、OA/CDP 地址只读显示，需在 Mac 上改配置文件。
 - 安全：服务只绑 `127.0.0.1`；经 `tailscale serve` 提供 HTTPS 并注入 `Tailscale-User-Login`，必须在 `web.allowed_logins` 白名单；写操作校验 Origin（`web.allowed_origins`）与 CSRF。智能体只有只读工具且限定在当前公文内，无法提交/批准/登录；批准只来自已认证用户的点击（授权记录为 `tailscale:<登录名>`）。注意：持有已登录 Tailscale 设备即可批准。
 
 启动与暴露：
 
 ```bash
-npm run build && ANTHROPIC_API_KEY=… npm run web
+npm run build && npm run web
 ```
 
 ```bash
 tailscale serve --bg http://127.0.0.1:8765
 ```
 
-然后在 tailnet 内设备打开 `https://<设备名>.<tailnet>.ts.net`。常驻运行：把 `examples/com.government-oa.web.plist` 复制到 `~/Library/LaunchAgents/`、填入 Key、`chmod 600` 后 `launchctl load`。Web 服务与 MCP 可同时运行（共享状态与浏览器租约）。
+然后在 tailnet 内设备打开 `https://<设备名>.<tailnet>.ts.net`。常驻运行：把 `examples/com.government-oa.web.plist` 复制到 `~/Library/LaunchAgents/`、`chmod 600` 后 `launchctl load`（plist 中可设代理 `HTTPS_PROXY` 和 `NO_PROXY`，后者须包含 OA、虚拟机与 tailnet 网段）。重启服务前先确认没有正在运行的批次：
+
+```bash
+launchctl kickstart -k gui/$(id -u)/com.government-oa.web
+```
+
+Web 服务与 MCP 可同时运行（共享状态与浏览器租约）。服务重启后已打开的网页会自动换新的 CSRF 令牌，无需手动刷新。
 
 ## 6. 本地数据、日志与卸载
 
@@ -205,6 +217,10 @@ PaddleOCR 以常驻子进程运行（首次调用时启动，模型只加载一�
 | `submit_opinion` | **破坏性** | 只执行已人工批准的项 |
 | `get_submission_status` | 只读 | 查询状态，并核验 unknown 项 |
 | `close_owned_pages` | — | 只关闭服务自己打开的标签页 |
+| `request_login` | 写入本地 | 打开本机登录确认页（自动填充 + 动态密码） |
+| `search_knowledge` | 只读 | 检索政策知识库，返回状态、要点与命中段落出处 |
+| `read_knowledge` | 只读 | 分页读取知识库文件正文（含出处） |
+| `list_tasks` | 只读 | 督办台账与到期提醒 |
 
 工具上的 annotations（readOnly、destructive 等）只是提示，不起权限控制作用。真正的约束在服务端：提交必须有人工授权，而且授权只能用一次。
 
@@ -242,7 +258,12 @@ MCP prompt `process_pending_batch` 已内置下列内容；不支持 prompt 的�
 - **督办页**：按方向（向上报送 / 交办分管单位）分组，逾期标红、3 天内到期标金色；可记进展、改期限、办结。首页显示到期提醒。
 - **知识库页**：中文全文检索（SQLite FTS5 trigram）、按领域与有效状态筛选、问答（只依据知识库，回答带出处，没有就说没有）、导出 Markdown / JSON。新政策声明替代旧文件时，旧文件自动标“已被替代”；过有效期的显示“已过有效期”。
 - **其他模型复用**：主 MCP 服务新增只读工具 `search_knowledge`、`read_knowledge`、`list_tasks`，任何 MCP 客户端都可使用。
-- **存储与备份**：全部在 `data/state.sqlite`（表 `kb_docs`、`kb_chunks`、`kb_fts`、`tasks`、`meetings`）。网页服务每天自动备份到 `data/backups/`（配置 `backup.dir`、`backup.keep`，默认保留 30 份）。
+- **回文对账与催办合并**：智能体用只读工具 `search_tasks` 查台账。下级的回复或报送材料会建议“记进展 / 办结”原事项；上级的催办、补充、延期通知会建议合并到原事项（可改截止日期），不新建事项。用户在卡片“关联已有督办事项”中确认或取消，提交成功后生效，同一来源只记一次。
+- **线索**：卡片列出涉及的具体项目、小区、企业；名称此前出现过时提示“此前已有 N 份相关公文”。
+- **批示习惯**：每件提交成功后记录“智能体草稿 → 定稿”（启动时也会从历史卡片补录）。设置页可让模型据最近 50 条记录总结 3~6 条规则，用户勾选并保存设置后才生效。
+- **周报页**：按周统计批阅与提交数、新增与办结事项、本周到期与逾期、办理进展、新入库政策、会议、高频线索（数字由代码统计，不经模型）；“生成综述”只把统计结果交给模型写 3~5 句；可导出 Markdown。
+- **手机日历**：`/api/calendar.ics` 含未办结督办事项的截止日和会议，前一天 9:00 提醒。可下载导入，或在 iPhone“设置 → 日历 → 账户 → 添加账户 → 其他 → 添加已订阅的日历”中订阅（手机需连着 Tailscale；无 Tailscale 身份的请求一律拒绝）。
+- **存储与备份**：全部在 `data/state.sqlite`（表 `kb_docs`、`kb_chunks`、`kb_fts`、`tasks`、`meetings`、`entities`、`entity_links`、`opinion_edits`、`weekly_reports`）。网页服务每天自动备份到 `data/backups/`（配置 `backup.dir`、`backup.keep`，默认保留 30 份）。
 
 ## 8. 开发与测试
 
@@ -256,4 +277,4 @@ npm run build && npm test
 
 ## 9. 交付状态
 
-见 `docs/测试报告.md` 的第四节，分为"已实现并实测""只用离线模拟验证""需要用户登录后现场验证""未实现及原因"四类。
+见 `docs/测试报告.md`：第四节为首版的四类交付清单，第九节为现场验证、批阅工作台与记忆功能的最新状态和未实现项。

@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!-- 批阅工作台常驻服务：复制到 ~/Library/LaunchAgents/ 后 chmod 600（含 API Key），再 launchctl load。 -->
+<!-- 批阅工作台常驻服务：复制到 ~/Library/LaunchAgents/ 后 chmod 600，再 launchctl load。
+     API Key 建议在网页“设置”中保存（data/secrets/llm-keys.json，0600），不必写在这里。
+     PATH 需包含 claude 所在目录（使用 Claude 订阅时）；代理按本机实际端口填写，NO_PROXY 须包含 OA、虚拟机与 tailnet 网段。 -->
 <plist version="1.0">
 <dict>
   <key>Label</key><string>com.government-oa.web</string>
@@ -14,11 +16,14 @@
   <key>EnvironmentVariables</key>
   <dict>
     <key>OA_MCP_CONFIG</key><string>/Users/majun/oa/config.json</string>
-    <!-- 按所用模型填写其一，并与 config.json 的 llm.api_key_env 一致 -->
-    <key>ANTHROPIC_API_KEY</key><string>在此填写</string>
+    <key>PATH</key><string>/Users/majun/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    <key>HTTPS_PROXY</key><string>http://127.0.0.1:7897</string>
+    <key>HTTP_PROXY</key><string>http://127.0.0.1:7897</string>
+    <key>NO_PROXY</key><string>localhost,127.0.0.1,::1,.local,10.37.129.0/24,172.28.0.0/16,.ts.net,100.64.0.0/10</string>
   </dict>
   <key>RunAtLoad</key><true/>
-  <key>KeepAlive</key><true/>
+  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+  <key>ProcessType</key><string>Interactive</string>
   <key>StandardErrorPath</key><string>/Users/majun/oa/data/logs/web-stderr.log</string>
   <key>StandardOutPath</key><string>/Users/majun/oa/data/logs/web-stdout.log</string>
 </dict>
