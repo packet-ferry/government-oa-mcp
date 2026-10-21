@@ -48,6 +48,9 @@ import {
   type LoginProbe,
 } from "./profile.js";
 
+/** 登录失效提示：网页工作台会自动弹出“登录 OA”；MCP 客户端可调用 request_login */
+export const LOGIN_MSG = "OA 登录已失效，请重新登录（批阅工作台点“登录 OA”；MCP 客户端调用 request_login）";
+
 export interface AttachmentRef {
   attachment_id: string;
   name: string;
@@ -183,7 +186,7 @@ export class OaService implements SubmissionDriver {
     let domReadyAt: number | null = null;
     while (Date.now() < deadline) {
       const login = await this.loginState(page).catch(() => null);
-      if (login && classifyLogin(login, this.config) === "login_required") throw new OaError("LOGIN_REQUIRED", "OA 登录已失效，请在虚拟机 Chrome 中重新登录", { path: login.path });
+      if (login && classifyLogin(login, this.config) === "login_required") throw new OaError("LOGIN_REQUIRED", LOGIN_MSG, { path: login.path });
       if (cap.loadForm) {
         const extra = Date.now() + 6_000;
         while (Date.now() < extra && (!cap.logList || !cap.rightMenu)) await page.waitForTimeout(200);
@@ -584,7 +587,7 @@ export class OaService implements SubmissionDriver {
         if (datasReq && gotDatasAt === null) gotDatasAt = Date.now();
         if (gotDatasAt !== null && (total !== null || Date.now() - gotDatasAt > 3_000)) break;
         const login = await this.loginState(page).catch(() => null);
-        if (login && classifyLogin(login, this.config) === "login_required") throw new OaError("LOGIN_REQUIRED", "OA 登录已失效，请在虚拟机 Chrome 中重新登录");
+        if (login && classifyLogin(login, this.config) === "login_required") throw new OaError("LOGIN_REQUIRED", LOGIN_MSG);
         await page.waitForTimeout(300);
       }
       if (datasFailed) throw new OaError("PAGE_UNRESPONSIVE", `待办列表数据接口异常：${datasFailed}`);
@@ -647,7 +650,7 @@ export class OaService implements SubmissionDriver {
     try {
       await this.navigate(page, portalUrl(this.config));
       const login = await this.loginState(page);
-      if (classifyLogin(login, this.config) === "login_required") throw new OaError("LOGIN_REQUIRED", "OA 登录已失效，请在虚拟机 Chrome 中重新登录");
+      if (classifyLogin(login, this.config) === "login_required") throw new OaError("LOGIN_REQUIRED", LOGIN_MSG);
       const deadline = Date.now() + this.config.oa.navigation_timeout_ms;
       let rows: { request_id: string; title: string; row_text: string }[] = [];
       while (Date.now() < deadline) {
@@ -763,7 +766,7 @@ export class OaService implements SubmissionDriver {
       try {
         await this.navigate(page, url);
         const login = await this.loginState(page).catch(() => null);
-        if (login && classifyLogin(login, this.config) === "login_required") throw new OaError("LOGIN_REQUIRED", "OA 登录已失效，请在虚拟机 Chrome 中重新登录");
+        if (login && classifyLogin(login, this.config) === "login_required") throw new OaError("LOGIN_REQUIRED", LOGIN_MSG);
         // 查看器内各 frame 也必须在白名单内
         const bad = page.frames().map((f) => f.url()).filter((u) => u.startsWith("http") && !hostAllowed(this.config, u));
         if (bad.length) throw new OaError("HOST_NOT_ALLOWED", "查看器加载了白名单外的主机", { hosts: [...new Set(bad.map((u) => new URL(u).host))] });
@@ -842,9 +845,29 @@ export class OaService implements SubmissionDriver {
       page.on("dialog", onDialog);
       page.on("response", onResponse);
       page.once("close", () => (obs.page_closed = true));
+      // 后台标签页的动画帧会被浏览器暂停，点击前的“稳定”检查可能一直等不到；先把本页切到前台
+      await page.bringToFront().catch(() => undefined);
       onBeforeClick();
+      const btn = page.getByRole("button", { name: APPROVE_BUTTON_RE });
       try {
-        await page.getByRole("button", { name: APPROVE_BUTTON_RE }).click({ timeout: 10_000, noWaitAfter: true });
+        try {
+          await btn.click({ timeout: 10_000, noWaitAfter: true });
+        } catch (e) {
+          // 只在“等待稳定”超时（未点下）时兜底：按钮可见、可用且按钮中心没有被遮挡，才直接点击一次
+          if (!(e instanceof Error) || !/Timeout/.test(e.message)) throw e;
+          const clear = await btn
+            .evaluate((el) => {
+              const b = el as HTMLButtonElement;
+              b.scrollIntoView({ block: "center" });
+              const r = b.getBoundingClientRect();
+              const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+              return !b.disabled && r.width > 0 && r.height > 0 && (top === b || b.contains(top));
+            })
+            .catch(() => false);
+          if (!clear) throw e;
+          log.warn("approve click: stability wait timed out, button clear; clicking directly", { request_id: requestId });
+          await btn.click({ force: true, timeout: 5_000, noWaitAfter: true });
+        }
       } catch (e) {
         page.off("response", onResponse);
         throw new SubmitStageError("after_click", e instanceof Error ? e.message.split("\n")[0]! : String(e));

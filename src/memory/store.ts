@@ -437,7 +437,8 @@ export class Memory {
       this.db.prepare("UPDATE kb_docs SET text_status = 'failed', updated_at = ? WHERE doc_id = ?").run(Date.now(), docId);
       throw e;
     } finally {
-      await this.app.closeOwnedPages().catch(() => undefined);
+      // 只关闭本件的页，不能误关同时进行中的提交页
+      await this.app.closeOwnedPages(d.request_id).catch(() => undefined);
     }
   }
 

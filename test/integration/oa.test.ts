@@ -193,6 +193,27 @@ describe("查看器截图兜底", () => {
     expect(again.cache_hit).toBe(true);
   });
 
+  it("OFD 文字页的页图证据：本地不渲染时到查看器截取该页并缓存；页数不一致时拒绝", async () => {
+    sim.viewerPages.set("1105", vp(3));
+    sim.add(doc("27100005", "文字页证据", { attachments: [{ fileid: "1105", name: "正文.ofd", data: buildOfd({ pages: 3 }) }] }));
+    const d = await app.readDocument({ request_id: "27100005" });
+    const id = d.attachments[0]!.attachment_id;
+    const r = await app.readAttachment({ request_id: "27100005", attachment_id: id, mode: "content" });
+    expect(r.viewer_used).toBe(false);
+    const ev = await app.pageEvidence({ request_id: "27100005", attachment_id: id, unit_id: "p2" });
+    expect(ev.png.subarray(1, 4).toString()).toBe("PNG");
+    expect(ev.meta.source).toBe("viewer");
+    sim.viewerPages.delete("1105"); // 第二次应命中本地缓存，不再访问查看器
+    const again = await app.pageEvidence({ request_id: "27100005", attachment_id: id, unit_id: "p2" });
+    expect(again.meta.source).toBe("viewer");
+    // 查看器页数与文件不一致
+    sim.viewerPages.set("1106", vp(5));
+    sim.add(doc("27100006", "页数不一致", { attachments: [{ fileid: "1106", name: "正文.ofd", data: buildOfd({ pages: 3 }) }] }));
+    const d2 = await app.readDocument({ request_id: "27100006" });
+    await app.readAttachment({ request_id: "27100006", attachment_id: d2.attachments[0]!.attachment_id, mode: "content" });
+    await expect(app.pageEvidence({ request_id: "27100006", attachment_id: d2.attachments[0]!.attachment_id, unit_id: "p1" })).rejects.toThrow(/不一致/);
+  });
+
   it("显示区域容不下整页：拒绝截半页，该页记 failed 并说明原因", async () => {
     sim.viewerPages.set("1103", vp(2));
     sim.readerFixedHeight = true;

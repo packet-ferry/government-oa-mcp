@@ -211,7 +211,7 @@ PaddleOCR 以常驻子进程运行（首次调用时启动，模型只加载一�
 | `read_document` | 只读 | 表单字段（含来源）、缺失字段、意见区、附件 `attachment_id`、`actionable`、`content_version` |
 | `read_attachment` | 只读 | `pages`、`unit_ids`、`max_chars`、`cursor`、`mode`；返回完整性、缓存命中、实际字符数、`next_cursor` |
 | `search_attachment` | 只读 | 多关键词，返回命中页或单元、上下文，并附"未命中≠不存在"说明 |
-| `get_page_evidence` | 只读 | 页图或局部图（PNG），同时给出本地路径 |
+| `get_page_evidence` | 只读 | 页图或局部图（PNG），同时给出本地路径；OFD 文字页自动到查看器截取该页（`source: viewer`） |
 | `prepare_submission` | 写入本地 | 冻结意见原文和版本，返回预览 |
 | `request_approval` | 写入本地 | 打开本机审核页（一次性链接） |
 | `submit_opinion` | **破坏性** | 只执行已人工批准的项 |
@@ -261,6 +261,7 @@ MCP prompt `process_pending_batch` 已内置下列内容；不支持 prompt 的�
 - **回文对账与催办合并**：智能体用只读工具 `search_tasks` 查台账。下级的回复或报送材料会建议“记进展 / 办结”原事项；上级的催办、补充、延期通知会建议合并到原事项（可改截止日期），不新建事项。用户在卡片“关联已有督办事项”中确认或取消，提交成功后生效，同一来源只记一次。
 - **线索**：卡片列出涉及的具体项目、小区、企业；名称此前出现过时提示“此前已有 N 份相关公文”。
 - **批示习惯**：每件提交成功后记录“智能体草稿 → 定稿”（启动时也会从历史卡片补录）。设置页可让模型据最近 50 条记录总结 3~6 条规则，用户勾选并保存设置后才生效。
+- **用量统计**：周报页顶部“模型用量统计”，按模型显示件数、成功率、每件平均 token 与最耗用的公文。
 - **周报页**：按周统计批阅与提交数、新增与办结事项、本周到期与逾期、办理进展、新入库政策、会议、高频线索（数字由代码统计，不经模型）；“生成综述”只把统计结果交给模型写 3~5 句；可导出 Markdown。
 - **手机日历**：`/api/calendar.ics` 含未办结督办事项的截止日和会议，前一天 9:00 提醒。可下载导入，或在 iPhone“设置 → 日历 → 账户 → 添加账户 → 其他 → 添加已订阅的日历”中订阅（手机需连着 Tailscale；无 Tailscale 身份的请求一律拒绝）。
 - **存储与备份**：全部在 `data/state.sqlite`（表 `kb_docs`、`kb_chunks`、`kb_fts`、`tasks`、`meetings`、`entities`、`entity_links`、`opinion_edits`、`weekly_reports`）。网页服务每天自动备份到 `data/backups/`（配置 `backup.dir`、`backup.keep`，默认保留 30 份）。

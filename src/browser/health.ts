@@ -137,7 +137,7 @@ export async function rawHealth(config: Config, opts: { preferTargetIds?: string
     report.login = { state: login, page_path: probe.path };
     layers.push({ name: "login", ok: login === "logged_in", ms: 0, ...(login === "logged_in" ? {} : { code: "LOGIN_REQUIRED" as ErrorCode }), detail: { path: probe.path, has_password_input: probe.hasPassword } });
     if (login !== "logged_in") {
-      rec.push(login === "login_required" ? "OA 当前显示登录页，请在虚拟机 Chrome 中完成登录后再试。" : "无法确定登录状态（页面可能仍在加载），稍后重试 check_connection。");
+      rec.push(login === "login_required" ? "OA 未登录：批阅工作台请点“登录 OA”，MCP 客户端请调用 request_login（自动填充 + 手机动态密码）。" : "无法确定登录状态（页面可能仍在加载），稍后重试 check_connection。");
       report.overall = "degraded";
       return { report, oaTarget: target, wsUrl };
     }

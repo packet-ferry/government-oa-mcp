@@ -235,8 +235,8 @@ describe("批阅与批准", () => {
     expect(wb2.card("c_rs1").status).toBe("failed");
     expect(wb2.card("c_rs1").error).toContain("服务重启");
     expect(wb2.card("c_rs2").status).toBe("unknown");
-    expect(wb2.retryFailed(batchId, USER)).toBe(1);
-    expect(() => wb2.retryFailed(batchId, USER)).toThrow(/正在批阅/);
+    expect(await wb2.retryFailed(batchId, USER)).toBe(1);
+    await expect(wb2.retryFailed(batchId, USER)).rejects.toThrow(/正在批阅/);
     await until(async () => wb2.batch(batchId).batch["status"], (v) => v === "done");
     expect(wb2.card("c_rs1").status).toBe("ready");
     expect(wb2.card("c_rs2").status).toBe("unknown");
@@ -272,6 +272,66 @@ describe("网页登录", () => {
     const r3 = await call("/api/login/otp", { body: { otp: sim.otpCode }, csrf });
     expect(r3.data.login.state).toBe("logged_in");
     expect(sim.loggedIn).toBe(true);
+  });
+
+  it("未登录时开批次、重新批阅、批准都先提示登录（不产生失败卡片）；批阅途中掉登录则中止并可在登录后重新批阅", async () => {
+    const csrf = (await call("/api/session")).data.csrf as string;
+    const events: any[] = [];
+    const wbEvents = (server as unknown as { wb: Workbench }).wb.events;
+    const onEv = (e: any) => events.push(e);
+    wbEvents.on("event", onEv);
+    try {
+      // 1) 开批次
+      sim.loggedIn = false;
+      const before = ((await call("/api/batches")).data.batches as any[]).length;
+      const s1 = await call("/api/batches", { body: { limit: 1 }, csrf });
+      expect(s1.status).toBe(401);
+      expect(s1.data.error.code).toBe("LOGIN_REQUIRED");
+      expect(s1.data.error.message).toContain("登录 OA");
+      expect(((await call("/api/batches")).data.batches as any[]).length).toBe(before);
+      expect(events.some((e) => e.type === "login_required")).toBe(true);
+      // 2) 批准：卡片保持可批准
+      sim.loggedIn = true;
+      sim.add(doc("28000041", "登录测试件一"));
+      sim.add(doc("28000042", "登录测试件二"));
+      sim.add(doc("28000043", "登录测试件三"));
+      const ids = ["28000041", "28000042", "28000043"];
+      const b = (await call("/api/batches", { body: { limit: 3, skip: [...sim.docs.keys()].filter((k) => !ids.includes(k)) }, csrf })).data.batch_id as string;
+      const done = await until(() => call(`/api/batches/${b}`), (r) => r.data.batch?.status === "done");
+      const c1 = (done.data.cards as any[])[0];
+      sim.loggedIn = false;
+      const ap = await call("/api/approve", { body: { card_ids: [c1.card_id] }, csrf });
+      expect(ap.data.error.code).toBe("LOGIN_REQUIRED");
+      expect((await call(`/api/batches/${b}`)).data.cards[0].status).toBe("ready");
+      // 3) 批阅途中掉登录：当前件和后续件标失败（提示登录后重新批阅），不让模型带着残缺材料出卡片
+      sim.loggedIn = true;
+      sim.add(doc("28000044", "途中掉登录一"));
+      sim.add(doc("28000045", "途中掉登录二"));
+      const ids2 = ["28000044", "28000045"];
+      const fl = fake as unknown as { chat: FakeLlm["chat"] };
+      const orig = fl.chat.bind(fake);
+      fl.chat = async (req) => {
+        sim.loggedIn = false; // 第一次调用模型后 OA 会话失效
+        return orig(req);
+      };
+      const b2 = (await call("/api/batches", { body: { limit: 2, skip: [...sim.docs.keys()].filter((k) => !ids2.includes(k)) }, csrf })).data.batch_id as string;
+      const d2 = await until(() => call(`/api/batches/${b2}`), (r) => r.data.batch?.status === "done");
+      fl.chat = orig;
+      const cs = d2.data.cards as any[];
+      expect(cs.map((c) => c.status)).toEqual(["failed", "failed"]);
+      expect(cs.every((c) => /登录/.test(c.error))).toBe(true);
+      expect(cs.every((c) => c.card === null)).toBe(true);
+      // 重新批阅前也先检查登录
+      const rt = await call(`/api/batches/${b2}/retry`, { body: {}, csrf });
+      expect(rt.data.error.code).toBe("LOGIN_REQUIRED");
+      sim.loggedIn = true;
+      expect((await call(`/api/batches/${b2}/retry`, { body: {}, csrf })).data.count).toBe(2);
+      const d3 = await until(() => call(`/api/batches/${b2}`), (r) => r.data.batch?.status === "done");
+      expect((d3.data.cards as any[]).map((c) => c.status)).toEqual(["ready", "ready"]);
+    } finally {
+      wbEvents.off("event", onEv);
+      sim.loggedIn = true;
+    }
   });
 });
 
@@ -495,6 +555,12 @@ describe("第三期：周报与日历", () => {
     expect(ics.split("\r\n").every((l) => Buffer.byteLength(l) <= 75)).toBe(true);
     const open = ((await call("/api/tasks")).data.tasks as any[]).filter((t) => t.deadline);
     expect((ics.match(/BEGIN:VEVENT/g) ?? []).length).toBeGreaterThanOrEqual(open.length);
+    // 用量统计：按模型汇总，最耗用的件排在前
+    const u = (await call("/api/usage?days=30")).data;
+    expect(u.docs).toBeGreaterThan(0);
+    expect(u.models[0]).toMatchObject({ model: "fake:scripted" });
+    expect(u.models[0].avg_input).toBeGreaterThan(0);
+    expect(u.top[0].total).toBeGreaterThanOrEqual(u.top.at(-1).total);
     // 无身份不能取日历
     expect((await fetch(`${base}/api/calendar.ics`)).status).toBe(403);
   });

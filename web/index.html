@@ -160,6 +160,11 @@
 </section>
 
 <section id="view-weekly" class="view-weekly panel">
+  <details id="usage-box" class="usage">
+    <summary>模型用量统计</summary>
+    <select id="u-days"><option value="7">最近 7 天</option><option value="30" selected>最近 30 天</option><option value="90">最近 90 天</option></select>
+    <div id="usage-body" class="small"></div>
+  </details>
   <div class="row wrap">
     <h2 class="grow">工作周报</h2>
     <button type="button" id="w-prev" class="ghost">上一周</button>

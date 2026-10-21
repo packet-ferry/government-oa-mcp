@@ -26,7 +26,12 @@
       csrf = s.csrf;
       return api(path, opts, true);
     }
-    if (!r.ok) throw new Error((data && data.error && data.error.message) || `请求失败（${r.status}）`);
+    if (!r.ok) {
+      const err = new Error((data && data.error && data.error.message) || `请求失败（${r.status}）`);
+      err.code = data && data.error && data.error.code;
+      if (err.code === "LOGIN_REQUIRED") showLogin(err.message);
+      throw err;
+    }
     return data;
   }
 
@@ -56,7 +61,7 @@
       const h = await api("/api/status");
       const ok = h.overall === "ok";
       toast(ok ? `连接正常，已登录${h.account && h.account.name ? `（${h.account.name}）` : ""}` : `连接异常：${(h.recommendations || []).join("；") || h.overall}`, !ok);
-      if (h.login && h.login.state === "login_required") $("#login-panel").classList.remove("hidden");
+      if (h.login && h.login.state === "login_required") showLogin();
     } catch (e) {
       toast(e.message, true);
     }
@@ -74,6 +79,18 @@
     if (l.state === "logged_in") setTimeout(() => p.classList.add("hidden"), 2500);
   }
 
+  /** OA 登录失效：弹出登录面板并滚动到可见处（任何操作遇到登录失效都会调用） */
+  function showLogin(msg) {
+    const p = $("#login-panel");
+    const wasHidden = p.classList.contains("hidden");
+    p.classList.remove("hidden");
+    if (msg && !$("#login-msg").textContent) $("#login-msg").textContent = msg;
+    if (wasHidden) {
+      p.scrollIntoView({ behavior: "smooth", block: "start" });
+      toast("OA 登录已失效，请点“登录 OA”重新登录", true);
+    }
+  }
+
   async function loginStep(step, body) {
     const btns = document.querySelectorAll("#login-panel button");
     btns.forEach((b) => (b.disabled = true));
@@ -81,6 +98,11 @@
     try {
       const r = await api(`/api/login/${step}`, { body: body || {} });
       renderLogin(r.login);
+      if (r.login && r.login.state === "logged_in") {
+        const failed = cards.filter((c) => c.status === "failed" && /登录/.test(c.error || "")).length;
+        const pending = cards.filter((c) => (c.status === "ready" || c.status === "submit_failed") && /登录/.test(c.error || "")).length;
+        toast(`已登录 OA。${failed ? `有 ${failed} 件因登录中断，可点“重新批阅失败件”。` : ""}${pending ? `有 ${pending} 件待重新批准。` : ""}`);
+      }
     } catch (e) {
       $("#login-msg").textContent = e.message;
     } finally {
@@ -378,11 +400,12 @@
       if (e.type === "card" && e.batch_id === batchId) scheduleReload();
       if (e.type === "batch") {
         if (e.message) $("#batch-note").textContent = e.message;
-        if (e.message && /登录/.test(e.message)) $("#login-panel").classList.remove("hidden");
+        if (e.message && /登录已失效/.test(e.message)) showLogin(e.message);
         refreshBatches().catch(() => undefined);
         if (e.batch_id === batchId) scheduleReload();
       }
       if (e.type === "log" && e.batch_id === batchId) $("#batch-note").textContent = e.message;
+      if (e.type === "login_required") showLogin(e.message);
     };
     es.onerror = () => {
       es.close();

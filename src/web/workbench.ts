@@ -10,6 +10,7 @@ import { weeklyData, weeklyFacts, type WeeklyData } from "../memory/report.js";
 import { askKnowledgeClaudeCode, askKnowledgeLlm, type KbAnswer } from "../memory/qa.js";
 import { ClaudeCodeReviewer } from "../agent/claude-code.js";
 import { OaError } from "../core/errors.js";
+import { LOGIN_MSG } from "../oa/service.js";
 import { log } from "../core/log.js";
 import { normalizeOpinion } from "../submit/opinion.js";
 
@@ -37,7 +38,7 @@ export interface CardRow {
 }
 
 export interface WorkbenchEvent {
-  type: "batch" | "card" | "log";
+  type: "batch" | "card" | "log" | "login_required";
   batch_id?: string;
   card_id?: string;
   status?: string;
@@ -173,10 +174,25 @@ export class Workbench {
     return this.running?.batchId ?? null;
   }
 
+  /** 开批次、批准前先确认 OA 已登录；未登录时通知网页弹出登录面板并抛 LOGIN_REQUIRED（不产生失败卡片）。 */
+  private async ensureLoggedIn(): Promise<void> {
+    const r = await this.app.oa.freshLoginCheck().catch(() => null);
+    if (r?.state === "login_required") {
+      this.emit({ type: "login_required", message: LOGIN_MSG });
+      throw new OaError("LOGIN_REQUIRED", LOGIN_MSG);
+    }
+  }
+
+  private isLoginError(text: string | null | undefined): boolean {
+    return !!text && /登录已失效|LOGIN_REQUIRED|login_required/.test(text);
+  }
+
   /** 新建批次：读最新 N 件（跳过指定件），逐件批阅。同一时刻只运行一个批次。 */
   async startBatch(user: string, limit: number, skip: string[]): Promise<string> {
     if (this.running) throw new OaError("LOCK_BUSY", "已有批次正在批阅，请等待完成或取消");
     if (!Number.isInteger(limit) || limit < 1 || limit > 30) throw new OaError("INVALID_ARGUMENT", "件数需在 1~30 之间");
+    await this.ensureLoggedIn();
+    if (this.running) throw new OaError("LOCK_BUSY", "已有批次正在批阅，请等待完成或取消");
     const model = this.reviewer().label;
     const batchId = `b_${Date.now().toString(36)}_${randomUUID().slice(0, 6)}`;
     this.app.store.db
@@ -197,9 +213,20 @@ export class Workbench {
     this.app.store.audit("web_batch_cancel", { batch_id: batchId, user });
   }
 
+  /** 只关闭这些公文的自有页（批阅结束时）；不能误关同时进行中的提交页 */
+  private async closePagesOf(cards: CardRow[]): Promise<void> {
+    const submitting = new Set(this.app.store.db.prepare("SELECT request_id FROM web_cards WHERE status = 'submitting'").all().map((r) => String((r as { request_id: string }).request_id)));
+    for (const rid of new Set(cards.map((c) => c.request_id))) if (!submitting.has(rid)) await this.app.closeOwnedPages(rid).catch(() => undefined);
+  }
+
   /** 逐件批阅（串行）。取消后余下的件标为已跳过。 */
   private async reviewCards(cards: CardRow[], signal: AbortSignal): Promise<void> {
+    let loginLost = false;
     for (const c of cards) {
+      if (loginLost) {
+        this.setCard(c.card_id, { status: "failed", error: "OA 登录已失效，批阅中断（登录后点“重新批阅失败件”）" });
+        continue;
+      }
       if (signal.aborted) {
         this.setCard(c.card_id, { status: "skipped", error: "批次已取消" });
         continue;
@@ -211,6 +238,14 @@ export class Workbench {
         this.setCard(c.card_id, { status: "ready", card_json: JSON.stringify(r.card), archive_json: JSON.stringify(r.card.archive ?? EMPTY_ARCHIVE), draft_opinion: op, final_opinion: op, usage_json: JSON.stringify(r.usage), transcript_json: JSON.stringify(r.transcript.slice(-40)), error: null });
       } else {
         this.setCard(c.card_id, { status: signal.aborted ? "skipped" : "failed", error: r.error, usage_json: JSON.stringify(r.usage), transcript_json: JSON.stringify(r.transcript.slice(-40)) });
+      }
+      // 读取中遇到登录失效（内置模型直接报告；Claude Code 等从错误或读取说明中判断，再实查确认）
+      const suspect = r.login_required || this.isLoginError(r.error) || this.isLoginError(r.card?.completeness_notes);
+      if (suspect && (r.login_required || (await this.app.oa.freshLoginCheck().catch(() => null))?.state === "login_required")) {
+        loginLost = true;
+        if (r.card) this.setCard(c.card_id, { status: "failed", card_json: null, archive_json: null, error: "OA 登录已失效，本件读取不完整（登录后点“重新批阅失败件”）" });
+        else this.setCard(c.card_id, { error: "OA 登录已失效，批阅中断（登录后点“重新批阅失败件”）" });
+        this.emit({ type: "login_required", message: LOGIN_MSG });
       }
     }
   }
@@ -240,18 +275,22 @@ export class Workbench {
       });
       const note = `待办共 ${list.portal_total ?? "?"} 件，本批 ${items.length} 件${list.warnings.length ? `；${list.warnings.join("；")}` : ""}`;
       setBatch("running", note);
-      await this.reviewCards(this.batch(batchId).cards, signal);
-      await this.app.closeOwnedPages().catch(() => undefined);
+      const all = this.batch(batchId).cards;
+      await this.reviewCards(all, signal);
+      await this.closePagesOf(all);
       setBatch(signal.aborted ? "cancelled" : "done");
     } catch (e) {
       log.error("batch failed", { batch_id: batchId, error: e instanceof Error ? e.message : String(e) });
+      if (e instanceof OaError && e.code === "LOGIN_REQUIRED") this.emit({ type: "login_required", message: LOGIN_MSG });
       setBatch("failed", e instanceof Error ? e.message.slice(0, 200) : String(e));
     }
   }
 
 
   /** 重新批阅本批中失败或跳过的件（如服务重启中断、模型超时）；已就绪/已提交的件不动。 */
-  retryFailed(batchId: string, user: string): number {
+  async retryFailed(batchId: string, user: string): Promise<number> {
+    if (this.running) throw new OaError("LOCK_BUSY", "已有批次正在批阅，请等待完成或取消");
+    await this.ensureLoggedIn();
     if (this.running) throw new OaError("LOCK_BUSY", "已有批次正在批阅，请等待完成或取消");
     const cards = this.batch(batchId).cards.filter((c) => c.status === "failed" || c.status === "skipped");
     if (!cards.length) throw new OaError("INVALID_ARGUMENT", "本批没有失败或跳过的件");
@@ -266,7 +305,7 @@ export class Workbench {
       let status = "done";
       try {
         await this.reviewCards(cards, abort.signal);
-        await this.app.closeOwnedPages().catch(() => undefined);
+        await this.closePagesOf(cards);
         if (abort.signal.aborted) status = "cancelled";
       } catch (e) {
         log.error("batch retry failed", { batch_id: batchId, error: e instanceof Error ? e.message : String(e) });
@@ -325,13 +364,17 @@ export class Workbench {
     // 入库前核对：拿不准的期限/责任单位须先由用户确认（标“不入库”的件不受此限）
     const unchecked = cards.flatMap((c) => (c.archive && c.archive_status !== "excluded" ? Memory.problems(c.archive).map((p) => `《${c.title}》${p}`) : []));
     if (unchecked.length) throw new OaError("INVALID_ARGUMENT", `请先核对归档信息：${unchecked.slice(0, 3).join("；")}`);
+    await this.ensureLoggedIn();
     const prep = await this.app.prepareSubmission(cards.map((c) => ({ request_id: c.request_id, opinion: c.final_opinion!, action: "approve" as const })));
     const rejected: { card_id: string; reason: string }[] = [];
     for (const r of prep.rejected) {
       const c = cards.find((x) => x.request_id === r.request_id)!;
       rejected.push({ card_id: c.card_id, reason: r.reason });
-      this.setCard(c.card_id, { status: "submit_failed", error: `未能冻结：${r.reason}` });
+      // 登录失效：卡片保持原状态（可在登录后直接再批准），不记为“未提交”
+      if (this.isLoginError(r.reason)) this.setCard(c.card_id, { error: "OA 登录已失效，登录后请重新批准" });
+      else this.setCard(c.card_id, { status: "submit_failed", error: `未能冻结：${r.reason}` });
     }
+    if (rejected.some((r) => this.isLoginError(r.reason))) this.emit({ type: "login_required", message: LOGIN_MSG });
     if (!prep.items.length) return { preview_id: null, rejected };
     const auth = this.app.submissions.authorize(prep.preview_id, prep.items.map((i) => i.operation_id), `tailscale:${user}`);
     for (const it of prep.items) {
@@ -485,5 +528,32 @@ export class Workbench {
     this.app.store.db.prepare("INSERT INTO weekly_reports(week, summary, created_by, created_at) VALUES (?, ?, ?, ?) ON CONFLICT(week) DO UPDATE SET summary = excluded.summary, created_by = excluded.created_by, created_at = excluded.created_at").run(week, text, user, Date.now());
     this.app.store.audit("weekly_summary", { user, week });
     return weeklyData(this.app, week);
+  }
+
+  /** 用量统计：按模型汇总最近 days 天每件公文的 token 用量（批阅成功与失败都计入），列出最耗用的件。 */
+  usageStats(days: number): Record<string, unknown> {
+    const since = Date.now() - Math.min(Math.max(days, 1), 365) * 86_400_000;
+    const rows = this.app.store.db
+      .prepare("SELECT c.request_id, c.title, c.status, c.usage_json, c.updated_at, b.model FROM web_cards c JOIN web_batches b ON b.batch_id = c.batch_id WHERE c.usage_json IS NOT NULL AND c.updated_at >= ?")
+      .all(since) as { request_id: string; title: string; status: string; usage_json: string; updated_at: number; model: string | null }[];
+    const by = new Map<string, { model: string; docs: number; ok: number; input: number; output: number }>();
+    const items = rows.map((r) => {
+      const u = JSON.parse(r.usage_json) as { input?: number; output?: number };
+      const input = u.input ?? 0;
+      const output = u.output ?? 0;
+      const model = r.model ?? "未知";
+      const m = by.get(model) ?? { model, docs: 0, ok: 0, input: 0, output: 0 };
+      m.docs++;
+      if (r.status !== "failed" && r.status !== "skipped") m.ok++;
+      m.input += input;
+      m.output += output;
+      by.set(model, m);
+      return { request_id: r.request_id, title: r.title, model, input, output, total: input + output, at: r.updated_at };
+    });
+    const models = [...by.values()]
+      .map((m) => ({ ...m, avg_input: m.docs ? Math.round(m.input / m.docs) : 0, avg_output: m.docs ? Math.round(m.output / m.docs) : 0, success_rate: m.docs ? Math.round((m.ok / m.docs) * 100) : 0 }))
+      .sort((a, b) => b.docs - a.docs);
+    const top = items.sort((a, b) => b.total - a.total).slice(0, 10);
+    return { days, docs: items.length, models, top };
   }
 }

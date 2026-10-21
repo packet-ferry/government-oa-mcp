@@ -166,6 +166,8 @@ export interface ReviewOptions {
 export interface ReviewResult {
   card: Card | null;
   error: string | null;
+  /** 读取中遇到 OA 登录失效 */
+  login_required?: boolean;
   steps: number;
   usage: { input: number; output: number };
   transcript: ChatMessage[];
@@ -371,6 +373,8 @@ export async function reviewDocument(app: App, llm: LlmClient, requestId: string
       const remaining = opts.totalChars - used;
       const out = remaining <= 0 ? JSON.stringify({ error: "本件读取量已达上限，请根据已读内容调用 finish_card，并在 completeness_notes 说明未读部分" }) : await runTool(app, requestId, call.name, call.arguments, Math.min(opts.toolResultChars, remaining));
       used += out.length;
+      // OA 登录失效：不再让模型带着残缺材料继续，直接中止本件，由工作台提示登录
+      if (out.includes('"code":"LOGIN_REQUIRED"')) return { card: null, error: "OA 登录已失效", login_required: true, steps: step, usage, transcript: messages };
       messages.push({ role: "tool", toolCallId: call.id, name: call.name, content: out });
     }
   }

@@ -62,7 +62,7 @@ export class WebServer {
     this.server = http.createServer((req, res) => {
       this.handle(req, res).catch((e) => {
         const p = toErrorPayload(e);
-        if (!res.headersSent) this.json(res, p.code === "INVALID_ARGUMENT" ? 400 : p.code === "LOCK_BUSY" ? 409 : 500, { error: p });
+        if (!res.headersSent) this.json(res, p.code === "INVALID_ARGUMENT" ? 400 : p.code === "LOCK_BUSY" ? 409 : p.code === "LOGIN_REQUIRED" ? 401 : 500, { error: p });
       });
     });
     await new Promise<void>((r) => this.server!.listen(port, "127.0.0.1", r));
@@ -178,6 +178,7 @@ export class WebServer {
     if (p === "/api/batches") return this.json(res, 200, { batches: this.wb.listBatches(), running: this.wb.runningBatch() });
     if (p === "/api/settings") return this.json(res, 200, this.settings.view());
     const q = url.searchParams;
+    if (p === "/api/usage") return this.json(res, 200, this.wb.usageStats(Number(q.get("days") ?? 30) || 30));
     if (p === "/api/reminders") return this.json(res, 200, this.app.memory.reminders());
     if (p === "/api/tasks") {
       const st = q.get("status");
@@ -276,7 +277,7 @@ export class WebServer {
       return this.json(res, 200, { ok: true });
     }
     m = /^\/api\/batches\/([\w-]+)\/retry$/.exec(p);
-    if (m) return this.json(res, 200, { count: this.wb.retryFailed(m[1]!, user) });
+    if (m) return this.json(res, 200, { count: await this.wb.retryFailed(m[1]!, user) });
     m = /^\/api\/cards\/([\w-]+)\/opinion$/.exec(p);
     if (m) return this.json(res, 200, this.wb.updateOpinion(m[1]!, String(b["opinion"] ?? ""), user));
     m = /^\/api\/cards\/([\w-]+)\/ask$/.exec(p);

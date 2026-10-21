@@ -405,6 +405,32 @@
     }
   }
 
+  // ---------- 用量统计 ----------
+  const fmt = (n) => (n >= 10000 ? `${(n / 10000).toFixed(1)} 万` : String(n));
+  async function loadUsage() {
+    const box = $("#usage-body");
+    try {
+      const r = await OA.api(`/api/usage?days=${$("#u-days").value}`);
+      box.textContent = "";
+      if (!r.docs) {
+        box.appendChild(el("p", { class: "muted", text: "这段时间没有批阅记录。" }));
+        return;
+      }
+      const t = el("table", { class: "usage-table" });
+      t.appendChild(el("tr", {}, ...["模型", "件数", "成功率", "平均输入", "平均输出", "合计"].map((h) => el("th", { text: h }))));
+      for (const m of r.models)
+        t.appendChild(el("tr", {}, el("td", { text: m.model }), el("td", { text: String(m.docs) }), el("td", { text: `${m.success_rate}%` }), el("td", { text: fmt(m.avg_input) }), el("td", { text: fmt(m.avg_output) }), el("td", { text: fmt(m.input + m.output) })));
+      box.appendChild(t);
+      box.appendChild(el("p", { class: "muted", text: "单位：token。输入包含公文与附件文字、工具结果；Claude Code 订阅含缓存读写。" }));
+      box.appendChild(el("h3", { text: "最耗用的公文" }));
+      const ul = el("ul", {});
+      for (const x of r.top) ul.appendChild(el("li", { text: `${fmt(x.total)} · ${x.title}（${x.model}）` }));
+      box.appendChild(ul);
+    } catch (e) {
+      box.textContent = e.message;
+    }
+  }
+
   // ---------- 页签 ----------
   let view = "review";
   function show(v) {
@@ -611,6 +637,8 @@
     $("#w-prev").addEventListener("click", () => loadWeekly(shift(week, -7)));
     $("#w-next").addEventListener("click", () => loadWeekly(shift(week, 7)));
     $("#w-gen").addEventListener("click", genWeekly);
+    $("#usage-box").addEventListener("toggle", () => $("#usage-box").open && loadUsage());
+    $("#u-days").addEventListener("change", loadUsage);
     $("#cal-copy").addEventListener("click", async () => {
       const url = `${location.origin}/api/calendar.ics`;
       try {

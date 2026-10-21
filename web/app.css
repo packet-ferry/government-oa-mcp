@@ -136,3 +136,9 @@ h4 { margin: 10px 0 4px; font: 700 14px var(--title-font); color: var(--head); }
 .stat.bad b { color: var(--bad); }
 .stat span { font-size: 12px; color: var(--muted); }
 #w-body ul { margin: 4px 0 10px; padding-left: 20px; }
+.usage { margin: 0 0 12px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 4px; background: var(--card); }
+.usage > summary { cursor: pointer; font: 700 14px var(--title-font); color: var(--head); }
+.usage select { margin-left: 8px; font-size: 13px; padding: 2px 6px; }
+.usage-table { width: 100%; border-collapse: collapse; margin: 6px 0; }
+.usage-table th, .usage-table td { padding: 4px 6px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
+.usage-table th:first-child, .usage-table td:first-child { text-align: left; white-space: normal; }

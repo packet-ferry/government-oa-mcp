@@ -1,4 +1,5 @@
 // 应用核心（与 MCP 传输无关）：组装各服务，实现每个工具的业务逻辑。
+import { copyFileSync, existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { rawHealth, type HealthReport } from "./browser/health.js";
@@ -317,13 +318,32 @@ export class App {
       const [r] = await this.helper.pdfRender(blob.path, dir, [unit.page], 150);
       if (r?.ok && r.path) source = r.path;
     }
+    let viaViewer = false;
+    if (!source && unit.page && ["ofd", "ole2", "zip", "unknown"].includes(ex.result.format)) {
+      // 本地不渲染 OFD 文字页：到 OA 查看器截取这一页（整页可见才截，按 sha+页缓存）
+      const dir = this.store.dir("evidence", "viewer", ex.result.sha256.slice(0, 16));
+      const cachedFile = path.join(dir, `p${unit.page}.png`);
+      if (existsSync(cachedFile)) source = cachedFile;
+      else {
+        const cap = await this.oa.captureAttachmentViewer(args.request_id, args.attachment_id, dir, [unit.page]);
+        const pg = cap.pages.find((p) => p.index === unit.page && p.ok && p.file);
+        if (!pg) throw new OaError("EXTRACTION_INCOMPLETE", `查看器未能完整截取第 ${unit.page} 页${cap.pages[0]?.error ? `：${cap.pages[0].error}` : ""}`, { format: ex.result.format, unit_id: unit.id });
+        if (cap.expected_pages !== null && ex.result.expected_pages !== null && cap.expected_pages !== ex.result.expected_pages) {
+          throw new OaError("EXTRACTION_INCOMPLETE", `查看器页数（${cap.expected_pages}）与文件页数（${ex.result.expected_pages}）不一致，不能确认是同一页`, { unit_id: unit.id });
+        }
+        const file = path.isAbsolute(pg.file!) ? pg.file! : path.join(dir, pg.file!);
+        copyFileSync(file, cachedFile);
+        source = cachedFile;
+      }
+      viaViewer = true;
+    }
     if (!source) {
-      throw new OaError("EXTRACTION_INCOMPLETE", "该单元没有可用的页图（OFD 文字页不在本地渲染；查看器页图回退待现场校准）", { format: ex.result.format, unit_id: unit.id });
+      throw new OaError("EXTRACTION_INCOMPLETE", "该单元没有可用的页图（非分页内容，如 DOCX 段落、表格区域）", { format: ex.result.format, unit_id: unit.id });
     }
     const out = path.join(this.store.dir("evidence"), `${ex.result.sha256.slice(0, 16)}-${unit.id.replace(/[^\w.-]/g, "_")}${args.box ? "-crop" : ""}.png`);
     const dims = await this.helper.imageCrop(source, out, Math.min(args.max_edge ?? this.config.output.evidence_max_edge_px, 2400), args.box);
     const data = await readFile(out);
-    return { meta: { attachment_id: args.attachment_id, unit_id: unit.id, page: unit.page ?? null, sha256: ex.result.sha256, width: dims.width, height: dims.height, local_path: out, bytes: data.length }, png: data };
+    return { meta: { attachment_id: args.attachment_id, unit_id: unit.id, page: unit.page ?? null, sha256: ex.result.sha256, source: viaViewer ? ("viewer" as const) : ("local" as const), width: dims.width, height: dims.height, local_path: out, bytes: data.length }, png: data };
   }
 
   // ---------- 提交 ----------
