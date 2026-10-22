@@ -1,6 +1,7 @@
 // 批阅工作台 Web 服务：只绑定 127.0.0.1，经 `tailscale serve` 以 HTTPS 提供给 tailnet。
 // 认证：Tailscale-User-Login 必须在白名单；写操作必须 POST + 允许的 Origin + CSRF 令牌。审计记录身份。
 import { randomBytes, timingSafeEqual } from "node:crypto";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
@@ -72,6 +73,42 @@ export class WebServer {
   private login: LoginStep | null = null;
   /** 推送（由入口注入；测试中可不设） */
   notifier: Notifier | null = null;
+  /** 本机令牌：Mac 壳（同一用户、同一台机器）用它访问，不经 Tailscale。存数据目录 secrets/local-token（0600） */
+  private localToken = "";
+
+  private loadLocalToken(): string {
+    const f = path.join(this.app.config.data_dir, "secrets", "local-token");
+    try {
+      const t = readFileSync(f, "utf8").trim();
+      if (/^[A-Za-z0-9_-]{32,}$/.test(t)) return t;
+    } catch {
+      /* 新建 */
+    }
+    mkdirSync(path.dirname(f), { recursive: true, mode: 0o700 });
+    const t = randomBytes(32).toString("base64url");
+    writeFileSync(f, t, { mode: 0o600 });
+    return t;
+  }
+
+  /**
+   * 请求身份：
+   *  - tailscale：经 tailscale serve，Tailscale-User-Login 在白名单；
+   *  - local-native：Mac 壳原生代码，带本机令牌请求头，且来自本机回环；
+   *  - local-web：Mac 壳内嵌网页，带本机令牌 Cookie、访问 127.0.0.1（不能直接批准，须经 Touch ID）。
+   */
+  private identify(req: http.IncomingMessage): { user: string; kind: "tailscale" | "local-native" | "local-web" } | null {
+    const ts = this.user(req);
+    if (ts) return { user: ts, kind: "tailscale" };
+    const loopback = ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(req.socket.remoteAddress ?? "");
+    if (!loopback || !this.localToken || req.headers["tailscale-user-login"]) return null;
+    const localUser = this.app.config.web.allowed_logins[0] ?? "local";
+    const hdr = String(req.headers["x-oa-local-token"] ?? "");
+    if (hdr && safeEq(hdr, this.localToken)) return { user: localUser, kind: "local-native" };
+    const cookie = /(?:^|;\s*)oa_local=([A-Za-z0-9_-]+)/.exec(String(req.headers.cookie ?? ""))?.[1];
+    const host = String(req.headers.host ?? "");
+    if (cookie && safeEq(cookie, this.localToken) && /^(127\.0\.0\.1|localhost):\d+$/.test(host)) return { user: localUser, kind: "local-web" };
+    return null;
+  }
   private loginBusy = false;
   private settings: Settings;
 
@@ -84,6 +121,7 @@ export class WebServer {
   }
 
   async start(port = this.app.config.web.port): Promise<number> {
+    this.localToken = this.loadLocalToken();
     this.server = http.createServer((req, res) => {
       this.handle(req, res).catch((e) => {
         const p = toErrorPayload(e);
@@ -140,8 +178,16 @@ export class WebServer {
   private async handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     const url = new URL(req.url ?? "/", "http://localhost");
     const p = url.pathname;
-    const user = this.user(req);
-    if (!user) {
+    // Mac 客户端内嵌网页首次打开：/?local_login=<本机令牌> → 由服务端下发 HttpOnly Cookie 后跳回首页（只认本机回环、本机地址）
+    const ll = url.searchParams.get("local_login");
+    if (ll && p === "/" && ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(req.socket.remoteAddress ?? "") && !req.headers["tailscale-user-login"] && /^(127\.0\.0\.1|localhost):\d+$/.test(String(req.headers.host ?? "")) && this.localToken && safeEq(ll, this.localToken)) {
+      res.writeHead(302, { Location: "/", "Set-Cookie": `oa_local=${this.localToken}; Path=/; HttpOnly; SameSite=Strict`, "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" });
+      res.end();
+      return;
+    }
+    const who = this.identify(req);
+    const user = who?.user ?? null;
+    if (!who || !user) {
       log.warn("web unauthorized", { has_header: !!req.headers["tailscale-user-login"] });
       res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8" });
       res.end("未授权：请通过 Tailscale（tailscale serve）以白名单账号访问。");
@@ -171,15 +217,17 @@ export class WebServer {
     if (p.startsWith("/api/v1/")) return this.v1(p, url, user, req, res);
     if (req.method === "GET") return this.get(p, url, user, req, res);
     if (req.method !== "POST") return this.json(res, 405, { error: { code: "INVALID_ARGUMENT", message: "方法不允许" } });
+    if (who.kind === "local-native") return this.post(p, await body(req), user, res, who.kind);
     // 写操作：Origin + CSRF
     const token = String(req.headers["x-csrf-token"] ?? "");
     const expect = this.csrf.get(user);
-    if (!this.originOk(req) || !expect || !safeEq(token, expect)) {
+    const originOk = who.kind === "local-web" ? String(req.headers.origin ?? "") === `http://${String(req.headers.host ?? "")}` : this.originOk(req);
+    if (!originOk || !expect || !safeEq(token, expect)) {
       log.warn("web csrf/origin rejected", { user });
       return this.json(res, 403, { error: { code: "CONFIRMATION_REQUIRED", message: "来源或 CSRF 校验失败，请刷新页面" } });
     }
     const b = await body(req);
-    return this.post(p, b, user, res);
+    return this.post(p, b, user, res, who.kind);
   }
 
   /**
@@ -248,6 +296,11 @@ export class WebServer {
     if (p === "/api/settings") return this.json(res, 200, this.settings.view());
     const q = url.searchParams;
     if (p === "/api/usage") return this.json(res, 200, this.wb.usageStats(Number(q.get("days") ?? 30) || 30));
+    if (p === "/api/summary") {
+      const ready = (this.app.store.db.prepare("SELECT COUNT(*) AS n FROM web_cards WHERE status IN ('ready','submit_failed')").get() as { n: number }).n;
+      const unknown = (this.app.store.db.prepare("SELECT COUNT(*) AS n FROM web_cards WHERE status = 'unknown'").get() as { n: number }).n;
+      return this.json(res, 200, { ready, unknown, running_batch: this.wb.runningBatch(), reminders: this.app.memory.reminders(), model: this.wb.reviewerLabel(), push: !!this.notifier?.enabled(), devices: this.wb.devices.list().filter((d) => !d.revoked_at).length });
+    }
     if (p === "/api/devices") return this.json(res, 200, { devices: this.wb.devices.list().map(({ push_token, ...d }) => ({ ...d, push: !!push_token })) });
     if (p === "/api/reminders") return this.json(res, 200, this.app.memory.reminders());
     if (p === "/api/tasks") {
@@ -335,7 +388,14 @@ export class WebServer {
     return this.json(res, 404, { error: { code: "INVALID_ARGUMENT", message: "未找到" } });
   }
 
-  private async post(p: string, b: Record<string, unknown>, user: string, res: http.ServerResponse): Promise<void> {
+  private async post(p: string, b: Record<string, unknown>, user: string, res: http.ServerResponse, kind: "tailscale" | "local-native" | "local-web" = "tailscale"): Promise<void> {
+    // Mac 壳：原生代码在 Touch ID 通过后调用；内嵌网页不能直接批准
+    if (p === "/api/local/approve") {
+      if (kind !== "local-native") throw new OaError("CONFIRMATION_REQUIRED", "仅限 Mac 客户端在 Touch ID 验证后调用");
+      const ids = Array.isArray(b["card_ids"]) ? (b["card_ids"] as unknown[]).map(String) : [];
+      return this.json(res, 200, await this.wb.approve(ids, user, "local:touchid"));
+    }
+    if (p === "/api/approve" && kind === "local-web") throw new OaError("CONFIRMATION_REQUIRED", "Mac 客户端中请用 Touch ID 批准");
     if (p === "/api/batches") {
       const limit = Number(b["limit"] ?? 10);
       const skip = Array.isArray(b["skip"]) ? (b["skip"] as unknown[]).map(String).filter((x) => /^\d{4,12}$/.test(x)) : [];

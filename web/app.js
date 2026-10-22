@@ -283,10 +283,22 @@
     }
     const latest = (await api(`/api/batches/${batchId}`)).cards.filter((c) => selected.has(c.card_id));
     const text = latest.map((c, i) => `${i + 1}. ${c.title}\n   意见：${c.final_opinion}`).join("\n\n");
-    if (!confirm(`确认在 OA 中批准并提交以下 ${latest.length} 件？\n\n${text}`)) return;
+    // Mac 客户端：由原生代码弹出 Touch ID（列出待批准内容），通过后才提交
+    const bridge = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.oaApprove;
+    if (!bridge && !confirm(`确认在 OA 中批准并提交以下 ${latest.length} 件？\n\n${text}`)) return;
     $("#btn-approve").disabled = true;
     try {
-      const r = await api("/api/approve", { body: { card_ids: latest.map((c) => c.card_id) } });
+      const ids = latest.map((c) => c.card_id);
+      let r;
+      if (bridge) {
+        const reply = await bridge.postMessage({ card_ids: ids, count: latest.length, titles: latest.map((c) => c.title) });
+        if (!reply || reply.cancelled) {
+          toast("已取消批准");
+          return;
+        }
+        if (reply.error) throw new Error(reply.error);
+        r = reply.result;
+      } else r = await api("/api/approve", { body: { card_ids: ids } });
       selected.clear();
       toast(r.rejected.length ? `已开始提交；${r.rejected.length} 件未能冻结：${r.rejected.map((x) => x.reason).join("；")}` : "已开始提交，结果会自动更新");
       await loadBatch(batchId);

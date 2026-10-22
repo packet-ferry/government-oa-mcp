@@ -1,6 +1,6 @@
 // 批阅工作台端到端：模拟 OA + 无头 Chromium + 脚本化假模型 + 真实 Web 服务（经 HTTP，带 Tailscale 身份头）。
 import { createHash, generateKeyPairSync, randomBytes, sign as cryptoSign, type KeyObject } from "node:crypto";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -653,5 +653,38 @@ describe("原生客户端：设备配对、签名请求、Face ID 签名批准",
     // 吊销
     expect((await call(`/api/devices/${dev.id}/revoke`, { body: {}, csrf })).status).toBe(200);
     expect((await dev.call("/api/v1/me")).status).toBe(403);
+  });
+});
+
+describe("Mac 客户端：本机令牌访问与 Touch ID 批准", () => {
+  it("原生令牌可访问；内嵌网页（Cookie）不能直接批准；只有原生调用的本机批准记为 local:touchid；无令牌拒绝", async () => {
+    const token = readFileSync(path.join(config.data_dir, "secrets", "local-token"), "utf8").trim();
+    const native = (p: string, b?: unknown) => fetch(base + p, { method: b ? "POST" : "GET", headers: { "x-oa-local-token": token, ...(b ? { "content-type": "application/json" } : {}) }, ...(b ? { body: JSON.stringify(b) } : {}) });
+    expect((await fetch(`${base}/api/summary`)).status).toBe(403);
+    expect((await fetch(`${base}/api/summary`, { headers: { "x-oa-local-token": "x".repeat(43) } })).status).toBe(403);
+    // 内嵌网页首次打开：凭令牌换 HttpOnly Cookie；错误令牌不给
+    const ll = await fetch(`${base}/?local_login=${token}`, { redirect: "manual" });
+    expect(ll.status).toBe(302);
+    expect(ll.headers.get("set-cookie")).toMatch(/^oa_local=.+HttpOnly; SameSite=Strict/);
+    expect((await fetch(`${base}/?local_login=${"y".repeat(43)}`, { redirect: "manual" })).status).toBe(403);
+    expect((await fetch(`${base}/?local_login=${token}`, { redirect: "manual", headers: { "tailscale-user-login": USER } })).status).toBe(200);
+    const sum = await native("/api/summary").then((r) => r.json());
+    expect(typeof sum.ready).toBe("number");
+    // 内嵌网页：Cookie + CSRF + 本机 Origin
+    const cookie = `oa_local=${token}`;
+    const sess = await fetch(`${base}/api/session`, { headers: { cookie } }).then((r) => r.json());
+    sim.add(doc("28000061", "Mac 批准测试"));
+    const b = await native("/api/batches", { limit: 1, skip: [...sim.docs.keys()].filter((k) => k !== "28000061") }).then((r) => r.json());
+    const done = await until(() => native(`/api/batches/${b.batch_id}`).then((r) => r.json()), (r: any) => r.batch?.status === "done");
+    const card = (done as any).cards[0];
+    const webPost = (p: string, body: unknown) => fetch(base + p, { method: "POST", headers: { cookie, "content-type": "application/json", "x-csrf-token": sess.csrf, origin: base }, body: JSON.stringify(body) });
+    expect((await webPost(`/api/cards/${card.card_id}/opinion`, { opinion: "已阅。" })).status).toBe(200);
+    expect((await webPost("/api/approve", { card_ids: [card.card_id] })).status).toBe(403);
+    expect((await webPost("/api/local/approve", { card_ids: [card.card_id] })).status).toBe(403);
+    // 原生（Touch ID 通过后）
+    expect((await native("/api/local/approve", { card_ids: [card.card_id] })).status).toBe(200);
+    await until(() => native(`/api/batches/${b.batch_id}`).then((r) => r.json()), (r: any) => r.cards[0].status === "submitted");
+    const auth = app.store.db.prepare("SELECT method FROM authorizations ORDER BY approved_at DESC LIMIT 1").get() as { method: string };
+    expect(auth.method).toBe("local:touchid");
   });
 });

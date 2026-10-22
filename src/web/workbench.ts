@@ -414,10 +414,10 @@ export class Workbench {
   }
 
   /** 网页端批准：Tailscale 身份 + 点击确认 */
-  async approve(cardIds: string[], user: string): Promise<{ preview_id: string | null; rejected: { card_id: string; reason: string }[] }> {
+  async approve(cardIds: string[], user: string, method = `tailscale:${user}`): Promise<{ preview_id: string | null; rejected: { card_id: string; reason: string }[] }> {
     const { cards, prep, rejected } = await this.freeze(cardIds);
     if (!prep.items.length) return { preview_id: null, rejected };
-    this.startSubmit(cards, prep, `tailscale:${user}`, user);
+    this.startSubmit(cards, prep, method, user);
     return { preview_id: prep.preview_id, rejected };
   }
 
