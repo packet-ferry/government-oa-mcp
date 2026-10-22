@@ -38,7 +38,7 @@ export interface LlmClient {
 }
 
 export interface LlmConfig {
-  provider: "anthropic" | "openai-compatible" | "claude-code";
+  provider: "anthropic" | "openai-compatible" | "claude-code" | "antigravity";
   model: string;
   base_url?: string;
   api_key_env: string;
@@ -164,6 +164,6 @@ export class OpenAiCompatibleClient implements LlmClient {
 }
 
 export function createLlm(cfg: LlmConfig): LlmClient {
-  if (cfg.provider === "claude-code") throw new OaError("CONFIG_INVALID", "claude-code 不经此适配层，由 ClaudeCodeReviewer 处理");
+  if (cfg.provider === "claude-code" || cfg.provider === "antigravity") throw new OaError("CONFIG_INVALID", `${cfg.provider} 不经此适配层，由对应的 CLI 批阅器处理`);
   return cfg.provider === "anthropic" ? new AnthropicClient(cfg) : new OpenAiCompatibleClient(cfg);
 }

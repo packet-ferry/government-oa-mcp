@@ -6,9 +6,11 @@ import type { App } from "../app.js";
 import { createLlm, type ChatMessage, type LlmClient } from "../agent/llm.js";
 import { ArchiveSchema, EMPTY_ARCHIVE, askAboutDocument, reviewDocument, type Archive, type Card, type ReviewOptions, type ReviewResult } from "../agent/reviewer.js";
 import { Memory } from "../memory/store.js";
+import { Devices } from "./devices.js";
 import { weeklyData, weeklyFacts, type WeeklyData } from "../memory/report.js";
 import { askKnowledgeClaudeCode, askKnowledgeLlm, type KbAnswer } from "../memory/qa.js";
 import { ClaudeCodeReviewer } from "../agent/claude-code.js";
+import { AntigravityReviewer } from "../agent/antigravity.js";
 import { OaError } from "../core/errors.js";
 import { LOGIN_MSG } from "../oa/service.js";
 import { log } from "../core/log.js";
@@ -38,7 +40,7 @@ export interface CardRow {
 }
 
 export interface WorkbenchEvent {
-  type: "batch" | "card" | "log" | "login_required";
+  type: "batch" | "card" | "log" | "login_required" | "submitted";
   batch_id?: string;
   card_id?: string;
   status?: string;
@@ -75,11 +77,14 @@ export class Workbench {
   private running: { batchId: string; abort: AbortController } | null = null;
   private reviewerInstance: Reviewer | undefined;
 
+  readonly devices: Devices;
+
   constructor(
     private readonly app: App,
     private readonly llmFactory?: () => LlmClient,
   ) {
     this.events.setMaxListeners(50);
+    this.devices = new Devices(app);
     // 进程重启：未完成的批次与卡片如实标记，不自动重跑
     const db = app.store.db;
     db.prepare("UPDATE web_batches SET status = 'interrupted' WHERE status = 'running'").run();
@@ -97,6 +102,7 @@ export class Workbench {
     if (!this.reviewerInstance) {
       if (this.llmFactory) this.reviewerInstance = new LlmReviewer(this.app, this.llmFactory(), () => this.opts());
       else if (this.app.config.llm.provider === "claude-code") this.reviewerInstance = new ClaudeCodeReviewer(this.app);
+      else if (this.app.config.llm.provider === "antigravity") this.reviewerInstance = new AntigravityReviewer(this.app);
       else this.reviewerInstance = new LlmReviewer(this.app, createLlm(this.app.config.llm), () => this.opts());
     }
     return this.reviewerInstance;
@@ -356,7 +362,8 @@ export class Workbench {
    * 批准并提交：用用户最终意见冻结（prepare，重新取内容版本）→ 以 Tailscale 身份授权 → 串行提交并核验。
    * 返回后在后台进行，结果经事件推送。
    */
-  async approve(cardIds: string[], user: string): Promise<{ preview_id: string | null; rejected: { card_id: string; reason: string }[] }> {
+  /** 冻结：校验卡片 → 先查登录 → 准备提交（固定意见原文与公文版本）。被拒的件就地标记。 */
+  private async freeze(cardIds: string[]): Promise<{ cards: CardRow[]; prep: Awaited<ReturnType<App["prepareSubmission"]>>; rejected: { card_id: string; reason: string }[] }> {
     if (!cardIds.length) throw new OaError("INVALID_ARGUMENT", "没有选择公文");
     const cards = cardIds.map((id) => this.card(id));
     const bad = cards.filter((c) => (c.status !== "ready" && c.status !== "submit_failed") || !c.final_opinion);
@@ -375,13 +382,17 @@ export class Workbench {
       else this.setCard(c.card_id, { status: "submit_failed", error: `未能冻结：${r.reason}` });
     }
     if (rejected.some((r) => this.isLoginError(r.reason))) this.emit({ type: "login_required", message: LOGIN_MSG });
-    if (!prep.items.length) return { preview_id: null, rejected };
-    const auth = this.app.submissions.authorize(prep.preview_id, prep.items.map((i) => i.operation_id), `tailscale:${user}`);
+    return { cards, prep, rejected };
+  }
+
+  /** 授权并在后台串行提交、核验（授权方式记入审计，如 tailscale:<登录名>、device:<设备>+biometric） */
+  private startSubmit(cards: CardRow[], prep: Awaited<ReturnType<App["prepareSubmission"]>>, method: string, user: string): void {
+    const auth = this.app.submissions.authorize(prep.preview_id, prep.items.map((i) => i.operation_id), method);
     for (const it of prep.items) {
       const c = cards.find((x) => x.request_id === it.request_id)!;
       this.setCard(c.card_id, { status: "submitting", operation_id: it.operation_id, error: null });
     }
-    this.app.store.audit("web_approve", { user, preview_id: prep.preview_id, count: auth.authorized.length });
+    this.app.store.audit("web_approve", { user, method, preview_id: prep.preview_id, count: auth.authorized.length });
     void this.app.submitOpinion(prep.preview_id).then(
       (res) => {
         for (const r of res.results) {
@@ -391,6 +402,7 @@ export class Workbench {
           this.setCard(c.card_id, { status, error: r.status === "succeeded" ? null : r.reason });
           if (status === "submitted") this.onSubmitted(c.card_id, user);
         }
+        this.emit({ type: "submitted", message: `${res.results.filter((r) => r.status === "succeeded").length}/${res.results.length}`, batch_id: cards[0]?.batch_id });
       },
       (e) => {
         for (const it of prep.items) {
@@ -399,7 +411,37 @@ export class Workbench {
         }
       },
     );
+  }
+
+  /** 网页端批准：Tailscale 身份 + 点击确认 */
+  async approve(cardIds: string[], user: string): Promise<{ preview_id: string | null; rejected: { card_id: string; reason: string }[] }> {
+    const { cards, prep, rejected } = await this.freeze(cardIds);
+    if (!prep.items.length) return { preview_id: null, rejected };
+    this.startSubmit(cards, prep, `tailscale:${user}`, user);
     return { preview_id: prep.preview_id, rejected };
+  }
+
+  /** App 批准第一步：冻结并生成挑战（App 用须 Face ID 的批准密钥签名后再确认） */
+  async approveChallenge(cardIds: string[], deviceId: string): Promise<{ challenge: { challenge_id: string; payload: string; expires_at: number } | null; items: { card_id: string; request_id: string; title: string | null; opinion: string }[]; rejected: { card_id: string; reason: string }[] }> {
+    const { cards, prep, rejected } = await this.freeze(cardIds);
+    if (!prep.items.length) return { challenge: null, items: [], rejected };
+    const accepted = cards.filter((c) => prep.items.some((i) => i.request_id === c.request_id));
+    const challenge = this.devices.createChallenge(
+      deviceId,
+      prep.preview_id,
+      accepted.map((c) => c.card_id),
+      prep.items.map((i) => ({ request_id: i.request_id, content_version: i.content_version, opinion_sha256: i.opinion_sha256 })),
+    );
+    return { challenge, items: prep.items.map((i) => ({ card_id: accepted.find((c) => c.request_id === i.request_id)!.card_id, request_id: i.request_id, title: i.title, opinion: i.opinion })), rejected };
+  }
+
+  /** App 批准第二步：验签（绑定冻结内容、一次性）→ 授权提交 */
+  approveConfirm(deviceId: string, challengeId: string, signature: string, user: string): { preview_id: string; count: number } {
+    const { preview_id, card_ids } = this.devices.consumeChallenge(deviceId, challengeId, signature);
+    const cards = card_ids.map((id) => this.card(id));
+    const prepLike = { preview_id, items: this.app.submissions.previewItems(preview_id), rejected: [] } as unknown as Awaited<ReturnType<App["prepareSubmission"]>>;
+    this.startSubmit(cards, prepLike, `device:${deviceId}+biometric`, user);
+    return { preview_id, count: cards.length };
   }
 
   /** 对结果待核验的件做只读核验。 */

@@ -33,6 +33,7 @@
         <option value="claude-code">Claude Code（使用本机 Claude 订阅）</option>
         <option value="anthropic">Claude API（Anthropic Key）</option>
         <option value="openai-compatible">OpenAI 兼容 API（Gemini、DeepSeek、通义等）</option>
+        <option value="antigravity">Antigravity CLI（实验，使用本机 Google 账号额度）</option>
       </select>
     </label>
     <div class="grp cc">
@@ -41,6 +42,13 @@
       <label class="field">单件超时（秒） <input id="s-cc-timeout" type="number" min="60" max="1800"></label>
       <label class="check"><input id="s-cc-sub" type="checkbox"> 只用订阅（去掉 API Key 环境变量）</label>
       <p id="s-cc-status" class="small muted"></p>
+    </div>
+    <div class="grp agy">
+      <p class="small warn">实验选项：agy 自带命令、文件等工具无法关闭，服务以插件钩子拒绝除公文只读工具外的一切调用，并启用沙盒、运行后删除会话记录；隔离程度弱于 Claude Code。建议只用于非敏感公文。</p>
+      <label class="field">agy 路径 <input id="s-agy-path"></label>
+      <label class="field">模型（留空用默认；可选值见 Mac 终端 <code>agy models</code>） <input id="s-agy-model" placeholder="如 gemini-3.8-flash-medium、claude-sonnet-4-6"></label>
+      <label class="field">单件超时（秒） <input id="s-agy-timeout" type="number" min="60" max="1800"></label>
+      <p id="s-agy-status" class="small muted"></p>
     </div>
     <div class="grp api">
       <label class="field oc">常用服务（选择后自动填入接口地址和 Key 名称）
@@ -81,6 +89,10 @@
     <pre id="s-readonly" class="small"></pre>
     <div class="row"><button type="submit">保存设置</button><span id="s-save-msg" class="small"></span></div>
   </form>
+  <h3>移动设备（iPhone App、Mac 客户端）</h3>
+  <div class="row wrap"><button type="button" id="d-pair" class="ghost">配对新设备</button><button type="button" id="d-test" class="ghost">发送测试推送</button><span id="d-msg" class="small muted"></span></div>
+  <div id="d-qr" class="qr hidden"></div>
+  <div id="d-list" class="small"></div>
 </section>
 
 <section id="login-panel" class="panel hidden">

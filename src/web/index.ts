@@ -5,7 +5,9 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { log } from "../core/log.js";
 import { today } from "../memory/store.js";
+import { sweepAgyConversations } from "../agent/antigravity.js";
 import { WebServer } from "./server.js";
+import { Notifier } from "../push/notifier.js";
 import { Workbench } from "./workbench.js";
 
 async function main(): Promise<void> {
@@ -15,6 +17,9 @@ async function main(): Promise<void> {
   }
   const wb = new Workbench(app);
   const server = new WebServer(app, wb);
+  const notifier = new Notifier(app, wb, wb.devices);
+  notifier.start();
+  server.notifier = notifier;
   const port = await server.start();
   process.stderr.write(`批阅工作台已启动：http://127.0.0.1:${port}（请用 tailscale serve 暴露给 tailnet）\n`);
   // 每日备份：启动时及每小时检查一次，当天没有备份就做一份
@@ -27,10 +32,18 @@ async function main(): Promise<void> {
     }
   };
   backupIfDue();
+  // 清理 Antigravity 实验运行可能残留的会话记录（只清本服务临时目录下产生的）
+  try {
+    const n = sweepAgyConversations(path.join(app.config.data_dir, "agent-tmp"));
+    if (n) log.info("antigravity conversations swept", { count: n });
+  } catch {
+    /* 忽略 */
+  }
   const backupTimer = setInterval(backupIfDue, 3_600_000);
   backupTimer.unref();
   const shutdown = async (reason: string) => {
     log.info("web shutting down", { reason });
+    notifier.stop();
     await server.stop().catch(() => undefined);
     await app.close().catch(() => undefined);
     process.exit(0);

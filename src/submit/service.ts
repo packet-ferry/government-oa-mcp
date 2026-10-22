@@ -144,6 +144,13 @@ export class SubmissionService {
     return { preview_id: accepted.length ? previewId : "", items: accepted, rejected };
   }
 
+  /** 预览中仍待授权的项（App 签名批准时据此授权） */
+  previewItems(previewId: string): { operation_id: string; request_id: string }[] {
+    return this.opsOfPreview(previewId)
+      .filter((o) => o.status === "prepared")
+      .map((o) => ({ operation_id: o.operation_id, request_id: o.request_id }));
+  }
+
   /** 由审核页在人工认证成功后调用：只授权用户勾选、且仍为 prepared 的项，签发一次性授权。 */
   authorize(previewId: string, operationIds: string[], method: string): { authorization_id: string; expires_at: number; authorized: string[] } {
     return this.store.tx(() => {

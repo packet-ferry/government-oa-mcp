@@ -142,3 +142,6 @@ h4 { margin: 10px 0 4px; font: 700 14px var(--title-font); color: var(--head); }
 .usage-table { width: 100%; border-collapse: collapse; margin: 6px 0; }
 .usage-table th, .usage-table td { padding: 4px 6px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
 .usage-table th:first-child, .usage-table td:first-child { text-align: left; white-space: normal; }
+.qr { margin: 8px 0; padding: 10px; background: #fff; border: 1px solid var(--line); border-radius: 4px; display: inline-block; }
+.qr img { width: 240px; height: 240px; display: block; }
+.device { padding: 4px 0; border-bottom: 1px dashed var(--line); }

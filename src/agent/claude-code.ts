@@ -57,12 +57,17 @@ export interface CliResult {
 
 export class ClaudeCodeReviewer {
   readonly label: string;
-  constructor(private readonly app: App) {
+  /** 出错提示中的名称 */
+  protected readonly cliName: string = "Claude Code";
+  constructor(
+    protected readonly app: App,
+    label?: string,
+  ) {
     const c = app.config.llm.claude_code;
-    this.label = `claude-code${c.model ? `:${c.model}` : ""}（订阅）`;
+    this.label = label ?? `claude-code${c.model ? `:${c.model}` : ""}（订阅）`;
   }
 
-  private tmpDir(): string {
+  protected tmpDir(): string {
     const d = path.join(this.app.config.data_dir, "agent-tmp");
     mkdirSync(d, { recursive: true, mode: 0o700 });
     return d;
@@ -169,7 +174,7 @@ export class ClaudeCodeReviewer {
     try {
       const r = await this.run(requestId, prompt, system, CARD_JSON_SCHEMA, signal);
       transcript.push({ role: "assistant", content: (r.result ?? "").slice(0, 4000) });
-      if (r.is_error) return { card: null, error: `Claude Code 返回错误：${String(r.result ?? r.subtype).slice(0, 200)}`, steps: r.num_turns ?? 0, usage: this.usage(r), transcript };
+      if (r.is_error) return { card: null, error: `${this.cliName} 返回错误：${String(r.result ?? r.subtype).slice(0, 200)}`, steps: r.num_turns ?? 0, usage: this.usage(r), transcript };
       const parsed = CardSchema.safeParse(r.structured_output);
       if (!parsed.success) return { card: null, error: `结果格式不符：${parsed.error.issues.slice(0, 3).map((i) => `${i.path.join(".")}: ${i.message}`).join("；")}`, steps: r.num_turns ?? 0, usage: this.usage(r), transcript };
       return { card: parsed.data, error: null, steps: r.num_turns ?? 0, usage: this.usage(r), transcript };
@@ -185,7 +190,7 @@ export class ClaudeCodeReviewer {
     const prompt = `此前的上下文：\n${context}\n\n用户的问题：${question}`;
     const r = await this.run(requestId, prompt, system, ASK_JSON_SCHEMA);
     const so = (r.structured_output ?? {}) as { answer?: unknown; revised_opinion?: unknown };
-    if (r.is_error || typeof so.answer !== "string") throw new OaError("INTERNAL", `Claude Code 未给出有效回答：${String(r.result ?? "").slice(0, 200)}`);
+    if (r.is_error || typeof so.answer !== "string") throw new OaError("INTERNAL", `${this.cliName} 未给出有效回答：${String(r.result ?? "").slice(0, 200)}`);
     const rev = typeof so.revised_opinion === "string" && so.revised_opinion.trim() ? so.revised_opinion.trim().slice(0, 2000) : null;
     return { answer: so.answer, revised_opinion: rev, usage: this.usage(r) };
   }

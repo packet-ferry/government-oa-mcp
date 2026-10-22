@@ -6,6 +6,8 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
 import type { App } from "../app.js";
+import type { Notifier } from "../push/notifier.js";
+import QRCode from "qrcode";
 import { calendarIcs, weekStart, weeklyData, weeklyMarkdown } from "../memory/report.js";
 import { PROJECT_ROOT } from "../core/config.js";
 import { OaError, toErrorPayload } from "../core/errors.js";
@@ -22,6 +24,27 @@ function safeEq(a: string, b: string): boolean {
   const x = Buffer.from(a);
   const y = Buffer.from(b);
   return x.length === y.length && timingSafeEqual(x, y);
+}
+
+async function rawBody(req: http.IncomingMessage, limit = 64 * 1024): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const c of req) {
+    size += (c as Buffer).length;
+    if (size > limit) throw new OaError("INVALID_ARGUMENT", "请求体过大");
+    chunks.push(c as Buffer);
+  }
+  return Buffer.concat(chunks);
+}
+
+function parseJson(buf: Buffer): Record<string, unknown> {
+  if (!buf.length) return {};
+  try {
+    const v = JSON.parse(buf.toString("utf8"));
+    return v && typeof v === "object" ? (v as Record<string, unknown>) : {};
+  } catch {
+    throw new OaError("INVALID_ARGUMENT", "请求体不是合法 JSON");
+  }
 }
 
 async function body(req: http.IncomingMessage, limit = 64 * 1024): Promise<Record<string, unknown>> {
@@ -47,6 +70,8 @@ export class WebServer {
   private csrf = new Map<string, string>();
   private sse = new Set<http.ServerResponse>();
   private login: LoginStep | null = null;
+  /** 推送（由入口注入；测试中可不设） */
+  notifier: Notifier | null = null;
   private loginBusy = false;
   private settings: Settings;
 
@@ -62,7 +87,7 @@ export class WebServer {
     this.server = http.createServer((req, res) => {
       this.handle(req, res).catch((e) => {
         const p = toErrorPayload(e);
-        if (!res.headersSent) this.json(res, p.code === "INVALID_ARGUMENT" ? 400 : p.code === "LOCK_BUSY" ? 409 : p.code === "LOGIN_REQUIRED" ? 401 : 500, { error: p });
+        if (!res.headersSent) this.json(res, p.code === "INVALID_ARGUMENT" ? 400 : p.code === "LOCK_BUSY" ? 409 : p.code === "LOGIN_REQUIRED" ? 401 : p.code === "CONFIRMATION_REQUIRED" ? 403 : 500, { error: p });
       });
     });
     await new Promise<void>((r) => this.server!.listen(port, "127.0.0.1", r));
@@ -92,6 +117,11 @@ export class WebServer {
     const login = String(req.headers["tailscale-user-login"] ?? "").trim();
     if (!login) return null;
     return this.app.config.web.allowed_logins.includes(login) ? login : null;
+  }
+
+  /** 对外地址（Tailscale HTTPS），用于配对二维码 */
+  private publicOrigin(): string {
+    return this.app.config.web.allowed_origins[0] ?? `http://127.0.0.1:${this.app.config.web.port}`;
   }
 
   private originOk(req: http.IncomingMessage): boolean {
@@ -138,6 +168,7 @@ export class WebServer {
     }
     if (!p.startsWith("/api/")) return this.json(res, 404, { error: { code: "INVALID_ARGUMENT", message: "未找到" } });
 
+    if (p.startsWith("/api/v1/")) return this.v1(p, url, user, req, res);
     if (req.method === "GET") return this.get(p, url, user, req, res);
     if (req.method !== "POST") return this.json(res, 405, { error: { code: "INVALID_ARGUMENT", message: "方法不允许" } });
     // 写操作：Origin + CSRF
@@ -149,6 +180,44 @@ export class WebServer {
     }
     const b = await body(req);
     return this.post(p, b, user, res);
+  }
+
+  /**
+   * 原生客户端接口 /api/v1/*：在 Tailscale 身份之外，每个请求都要有登记设备的签名（不用 Cookie/CSRF）。
+   * 大多数接口与网页端共用实现（/api/v1/x → /api/x）；批准只能走“挑战 + Face ID 签名”两步，不能用网页端的直接批准。
+   */
+  private async v1(p: string, url: URL, user: string, req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+    const method = req.method ?? "GET";
+    if (method !== "GET" && method !== "POST") return this.json(res, 405, { error: { code: "INVALID_ARGUMENT", message: "方法不允许" } });
+    const raw = method === "POST" ? await rawBody(req) : Buffer.alloc(0);
+    const b = parseJson(raw);
+    // 配对登记：凭一次性配对码，不需要设备签名
+    if (p === "/api/v1/devices/register" && method === "POST") {
+      const r = this.wb.devices.register({ code: String(b["code"] ?? ""), name: String(b["name"] ?? ""), platform: String(b["platform"] ?? ""), request_key: String(b["request_key"] ?? ""), approval_key: String(b["approval_key"] ?? "") });
+      return this.json(res, 200, { ...r, user });
+    }
+    const h = (k: string) => (req.headers[k] as string | undefined) ?? undefined;
+    const device = this.wb.devices.authenticate({ device: h("x-oa-device"), ts: h("x-oa-timestamp"), nonce: h("x-oa-nonce"), sig: h("x-oa-signature") }, method, `${p}${url.search}`, raw);
+    if (p === "/api/v1/me") return this.json(res, 200, { user, device: { device_id: device.device_id, name: device.name, platform: device.platform }, model: this.wb.reviewerLabel(), running_batch: this.wb.runningBatch(), reminders: this.app.memory.reminders() });
+    if (method === "POST") {
+      if (p === "/api/v1/approve/challenge") {
+        const ids = Array.isArray(b["card_ids"]) ? (b["card_ids"] as unknown[]).map(String).slice(0, 50) : [];
+        return this.json(res, 200, await this.wb.approveChallenge(ids, device.device_id));
+      }
+      if (p === "/api/v1/approve/confirm") return this.json(res, 200, this.wb.approveConfirm(device.device_id, String(b["challenge_id"] ?? ""), String(b["signature"] ?? ""), user));
+      if (p === "/api/v1/push/token") {
+        this.wb.devices.setPushToken(device.device_id, String(b["token"] ?? ""), String(b["env"] ?? ""));
+        return this.json(res, 200, { ok: true });
+      }
+      if (p === "/api/v1/approve" || p.startsWith("/api/v1/settings") || p.startsWith("/api/v1/devices")) {
+        return this.json(res, 403, { error: { code: "CONFIRMATION_REQUIRED", message: "该操作不能从 App 直接调用" } });
+      }
+      return this.post(p.replace("/api/v1/", "/api/"), b, user, res);
+    }
+    if (p.startsWith("/api/v1/settings") || p.startsWith("/api/v1/devices")) {
+      return this.json(res, 403, { error: { code: "CONFIRMATION_REQUIRED", message: "该接口不对 App 开放" } });
+    }
+    return this.get(p.replace("/api/v1/", "/api/"), url, user, req, res);
   }
 
   private async get(p: string, url: URL, user: string, req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
@@ -179,6 +248,7 @@ export class WebServer {
     if (p === "/api/settings") return this.json(res, 200, this.settings.view());
     const q = url.searchParams;
     if (p === "/api/usage") return this.json(res, 200, this.wb.usageStats(Number(q.get("days") ?? 30) || 30));
+    if (p === "/api/devices") return this.json(res, 200, { devices: this.wb.devices.list().map(({ push_token, ...d }) => ({ ...d, push: !!push_token })) });
     if (p === "/api/reminders") return this.json(res, 200, this.app.memory.reminders());
     if (p === "/api/tasks") {
       const st = q.get("status");
@@ -271,7 +341,23 @@ export class WebServer {
       const skip = Array.isArray(b["skip"]) ? (b["skip"] as unknown[]).map(String).filter((x) => /^\d{4,12}$/.test(x)) : [];
       return this.json(res, 200, { batch_id: await this.wb.startBatch(user, limit, skip) });
     }
-    let m = /^\/api\/batches\/([\w-]+)\/cancel$/.exec(p);
+    if (p === "/api/devices/test-push") {
+      if (!this.notifier?.enabled()) throw new OaError("CONFIG_INVALID", "推送未启用：请在配置中填写 push.enabled、key_id、team_id、topic");
+      return this.json(res, 200, await this.notifier.broadcast({ title: "推送测试", body: "公文批阅工作台的推送已接通。", data: { kind: "test" } }));
+    }
+    if (p === "/api/devices/pairing") {
+      const r = this.wb.devices.createPairing(user);
+      // 二维码内容：服务地址 + 配对码（App 扫码后登记）
+      const payload = JSON.stringify({ v: 1, url: this.publicOrigin(), code: r.code });
+      const svg = await QRCode.toString(payload, { type: "svg", errorCorrectionLevel: "M", margin: 2, width: 240 });
+      return this.json(res, 200, { expires_at: r.expires_at, payload, svg });
+    }
+    let m = /^\/api\/devices\/([\w-]+)\/revoke$/.exec(p);
+    if (m) {
+      this.wb.devices.revoke(m[1]!, user);
+      return this.json(res, 200, { ok: true });
+    }
+    m = /^\/api\/batches\/([\w-]+)\/cancel$/.exec(p);
     if (m) {
       this.wb.cancelBatch(m[1]!, user);
       return this.json(res, 200, { ok: true });

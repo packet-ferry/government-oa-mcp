@@ -431,6 +431,72 @@
     }
   }
 
+  // ---------- 移动设备 ----------
+  async function loadDevices() {
+    const box = $("#d-list");
+    try {
+      const r = await OA.api("/api/devices");
+      box.textContent = "";
+      if (!r.devices.length) box.appendChild(el("p", { class: "muted", text: "还没有配对的设备。" }));
+      for (const d of r.devices) {
+        const row = el("div", { class: "row wrap device" }, el("b", { text: d.name }), el("span", { class: "muted", text: `${d.platform === "ios" ? "iPhone" : "Mac"} · 配对于 ${new Date(d.created_at).toLocaleString("zh-CN")}${d.last_seen_at ? ` · 最近使用 ${new Date(d.last_seen_at).toLocaleString("zh-CN")}` : ""}${d.push ? " · 已开推送" : ""}` }));
+        if (d.revoked_at) row.appendChild(el("span", { class: "bad", text: "已吊销" }));
+        else {
+          const rv = el("button", { type: "button", class: "ghost small-btn", text: "吊销" });
+          rv.addEventListener("click", async () => {
+            if (!confirm(`吊销“${d.name}”？吊销后该设备不能再访问或批准。`)) return;
+            try {
+              await OA.api(`/api/devices/${d.device_id}/revoke`, { body: {} });
+              loadDevices();
+            } catch (e) {
+              OA.toast(e.message, true);
+            }
+          });
+          row.appendChild(rv);
+        }
+        box.appendChild(row);
+      }
+    } catch (e) {
+      box.textContent = e.message;
+    }
+  }
+  async function pairDevice() {
+    const qr = $("#d-qr");
+    try {
+      const r = await OA.api("/api/devices/pairing", { body: {} });
+      qr.textContent = "";
+      const img = el("img", { alt: "配对二维码", src: `data:image/svg+xml;base64,${btoa(unescape(encodeURIComponent(r.svg)))}` });
+      qr.appendChild(img);
+      qr.appendChild(el("p", { class: "small muted", text: `用 iPhone 上的“公文批阅”App 扫码配对，${new Date(r.expires_at).toLocaleTimeString("zh-CN")} 前有效，只能用一次。` }));
+      qr.classList.remove("hidden");
+      const until = r.expires_at;
+      const poll = setInterval(async () => {
+        if (Date.now() > until) {
+          clearInterval(poll);
+          qr.classList.add("hidden");
+          return;
+        }
+        const before = $("#d-list").children.length;
+        await loadDevices();
+        if ($("#d-list").children.length > before) {
+          clearInterval(poll);
+          qr.classList.add("hidden");
+          OA.toast("设备已配对");
+        }
+      }, 3000);
+    } catch (e) {
+      OA.toast(e.message, true);
+    }
+  }
+  async function testPush() {
+    try {
+      const r = await OA.api("/api/devices/test-push", { body: {} });
+      $("#d-msg").textContent = `已发送 ${r.sent} 台${r.failed ? `，失败 ${r.failed} 台` : ""}`;
+    } catch (e) {
+      $("#d-msg").textContent = e.message;
+    }
+  }
+
   // ---------- 页签 ----------
   let view = "review";
   function show(v) {
@@ -634,6 +700,9 @@
     $("#kb-status").addEventListener("change", loadKb);
     $("#kb-ask-form").addEventListener("submit", ask);
     $("#s-style-learn").addEventListener("click", learnStyle);
+    $("#d-pair").addEventListener("click", pairDevice);
+    $("#d-test").addEventListener("click", testPush);
+    $("#btn-settings").addEventListener("click", () => setTimeout(loadDevices, 300));
     $("#w-prev").addEventListener("click", () => loadWeekly(shift(week, -7)));
     $("#w-next").addEventListener("click", () => loadWeekly(shift(week, 7)));
     $("#w-gen").addEventListener("click", genWeekly);

@@ -1,4 +1,5 @@
 // 批阅工作台端到端：模拟 OA + 无头 Chromium + 脚本化假模型 + 真实 Web 服务（经 HTTP，带 Tailscale 身份头）。
+import { createHash, generateKeyPairSync, randomBytes, sign as cryptoSign, type KeyObject } from "node:crypto";
 import { mkdtempSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -563,5 +564,94 @@ describe("第三期：周报与日历", () => {
     expect(u.top[0].total).toBeGreaterThanOrEqual(u.top.at(-1).total);
     // 无身份不能取日历
     expect((await fetch(`${base}/api/calendar.ics`)).status).toBe(403);
+  });
+});
+
+/** 模拟 iPhone：两把 P-256 密钥（请求、批准），按 App 的方式签名请求 */
+class FakeDevice {
+  req = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+  appr = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+  id = "";
+  static raw(k: KeyObject): string {
+    const j = k.export({ format: "jwk" }) as { x: string; y: string };
+    return Buffer.concat([Buffer.from([4]), Buffer.from(j.x, "base64url"), Buffer.from(j.y, "base64url")]).toString("base64");
+  }
+  async call(p: string, opts: { body?: unknown; ts?: number; nonce?: string; key?: KeyObject } = {}): Promise<{ status: number; data: any; headers: Record<string, string> }> {
+    const raw = opts.body !== undefined ? Buffer.from(JSON.stringify(opts.body)) : Buffer.alloc(0);
+    const method = opts.body !== undefined ? "POST" : "GET";
+    const ts = String(opts.ts ?? Date.now());
+    const nonce = opts.nonce ?? randomBytes(16).toString("base64url");
+    const msg = [method, p, ts, nonce, createHash("sha256").update(raw).digest("hex")].join("\n");
+    const sig = cryptoSign("sha256", Buffer.from(msg), { key: opts.key ?? this.req.privateKey, dsaEncoding: "der" }).toString("base64");
+    const headers = { "tailscale-user-login": USER, "x-oa-device": this.id, "x-oa-timestamp": ts, "x-oa-nonce": nonce, "x-oa-signature": sig, ...(opts.body !== undefined ? { "content-type": "application/json" } : {}) };
+    const r = await fetch(base + p, { method, headers, ...(opts.body !== undefined ? { body: raw } : {}) });
+    return { status: r.status, data: await r.json().catch(() => null), headers };
+  }
+  signApproval(payload: string): string {
+    return cryptoSign("sha256", Buffer.from(payload), { key: this.appr.privateKey, dsaEncoding: "der" }).toString("base64");
+  }
+}
+
+describe("原生客户端：设备配对、签名请求、Face ID 签名批准", () => {
+  it("配对后签名访问；重放、错签、时间偏差被拒；App 只能用挑战签名批准；吊销后拒绝", async () => {
+    const csrf = (await call("/api/session")).data.csrf as string;
+    // 配对码（网页端生成，含二维码）
+    const pr = await call("/api/devices/pairing", { body: {}, csrf });
+    expect(pr.data.svg).toContain("<svg");
+    const code = JSON.parse(pr.data.payload).code as string;
+    const dev = new FakeDevice();
+    const reg = await fetch(`${base}/api/v1/devices/register`, { method: "POST", headers: { "tailscale-user-login": USER, "content-type": "application/json" }, body: JSON.stringify({ code, name: "测试 iPhone", platform: "ios", request_key: FakeDevice.raw(dev.req.publicKey), approval_key: FakeDevice.raw(dev.appr.publicKey) }) }).then((r) => r.json());
+    dev.id = reg.device_id;
+    expect(dev.id).toMatch(/^dev_/);
+    // 配对码只能用一次
+    const again = await fetch(`${base}/api/v1/devices/register`, { method: "POST", headers: { "tailscale-user-login": USER, "content-type": "application/json" }, body: JSON.stringify({ code, name: "x", platform: "ios", request_key: FakeDevice.raw(dev.req.publicKey), approval_key: FakeDevice.raw(dev.appr.publicKey) }) });
+    expect(again.status).toBe(403);
+    // 签名请求
+    const me = await dev.call("/api/v1/me");
+    expect(me.status).toBe(200);
+    expect(me.data.device.name).toBe("测试 iPhone");
+    // 重放同一随机数
+    const n = randomBytes(16).toString("base64url");
+    expect((await dev.call("/api/v1/me", { nonce: n })).status).toBe(200);
+    expect((await dev.call("/api/v1/me", { nonce: n })).status).toBe(403);
+    // 用批准密钥签请求（错误密钥）、时间偏差
+    expect((await dev.call("/api/v1/me", { key: dev.appr.privateKey })).status).toBe(403);
+    expect((await dev.call("/api/v1/me", { ts: Date.now() - 10 * 60_000 })).status).toBe(403);
+    // 没有设备头
+    expect((await fetch(`${base}/api/v1/me`, { headers: { "tailscale-user-login": USER } })).status).toBe(403);
+    // 批阅一件，然后批准
+    sim.add(doc("28000051", "App 批准测试"));
+    const b = await dev.call("/api/v1/batches", { body: { limit: 1, skip: [...sim.docs.keys()].filter((k) => k !== "28000051") } });
+    expect(b.status).toBe(200);
+    const done = await until(() => dev.call(`/api/v1/batches/${b.data.batch_id}`), (r) => r.data?.batch?.status === "done");
+    const card = done.data.cards[0];
+    expect(card.status).toBe("ready");
+    // App 不能走网页端的直接批准
+    expect((await dev.call("/api/v1/approve", { body: { card_ids: [card.card_id] } })).status).toBe(403);
+    // 挑战 → 签名 → 确认
+    const ch = await dev.call("/api/v1/approve/challenge", { body: { card_ids: [card.card_id] } });
+    expect(ch.status).toBe(200);
+    const payload = JSON.parse(ch.data.challenge.payload);
+    expect(payload.items[0]).toMatchObject({ request_id: "28000051" });
+    expect(payload.items[0].opinion_sha256).toMatch(/^[0-9a-f]{64}$/);
+    // 用请求密钥签批准（不是须 Face ID 的批准密钥）→ 拒绝
+    const wrong = cryptoSign("sha256", Buffer.from(ch.data.challenge.payload), { key: dev.req.privateKey, dsaEncoding: "der" }).toString("base64");
+    expect((await dev.call("/api/v1/approve/confirm", { body: { challenge_id: ch.data.challenge.challenge_id, signature: wrong } })).status).toBe(403);
+    const ok = await dev.call("/api/v1/approve/confirm", { body: { challenge_id: ch.data.challenge.challenge_id, signature: dev.signApproval(ch.data.challenge.payload) } });
+    expect(ok.status).toBe(200);
+    // 同一挑战不能重放
+    expect((await dev.call("/api/v1/approve/confirm", { body: { challenge_id: ch.data.challenge.challenge_id, signature: dev.signApproval(ch.data.challenge.payload) } })).status).toBe(403);
+    await until(() => dev.call(`/api/v1/batches/${b.data.batch_id}`), (r) => r.data.cards[0].status === "submitted");
+    expect(sim.approveCalls.get("28000051")).toBe(1);
+    const auth = app.store.db.prepare("SELECT method FROM authorizations ORDER BY approved_at DESC LIMIT 1").get() as { method: string };
+    expect(auth.method).toBe(`device:${dev.id}+biometric`);
+    // 推送 token
+    expect((await dev.call("/api/v1/push/token", { body: { token: "ab".repeat(32), env: "development" } })).status).toBe(200);
+    expect(((await call("/api/devices")).data.devices as any[]).find((d) => d.device_id === dev.id).push).toBe(true);
+    // App 不能管理设备或改设置
+    expect((await dev.call("/api/v1/settings")).status).toBe(403);
+    // 吊销
+    expect((await call(`/api/devices/${dev.id}/revoke`, { body: {}, csrf })).status).toBe(200);
+    expect((await dev.call("/api/v1/me")).status).toBe(403);
   });
 });

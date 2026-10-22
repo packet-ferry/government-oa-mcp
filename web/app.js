@@ -420,7 +420,8 @@
   function setVis() {
     const pv = $("#s-provider").value;
     document.querySelectorAll("#settings-panel .grp.cc").forEach((e) => e.classList.toggle("hidden", pv !== "claude-code"));
-    document.querySelectorAll("#settings-panel .grp.api").forEach((e) => e.classList.toggle("hidden", pv === "claude-code"));
+    document.querySelectorAll("#settings-panel .grp.api").forEach((e) => e.classList.toggle("hidden", pv === "claude-code" || pv === "antigravity"));
+    document.querySelectorAll("#settings-panel .grp.agy").forEach((e) => e.classList.toggle("hidden", pv !== "antigravity"));
     document.querySelectorAll("#settings-panel .oc").forEach((e) => e.classList.toggle("hidden", pv !== "openai-compatible"));
   }
 
@@ -439,6 +440,10 @@
     $("#s-cc-model").value = l.claude_code.model;
     $("#s-cc-timeout").value = Math.round(l.claude_code.timeout_ms / 1000);
     $("#s-cc-sub").checked = l.claude_code.use_subscription;
+    $("#s-agy-path").value = l.antigravity.cli_path;
+    $("#s-agy-model").value = l.antigravity.model;
+    $("#s-agy-timeout").value = Math.round(l.antigravity.timeout_ms / 1000);
+    $("#s-agy-status").textContent = v.status.agy_cli_exists ? "已找到 agy" : "找不到 agy，请检查路径";
     $("#s-cc-status").textContent = v.status.claude_cli_exists ? "已找到 Claude Code 命令行" : "未找到该路径的 Claude Code，请检查";
     $("#s-model").value = l.model;
     $("#s-base").value = l.base_url || "";
@@ -484,6 +489,7 @@
         max_steps: num("#s-steps"),
         total_chars: num("#s-total"),
         claude_code: { cli_path: $("#s-cc-path").value.trim(), model: $("#s-cc-model").value.trim(), timeout_ms: num("#s-cc-timeout") * 1000, use_subscription: $("#s-cc-sub").checked },
+        antigravity: { cli_path: $("#s-agy-path").value.trim(), model: $("#s-agy-model").value.trim(), timeout_ms: num("#s-agy-timeout") * 1000 },
       },
       context: {
         role: $("#s-role").value.trim(),

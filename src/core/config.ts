@@ -1,5 +1,6 @@
 // 配置：默认值仅为开发参考，实际以 config.json / 环境变量为准。
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
@@ -100,7 +101,7 @@ export const ConfigSchema = z.object({
   }),
   llm: z.object({
     /** claude-code：调用本机已登录的 Claude Code（无头模式），使用其订阅账号 */
-    provider: z.enum(["anthropic", "openai-compatible", "claude-code"]),
+    provider: z.enum(["anthropic", "openai-compatible", "claude-code", "antigravity"]),
     model: z.string(),
     base_url: z.string().optional(),
     /** API Key 所在的环境变量名（Key 本身不写入配置文件） */
@@ -118,8 +119,32 @@ export const ConfigSchema = z.object({
       /** 子进程去掉 ANTHROPIC_API_KEY 等变量，确保使用订阅登录 */
       use_subscription: z.boolean(),
     }),
+    /** 实验：本机 Antigravity CLI（agy），使用 Google 账号额度；每件一次 agy -p，只放行公文只读工具 */
+    antigravity: z
+      .object({
+        cli_path: z.string(),
+        /** 留空用 agy 默认模型；可选值见 `agy models` */
+        model: z.string(),
+        timeout_ms: z.number().int().positive(),
+      })
+      .default({ cli_path: path.join(os.homedir(), ".local", "bin", "agy"), model: "gemini-3.8-flash-medium", timeout_ms: 600_000 }),
   }),
   context: ContextSchema,
+  /** iOS 推送（APNs）。key_path 留空 = 数据目录下 secrets/apns-key.p8 */
+  push: z
+    .object({
+      enabled: z.boolean().default(false),
+      key_path: z.string().default(""),
+      key_id: z.string().default(""),
+      team_id: z.string().default(""),
+      /** App 的 Bundle ID */
+      topic: z.string().default(""),
+      /** 访问苹果推送服务的 HTTP 代理（如 http://127.0.0.1:7897）；留空直连 */
+      proxy: z.string().default(""),
+      /** 每日督办提醒时间（HH:MM） */
+      daily_at: z.string().regex(/^\d{2}:\d{2}$/).default("08:30"),
+    })
+    .default({ enabled: false, key_path: "", key_id: "", team_id: "", topic: "", proxy: "", daily_at: "08:30" }),
   backup: z
     .object({
       /** 留空 = 数据目录下 backups/ */
@@ -205,6 +230,7 @@ export function defaultConfig(): Config {
         timeout_ms: 600_000,
         use_subscription: true,
       },
+      antigravity: { cli_path: path.join(os.homedir(), ".local", "bin", "agy"), model: "gemini-3.8-flash-medium", timeout_ms: 600_000 },
     },
     context: {
       role: "住房和城乡建设局副局长",
@@ -225,6 +251,7 @@ export function defaultConfig(): Config {
         "状态为 unknown 的操作先用 get_submission_status 核验，不得重新准备同一件直到核验结论明确。",
       ],
     },
+    push: { enabled: false, key_path: "", key_id: "", team_id: "", topic: "", proxy: "", daily_at: "08:30" },
     backup: { dir: "", keep: 30 },
     log_level: "info",
   };

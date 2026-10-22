@@ -7,6 +7,7 @@ import path from "node:path";
 import { z } from "zod";
 import type { App } from "../app.js";
 import { createLlm, readSecret } from "../agent/llm.js";
+import { AntigravityReviewer } from "../agent/antigravity.js";
 import { configPath, writeConfigPatch } from "../core/config.js";
 import { OaError } from "../core/errors.js";
 import type { Workbench } from "./workbench.js";
@@ -17,7 +18,7 @@ export const SettingsPatchSchema = z
   .object({
     llm: z
       .object({
-        provider: z.enum(["anthropic", "openai-compatible", "claude-code"]),
+        provider: z.enum(["anthropic", "openai-compatible", "claude-code", "antigravity"]),
         model: z.string().max(100),
         base_url: z.string().url().max(300).or(z.literal("")),
         api_key_env: z.string().regex(ENV_NAME),
@@ -30,6 +31,13 @@ export const SettingsPatchSchema = z
             model: z.string().max(100),
             timeout_ms: z.number().int().min(60_000).max(1_800_000),
             use_subscription: z.boolean(),
+          })
+          .partial(),
+        antigravity: z
+          .object({
+            cli_path: z.string().min(1).max(300),
+            model: z.string().max(100),
+            timeout_ms: z.number().int().min(60_000).max(1_800_000),
           })
           .partial(),
       })
@@ -67,7 +75,7 @@ export class Settings {
       context: c.context,
       ocr: { paddle: { enabled: c.ocr.paddle.enabled, max_pages_per_attachment: c.ocr.paddle.max_pages_per_attachment, available: this.app.paddle.available() } },
       readonly: { allowed_logins: c.web.allowed_logins, allowed_origins: c.web.allowed_origins, oa_base_url: c.oa.base_url, cdp_endpoint: c.cdp.endpoint, data_dir: c.data_dir, config_file: configPath() },
-      status: { claude_cli_exists: existsSync(c.llm.claude_code.cli_path), reviewer: this.wb.reviewerLabel() },
+      status: { claude_cli_exists: existsSync(c.llm.claude_code.cli_path), agy_cli_exists: existsSync(c.llm.antigravity.cli_path), reviewer: this.wb.reviewerLabel() },
     };
   }
 
@@ -88,8 +96,9 @@ export class Settings {
     // 即时生效（与文件一致）
     const c = this.app.config;
     if (p.llm) {
-      const { claude_code, base_url, ...rest } = p.llm;
+      const { claude_code, antigravity, base_url, ...rest } = p.llm;
       Object.assign(c.llm, rest);
+      if (antigravity) Object.assign(c.llm.antigravity, antigravity);
       if (base_url !== undefined) {
         if (base_url) c.llm.base_url = base_url;
         else delete c.llm.base_url;
@@ -128,6 +137,12 @@ export class Settings {
     const t0 = Date.now();
     const c = this.app.config.llm;
     try {
+      if (c.provider === "antigravity") {
+        if (!existsSync(c.antigravity.cli_path)) return { ok: false, ms: 0, message: `找不到 Antigravity CLI：${c.antigravity.cli_path}` };
+        const r = await new AntigravityReviewer(this.app).runScoped({ OA_MCP_KB_SCOPE: "1" }, [], "只回复两个字：正常", "你是测试助手。", { type: "object", properties: { reply: { type: "string" } }, required: ["reply"] });
+        const reply = String(((r.structured_output ?? {}) as { reply?: unknown }).reply ?? r.result ?? "");
+        return r.is_error ? { ok: false, ms: Date.now() - t0, message: `Antigravity 返回错误：${String(r.result).slice(0, 160)}` } : { ok: true, ms: Date.now() - t0, message: `Antigravity 可用（实验，Google 账号额度），回复：${reply.slice(0, 40)}` };
+      }
       if (c.provider === "claude-code") {
         const cc = c.claude_code;
         if (!existsSync(cc.cli_path)) return { ok: false, ms: 0, message: `找不到 Claude Code：${cc.cli_path}` };
