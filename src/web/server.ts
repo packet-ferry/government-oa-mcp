@@ -122,6 +122,9 @@ export class WebServer {
 
   async start(port = this.app.config.web.port): Promise<number> {
     this.localToken = this.loadLocalToken();
+    this.wb.events.on("event", (e: { type: string }) => {
+      if (e.type === "login_required") this.forgetLogin();
+    });
     this.server = http.createServer((req, res) => {
       this.handle(req, res).catch((e) => {
         const p = toErrorPayload(e);
@@ -156,6 +159,14 @@ export class WebServer {
     if (!login) return null;
     return this.app.config.web.allowed_logins.includes(login) ? login : null;
   }
+
+  /** OA 实际已掉登录：清掉内存里过时的“已登录”步骤，网页与 App 不再据此显示已登录 */
+  private forgetLogin(): void {
+    if (this.login?.state === "logged_in") this.login = null;
+    this.loginNeeded = true;
+  }
+  /** 最近一次实测/操作发现 OA 未登录，登录成功后清除 */
+  private loginNeeded = false;
 
   /** 对外地址（Tailscale HTTPS），用于配对二维码 */
   private publicOrigin(): string {
@@ -275,7 +286,7 @@ export class WebServer {
         t = randomBytes(24).toString("base64url");
         this.csrf.set(user, t);
       }
-      return this.json(res, 200, { user, csrf: t, model: this.wb.reviewerLabel(), running_batch: this.wb.runningBatch(), login: this.login });
+      return this.json(res, 200, { user, csrf: t, model: this.wb.reviewerLabel(), running_batch: this.wb.runningBatch(), login: this.login, login_needed: this.loginNeeded });
     }
     if (p === "/api/events") {
       res.writeHead(200, { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-store", Connection: "keep-alive", "X-Accel-Buffering": "no" });
@@ -290,6 +301,8 @@ export class WebServer {
     }
     if (p === "/api/status") {
       const h = await this.app.checkConnection();
+      if (h.login.state === "login_required") this.forgetLogin();
+      else if (h.login.state === "logged_in") this.loginNeeded = false;
       return this.json(res, 200, { overall: h.overall, login: h.login, account: h.account, recommendations: h.recommendations, layers: h.layers.map((l) => ({ name: l.name, ok: l.ok, code: l.code })) });
     }
     if (p === "/api/batches") return this.json(res, 200, { batches: this.wb.listBatches(), running: this.wb.runningBatch() });
@@ -488,6 +501,7 @@ export class WebServer {
           this.login = { state: "failed", message: "已取消" };
         } else throw new OaError("INVALID_ARGUMENT", "未知登录步骤");
         log.info("web login step", { user, state: this.login.state });
+        if (this.login.state === "logged_in") this.loginNeeded = false;
         this.broadcast({ type: "login", state: this.login.state });
         return this.json(res, 200, { login: this.login });
       } finally {

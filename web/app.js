@@ -48,7 +48,8 @@
     csrf = s.csrf;
     $("#user").textContent = s.user;
     $("#model").textContent = `模型 ${s.model}`;
-    if (s.login) renderLogin(s.login);
+    if (s.login && s.login.state !== "logged_in") renderLogin(s.login);
+    else if (s.login_needed) showLogin();
     const b = await api("/api/batches");
     renderBatchSelect(b.batches, b.running);
     if (b.running || b.batches[0]) await loadBatch(b.running || b.batches[0].batch_id);
@@ -76,15 +77,26 @@
     $("#login-send").classList.toggle("hidden", !otp);
     $("#login-otp-form").classList.toggle("hidden", !(otp && l.otp_sent));
     $("#login-cancel").classList.toggle("hidden", !otp);
-    if (l.state === "logged_in") setTimeout(() => p.classList.add("hidden"), 2500);
+    clearTimeout(loginHideTimer);
+    if (l.state === "logged_in") loginHideTimer = setTimeout(() => p.classList.add("hidden"), 2500);
   }
+  let loginHideTimer = null;
 
   /** OA 登录失效：弹出登录面板并滚动到可见处（任何操作遇到登录失效都会调用） */
   function showLogin(msg) {
     const p = $("#login-panel");
     const wasHidden = p.classList.contains("hidden");
+    clearTimeout(loginHideTimer);
+    // 正在输入动态密码时保持原状；否则重置为“需要登录”（不能沿用上次“已登录”的状态）
+    const otpInProgress = !$("#login-send").classList.contains("hidden") && !wasHidden;
+    if (!otpInProgress) {
+      $("#login-start").classList.remove("hidden");
+      $("#login-send").classList.add("hidden");
+      $("#login-otp-form").classList.add("hidden");
+      $("#login-cancel").classList.add("hidden");
+      $("#login-msg").textContent = msg || "OA 登录已失效。账号密码由虚拟机 Chrome 已保存的密码自动填充；动态密码会发到你的手机。";
+    }
     p.classList.remove("hidden");
-    if (msg && !$("#login-msg").textContent) $("#login-msg").textContent = msg;
     if (wasHidden) {
       p.scrollIntoView({ behavior: "smooth", block: "start" });
       toast("OA 登录已失效，请点“登录 OA”重新登录", true);

@@ -291,6 +291,10 @@ describe("网页登录", () => {
       expect(s1.data.error.message).toContain("登录 OA");
       expect(((await call("/api/batches")).data.batches as any[]).length).toBe(before);
       expect(events.some((e) => e.type === "login_required")).toBe(true);
+      // 会话要如实告知“需要登录”，不能沿用上次“已登录”
+      const sess = (await call("/api/session")).data;
+      expect(sess.login_needed).toBe(true);
+      expect(sess.login?.state).not.toBe("logged_in");
       // 2) 批准：卡片保持可批准
       sim.loggedIn = true;
       sim.add(doc("28000041", "登录测试件一"));

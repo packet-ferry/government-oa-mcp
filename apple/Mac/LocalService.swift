@@ -19,12 +19,6 @@ struct ConnectionStatus: Decodable, Sendable {
     let recommendations: [String]?
 }
 
-struct ServerEvent: Decodable, Sendable {
-    let type: String
-    let batch_id: String?
-    let status: String?
-    let message: String?
-}
 
 struct ApproveResult: Decodable, Sendable {
     struct Rejected: Decodable, Sendable { let card_id: String; let reason: String }

@@ -35,3 +35,29 @@ targets:
         CODE_SIGN_STYLE: Automatic
         ENABLE_HARDENED_RUNTIME: YES
         GENERATE_INFOPLIST_FILE: NO
+  GongwenIOS:
+    type: application
+    platform: iOS
+    sources: [iOS, Shared]
+    info:
+      path: iOS/Info.plist
+      properties:
+        CFBundleDisplayName: 公文批阅
+        CFBundleName: 公文批阅
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        NSCameraUsageDescription: 扫描 Mac 工作台显示的配对二维码
+        NSFaceIDUsageDescription: 批准公文前验证是本人
+        ITSAppUsesNonExemptEncryption: false
+    entitlements:
+      path: iOS/GongwenIOS.entitlements
+      properties:
+        aps-environment: development
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.majun.gongwen
+        PRODUCT_NAME: 公文批阅
+        CODE_SIGN_STYLE: Automatic
+        TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        GENERATE_INFOPLIST_FILE: NO
