@@ -409,6 +409,23 @@ describe("网页设置", () => {
       await page.goto(base, { waitUntil: "domcontentloaded" });
       await page.waitForSelector(".tab[data-view='settings']");
 
+      // 验证默认晴空蓝配色、三套主题切换与持久化、全局提醒弹窗
+      expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBe("frost");
+      await page.click(".theme-seg [data-theme-pick='sage']");
+      expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBe("sage");
+      await page.click(".theme-seg [data-theme-pick='dark']");
+      expect(await page.evaluate(() => localStorage.getItem("oa_theme"))).toBe("dark");
+      await page.reload({ waitUntil: "domcontentloaded" });
+      expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBe("dark");
+      await page.click(".theme-seg [data-theme-pick='frost']");
+      expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBe("frost");
+
+      await page.click("#btn-notif");
+      await page.waitForSelector("#modal-backdrop:not(.hidden)");
+      expect(await page.textContent("#modal-dialog .modal-title")).toBe("提醒中心");
+      await page.keyboard.press("Escape");
+      await page.waitForSelector("#modal-backdrop", { state: "hidden" });
+
       // 从督办页跳转到统一设置页的 Google 集成
       await page.click(".tab[data-view='tasks']");
       await page.waitForSelector("#tasks-open-google");

@@ -1,0 +1,80 @@
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { App } from "../../src/app.js";
+import { defaultConfig } from "../../src/core/config.js";
+import { WebServer } from "../../src/web/server.js";
+import { Workbench } from "../../src/web/workbench.js";
+
+const cleanup: (() => void | Promise<void>)[] = [];
+
+afterEach(async () => {
+  delete process.env.OA_MCP_CONFIG;
+  for (const fn of cleanup.splice(0).reverse()) await fn();
+});
+
+async function startFixture() {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "oa-ui-stage1-"));
+  cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+  const cfgPath = path.join(dir, "config.json");
+  writeFileSync(cfgPath, "{}\n", { mode: 0o600 });
+  process.env.OA_MCP_CONFIG = cfgPath;
+
+  const cfg = defaultConfig();
+  cfg.data_dir = dir;
+  cfg.web.allowed_logins = ["tester@example.com"];
+  const app = new App({ config: cfg });
+  cleanup.push(() => app.close());
+  const wb = new Workbench(app);
+  const server = new WebServer(app, wb);
+  const port = await server.start(0);
+  cleanup.push(() => server.stop());
+  const localToken = readFileSync(path.join(dir, "secrets", "local-token"), "utf8").trim();
+  return { base: `http://127.0.0.1:${port}`, headers: { "X-OA-Local-Token": localToken } };
+}
+
+describe("第一阶段：现代设计系统底座与模块化静态资源", () => {
+  it("安全提供 /styles/* 与 /js/* 静态资源并拒绝越权或路径穿越", async () => {
+    const { base, headers } = await startFixture();
+
+    const tokensRes = await fetch(`${base}/styles/tokens.css`, { headers });
+    expect(tokensRes.status).toBe(200);
+    expect(tokensRes.headers.get("content-type")).toContain("text/css");
+    const tokensCss = await tokensRes.text();
+    expect(tokensCss).toContain('data-theme="frost"');
+    expect(tokensCss).toContain('data-theme="sage"');
+    expect(tokensCss).toContain('data-theme="dark"');
+
+    const compRes = await fetch(`${base}/styles/components.css`, { headers });
+    expect(compRes.status).toBe(200);
+
+    const uiRes = await fetch(`${base}/js/ui.js`, { headers });
+    expect(uiRes.status).toBe(200);
+    expect(uiRes.headers.get("content-type")).toContain("text/javascript");
+
+    // 路径穿越、多级子目录、错误后缀、不存在文件一律 404
+    for (const bad of ["/styles/..%2fpackage.json", "/js/..%2f..%2fpackage.json", "/styles/sub/tokens.css", "/styles/tokens.js", "/js/tokens.css", "/js/not-found.js", "/styles/UPPER.css"]) {
+      const r = await fetch(`${base}${bad}`, { headers });
+      expect(r.status).toBe(404);
+    }
+  });
+
+  it("首页接入三套主题（默认晴空蓝）、毛玻璃顶栏、移动底栏与全局弹窗/提醒容器", async () => {
+    const { base, headers } = await startFixture();
+    const html = await fetch(`${base}/`, { headers }).then((r) => r.text());
+
+    expect(html).toContain('data-theme="frost"');
+    expect(html).toContain('href="/styles/tokens.css"');
+    expect(html).toContain('href="/styles/components.css"');
+    expect(html).toContain('src="/js/ui.js"');
+    expect(html).toContain('id="btn-notif"');
+    expect(html).toContain('id="toast-stack"');
+    expect(html).toContain('id="modal-backdrop"');
+    expect(html).toContain('class="mobile-bar"');
+    expect(html).toContain('id="sec-appearance"');
+    expect(html).toContain('data-theme-pick="frost"');
+    expect(html).toContain('data-theme-pick="sage"');
+    expect(html).toContain('data-theme-pick="dark"');
+  });
+});

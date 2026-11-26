@@ -466,12 +466,13 @@
             });
             row.appendChild(perm);
           }
-          const rv = el("button", { type: "button", class: "ghost small-btn", text: "吊销" });
+          const rv = el("button", { type: "button", class: "danger small-btn", text: "吊销" });
           rv.addEventListener("click", async () => {
-            if (!confirm(`吊销“${d.name}”？吊销后该设备不能再访问或批准。`)) return;
+            if (!(await window.OAUI.confirm({ title: "吊销设备", message: `确认吊销“${d.name}”？吊销后该设备不能再访问或批准公文。`, confirmLabel: "确认吊销", danger: true }))) return;
             try {
               await OA.api(`/api/devices/${d.device_id}/revoke`, { body: {} });
               loadDevices();
+              OA.toast(`已吊销设备“${d.name}”`);
             } catch (e) {
               OA.toast(e.message, true);
             }
@@ -526,7 +527,7 @@
   function show(v) {
     view = v;
     document.body.className = `v-${v}`;
-    document.querySelectorAll(".tab").forEach((b) => b.classList.toggle("active", b.dataset.view === v));
+    document.querySelectorAll(".tab, .mob-tab").forEach((b) => b.classList.toggle("active", b.dataset.view === v));
     if (v === "tasks") loadTasks();
     if (v === "kb") loadKb();
     if (v === "weekly") loadWeekly(week);
@@ -544,6 +545,7 @@
       bar.classList.toggle("bad", r.overdue > 0);
       badge.classList.toggle("hidden", !(r.overdue + r.soon));
       badge.textContent = String(r.overdue + r.soon);
+      window.OAUI?.refreshNotifBadge((r.overdue || 0) + (r.soon || 0));
     } catch {
       /* 忽略 */
     }
@@ -720,7 +722,7 @@
   }
 
   document.addEventListener("DOMContentLoaded", () => {
-    document.querySelectorAll(".tab").forEach((b) => b.addEventListener("click", () => show(b.dataset.view)));
+    document.querySelectorAll(".tab, .mob-tab").forEach((b) => b.addEventListener("click", () => show(b.dataset.view)));
     $("#tasks-refresh").addEventListener("click", loadTasks);
     $("#tasks-open-google").addEventListener("click", () => OA.openSettings("sec-google"));
     $("#tasks-open-cal").addEventListener("click", () => OA.openSettings("sec-calendar"));

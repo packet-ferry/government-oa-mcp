@@ -24,7 +24,18 @@ import { Settings } from "./settings.js";
 
 const STATIC_DIR = path.join(PROJECT_ROOT, "web");
 const STATIC: Record<string, string> = { "/": "index.html", "/app.js": "app.js", "/app.css": "app.css", "/memory.js": "memory.js", "/assistant.js": "assistant.js" };
+const STATIC_SUB = /^\/(styles|js)\/([a-z0-9-]+)\.(css|js)$/;
 const MIME: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8" };
+
+function resolveStatic(pathname: string): string | null {
+  const top = STATIC[pathname];
+  if (top) return path.join(STATIC_DIR, top);
+  const m = STATIC_SUB.exec(pathname);
+  if (!m) return null;
+  const [, dir, name, ext] = m;
+  if ((dir === "styles" && ext !== "css") || (dir === "js" && ext !== "js")) return null;
+  return path.join(STATIC_DIR, dir!, `${name}.${ext}`);
+}
 
 function safeEq(a: string, b: string): boolean {
   const x = Buffer.from(a);
@@ -227,19 +238,26 @@ export class WebServer {
       res.end();
       return;
     }
-    // 静态页面
-    if (req.method === "GET" && STATIC[p]) {
-      const file = path.join(STATIC_DIR, STATIC[p]!);
-      const data = await readFile(file);
-      res.writeHead(200, {
-        "Content-Type": MIME[path.extname(file)] ?? "application/octet-stream",
-        "Cache-Control": "no-store",
-        "X-Frame-Options": "DENY",
-        "Referrer-Policy": "no-referrer",
-        "Content-Security-Policy": "default-src 'self'; img-src 'self' blob: data:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'",
-      });
-      res.end(data);
-      return;
+    // 静态页面与模块化样式/脚本
+    if (req.method === "GET") {
+      const file = resolveStatic(p);
+      if (file) {
+        let data: Buffer;
+        try {
+          data = await readFile(file);
+        } catch {
+          return this.json(res, 404, { error: { code: "INVALID_ARGUMENT", message: "未找到" } });
+        }
+        res.writeHead(200, {
+          "Content-Type": MIME[path.extname(file)] ?? "application/octet-stream",
+          "Cache-Control": "no-store",
+          "X-Frame-Options": "DENY",
+          "Referrer-Policy": "no-referrer",
+          "Content-Security-Policy": "default-src 'self'; img-src 'self' blob: data:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'",
+        });
+        res.end(data);
+        return;
+      }
     }
     if (!p.startsWith("/api/")) return this.json(res, 404, { error: { code: "INVALID_ARGUMENT", message: "未找到" } });
 

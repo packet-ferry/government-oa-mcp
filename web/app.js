@@ -37,6 +37,10 @@
   }
 
   function toast(msg, isErr) {
+    if (window.OAUI && window.OAUI.toast) {
+      window.OAUI.toast(msg, isErr ? "bad" : "ok");
+      return;
+    }
     const s = $("#status-bar");
     s.classList.remove("hidden");
     s.textContent = msg;
@@ -48,8 +52,8 @@
     const s = await api("/api/session");
     csrf = s.csrf;
     sessionInfo = s;
-    $("#user").textContent = s.user;
-    $("#model").textContent = `模型 ${s.model}`;
+    $("#user").textContent = s.local ? `${s.user} · 本机工作台` : s.user;
+    $("#model").textContent = s.model;
     if (s.login && s.login.state !== "logged_in") renderLogin(s.login);
     else if (s.login_needed) showLogin();
     const b = await api("/api/batches");
@@ -63,9 +67,11 @@
     try {
       const h = await api("/api/status");
       const ok = h.overall === "ok";
+      window.OAUI?.setConnectionState(ok ? "ok" : h.login?.state === "login_required" ? "warn" : "bad", ok ? "OA 已连接" : h.login?.state === "login_required" ? "OA 未登录" : "连接异常");
       toast(ok ? `连接正常，已登录${h.account && h.account.name ? `（${h.account.name}）` : ""}` : `连接异常：${(h.recommendations || []).join("；") || h.overall}`, !ok);
       if (h.login && h.login.state === "login_required") showLogin();
     } catch (e) {
+      window.OAUI?.setConnectionState("bad", "连接异常");
       toast(e.message, true);
     }
   }
@@ -99,6 +105,7 @@
       $("#login-msg").textContent = msg || "OA 登录已失效。账号密码由虚拟机 Chrome 已保存的密码自动填充；动态密码会发到你的手机。";
     }
     p.classList.remove("hidden");
+    window.OAUI?.setConnectionState("warn", "OA 未登录");
     if (wasHidden) {
       p.scrollIntoView({ behavior: "smooth", block: "start" });
       toast("OA 登录已失效，请点“登录 OA”重新登录", true);
@@ -113,6 +120,7 @@
       const r = await api(`/api/login/${step}`, { body: body || {} });
       renderLogin(r.login);
       if (r.login && r.login.state === "logged_in") {
+        window.OAUI?.setConnectionState("ok", "OA 已连接");
         const failed = cards.filter((c) => c.status === "failed" && /登录/.test(c.error || "")).length;
         const pending = cards.filter((c) => (c.status === "ready" || c.status === "submit_failed") && /登录/.test(c.error || "")).length;
         toast(`已登录 OA。${failed ? `有 ${failed} 件因登录中断，可点“重新批阅失败件”。` : ""}${pending ? `有 ${pending} 件待重新批准。` : ""}`);
@@ -243,9 +251,10 @@
           const r = await api(`/api/cards/${c.card_id}/ask`, { body: { question: q } });
           msgs.lastChild.remove();
           addMsg(msgs, "assistant", r.answer);
-          if (r.revised_opinion && confirm(`采用建议的意见？\n\n${r.revised_opinion}`)) {
+          if (r.revised_opinion && (await window.OAUI.confirm({ title: "采用助手建议意见？", message: r.revised_opinion, confirmLabel: "采用并保存" }))) {
             ta.value = r.revised_opinion;
             await api(`/api/cards/${c.card_id}/opinion`, { body: { opinion: r.revised_opinion } });
+            toast("已采用并保存建议意见");
           }
         } catch (e) {
           msgs.lastChild.textContent = e.message;
@@ -300,7 +309,7 @@
     const text = latest.map((c, i) => `${i + 1}. ${c.title}\n   意见：${c.final_opinion}`).join("\n\n");
     // Mac 客户端：由原生代码弹出 Touch ID（列出待批准内容），通过后才提交
     const bridge = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.oaApprove;
-    if (!bridge && !confirm(`确认在 OA 中批准并提交以下 ${latest.length} 件？\n\n${text}`)) return;
+    if (!bridge && !(await window.OAUI.confirm({ title: `确认批准并提交以下 ${latest.length} 件公文？`, subtitle: "确认后将按顺序在 OA 中提交并核验签字记录", message: text, confirmLabel: `批准并提交 (${latest.length})` }))) return;
     $("#btn-approve").disabled = true;
     try {
       const ids = latest.map((c) => c.card_id);
@@ -603,7 +612,7 @@
       ["数据目录", ro.data_dir, ""],
       ["配置文件", ro.config_file, ""],
     ]);
-    $("#model").textContent = `模型 ${v.status.reviewer}`;
+    $("#model").textContent = v.status.reviewer;
     setVis();
     keyStatus();
     setDirty(false);
@@ -720,7 +729,7 @@
         setTimeout(() => sec.classList.remove("flash"), 1200);
       }
     } else {
-      highlightSettingsNav("sec-model");
+      highlightSettingsNav("sec-appearance");
     }
   }
 
@@ -790,7 +799,7 @@
       $("#s-key-status").textContent = "请先粘贴要保存的 API Key。";
       return;
     }
-    if (clear && !confirm(`清除本机保存的 ${env}？`)) return;
+    if (clear && !(await window.OAUI.confirm({ title: "清除本机 API Key", message: `确认清除本机保存的 ${env}？清除后需重新填入才能使用对应服务。`, confirmLabel: "确认清除", danger: true }))) return;
     try {
       const r = await api("/api/settings/key", { body: { env, key } });
       settingsData = settingsData ? { ...settingsData, keys: r.keys } : r;
@@ -818,7 +827,7 @@
     }
   }
 
-  $("#btn-settings").addEventListener("click", () => openSettings());
+  $("#btn-settings")?.addEventListener("click", () => openSettings());
   $("#s-refresh").addEventListener("click", async () => {
     await loadSettings();
     toast("设置状态已刷新");
