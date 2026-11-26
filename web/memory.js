@@ -372,11 +372,13 @@
     const body = $("#w-body");
     body.textContent = "";
     const sec = (title, items) => {
-      body.appendChild(el("h3", { text: `${title}（${items.length}）` }));
-      const ul = el("ul", { class: "small" });
+      const card = el("div", { class: "weekly-sec-card" });
+      card.appendChild(el("h3", {}, title, el("span", { class: "badge tnum", text: String(items.length) })));
+      const ul = el("ul", {});
       if (!items.length) ul.appendChild(el("li", { class: "muted", text: "无" }));
       for (const x of items) ul.appendChild(el("li", { text: x }));
-      body.appendChild(ul);
+      card.appendChild(ul);
+      body.appendChild(card);
     };
     const tl = (t) => `${t.item}（${(t.units || []).join("、") || "—"}，截止 ${t.deadline || "未定"}）`;
     sec("已逾期事项", d.overdue.map(tl));
@@ -410,6 +412,8 @@
   const fmt = (n) => (n >= 10000 ? `${(n / 10000).toFixed(1)} 万` : String(n));
   async function loadUsage() {
     const box = $("#usage-body");
+    if (!box) return;
+    box.textContent = "正在加载模型用量统计…";
     try {
       const r = await OA.api(`/api/usage?days=${$("#u-days").value}`);
       box.textContent = "";
@@ -417,6 +421,15 @@
         box.appendChild(el("p", { class: "muted", text: "这段时间没有批阅记录。" }));
         return;
       }
+      const totalTokens = r.models.reduce((acc, m) => acc + (m.input || 0) + (m.output || 0), 0);
+      const summary = el(
+        "div",
+        { class: "w-stats" },
+        el("div", { class: "stat" }, el("b", { text: String(r.docs) }), el("span", { text: "统计件数" })),
+        el("div", { class: "stat" }, el("b", { text: String(r.models.length) }), el("span", { text: "使用模型数" })),
+        el("div", { class: "stat" }, el("b", { text: fmt(totalTokens) }), el("span", { text: "累计 Token" })),
+      );
+      box.appendChild(summary);
       const t = el("table", { class: "usage-table" });
       t.appendChild(el("tr", {}, ...["模型", "件数", "成功率", "平均输入", "平均输出", "合计"].map((h) => el("th", { text: h }))));
       for (const m of r.models)
@@ -525,6 +538,7 @@
   // ---------- 页签 ----------
   let view = "review";
   let kbTab = "local";
+  let weeklyTab = "report";
   function show(v) {
     view = v;
     document.body.className = `v-${v}`;
@@ -534,9 +548,23 @@
       if (kbTab === "cloud") loadCloudVolumes();
       else loadKb();
     }
-    if (v === "weekly") loadWeekly(week);
+    if (v === "weekly") {
+      if (weeklyTab === "usage") loadUsage();
+      else loadWeekly(week);
+    }
     if (v === "assistant" && window.OAAssistant && window.OAAssistant.load) void window.OAAssistant.load();
     if (v === "settings" && window.OA && window.OA.loadSettings) void window.OA.loadSettings();
+  }
+
+  function showWeeklyTab(tab) {
+    weeklyTab = tab;
+    document.querySelectorAll("[data-weekly-tab]").forEach((b) => b.classList.toggle("active", b.dataset.weeklyTab === tab));
+    $("#weekly-pane-report")?.classList.toggle("hidden", tab !== "report");
+    $("#weekly-pane-usage")?.classList.toggle("hidden", tab !== "usage");
+    $("#weekly-report-tools")?.classList.toggle("hidden", tab !== "report");
+    $("#weekly-usage-tools")?.classList.toggle("hidden", tab !== "usage");
+    if (tab === "usage") void loadUsage();
+    else void loadWeekly(week);
   }
 
   function showKbTab(tab) {
@@ -619,17 +647,26 @@
   }
 
   // ---------- 督办 ----------
+  let expandedTaskId = null;
+
   async function loadTasks() {
     const qs = new URLSearchParams({ status: $("#t-status").value });
     if ($("#t-dir").value) qs.set("direction", $("#t-dir").value);
     if ($("#t-unit").value) qs.set("unit", $("#t-unit").value);
     try {
-      const r = await OA.api(`/api/tasks?${qs}`);
+      const [r, rem] = await Promise.all([
+        OA.api(`/api/tasks?${qs}`),
+        OA.api("/api/reminders").catch(() => ({ overdue: 0, soon: 0 })),
+      ]);
       const badge = $("#tasks-source-badge");
       if (badge) {
-        badge.textContent = r.source === "google" ? "数据源：Google Tasks · 政务督办" : "数据源：本机台账";
+        badge.textContent = r.source === "google" ? "Google Tasks · 政务督办" : "本机台账";
         badge.className = `badge ${r.source === "google" ? "submitted" : ""}`;
       }
+      if ($("#kpi-overdue")) $("#kpi-overdue").textContent = String(rem.overdue || 0);
+      if ($("#kpi-soon")) $("#kpi-soon").textContent = String(rem.soon || 0);
+      if ($("#kpi-total")) $("#kpi-total").textContent = String(r.tasks.length);
+
       if (!units.length) {
         units = r.units;
         for (const u of units) $("#t-unit").appendChild(el("option", { value: u, text: u }));
@@ -638,8 +675,17 @@
       const m = await OA.api("/api/meetings");
       const ml = $("#meeting-list");
       ml.textContent = "";
-      if (!m.meetings.length) ml.appendChild(el("p", { class: "muted", text: "暂无会议记录。" }));
-      for (const x of m.meetings) ml.appendChild(el("p", { text: `${x.date || x.time_text || "时间未定"} · ${x.place || "地点未定"} · ${x.source_title}${x.requirements ? `（${x.requirements}）` : ""}` }));
+      if (!m.meetings.length) ml.appendChild(el("p", { class: "small muted", text: "暂无会议记录。" }));
+      for (const x of m.meetings) {
+        ml.appendChild(
+          el(
+            "div",
+            { class: "meeting-card" },
+            el("div", { class: "meeting-title", text: x.source_title }),
+            el("div", { class: "meeting-meta", text: `${x.date || x.time_text || "时间未定"} · ${x.place || "地点未定"}${x.requirements ? ` · ${x.requirements}` : ""}` }),
+          ),
+        );
+      }
     } catch (e) {
       OA.toast(e.message, true);
     }
@@ -648,7 +694,10 @@
   function renderTasks(tasks, google) {
     const box = $("#task-list");
     box.textContent = "";
-    if (!tasks.length) box.appendChild(el("p", { class: "muted", text: "没有符合条件的事项。" }));
+    if (!tasks.length) {
+      box.appendChild(el("p", { class: "small muted", text: "没有符合条件的督办事项。" }));
+      return;
+    }
     const groups = [
       ["up", "向上报送"],
       ["down", "交办分管单位"],
@@ -656,47 +705,117 @@
     for (const [dir, label] of groups) {
       const list = tasks.filter((t) => t.direction === dir);
       if (!list.length) continue;
-      box.appendChild(el("h3", { text: `${label}（${list.length}）` }));
+      box.appendChild(el("div", { class: "tasks-group-head" }, label, el("span", { class: "badge tnum", text: String(list.length) })));
       for (const t of list) box.appendChild(taskCard(t, google));
     }
   }
 
   function taskCard(t, google) {
-    const dueText = { overdue: "已逾期", soon: "即将到期", later: "", none: "无明确期限", closed: "" }[t.due];
-    const card = el(
-      "div",
-      { class: `task due-${t.due}` },
-      el("div", { class: "row" }, el("div", { class: "grow title", text: t.item }), el("span", { class: `badge ${t.status}`, text: TST[t.status] })),
-      el("div", { class: "meta", text: `责任单位：${t.units.join("、") || "—"} · 截止：${t.deadline || t.deadline_text || "—"}${dueText ? ` · ${dueText}` : ""}` }),
-      el("div", { class: "meta", text: `来源：${t.source_title}（${t.request_id}）${t.quote ? ` · 依据：${t.quote}` : ""}` }),
+    const canEdit = !google || t.task_id.startsWith("gt_");
+    const isOpen = t.status === "open" || t.status === "doing";
+    const isExp = expandedTaskId === t.task_id;
+    const dueLabel = { overdue: "已逾期", soon: "即将到期", later: "", none: "无明确期限", closed: "" }[t.due];
+
+    const card = el("div", { class: `task-card due-${t.due}` });
+    const main = el("div", { class: "task-card-main" });
+
+    const left = el("div", { class: "task-card-left" });
+    left.appendChild(el("span", { class: "task-dot" }));
+    const info = el("div", { class: "grow" });
+    info.appendChild(
+      el(
+        "div",
+        { class: "task-title-row" },
+        el("span", { class: "task-title-text", text: t.item }),
+        el("span", { class: `badge ${t.status === "done" ? "done" : ""}`, text: TST[t.status] || t.status }),
+      ),
     );
+    const meta = el("div", { class: "task-meta-line" });
+    meta.append(
+      el("span", { text: `责任单位：${t.units.join("、") || "—"}` }),
+      el("span", { text: "·" }),
+      el("span", {
+        class: `tnum${t.due === "overdue" && isOpen ? " overdue-text" : t.due === "soon" && isOpen ? " soon-text" : ""}`,
+        text: `截止：${t.deadline || t.deadline_text || "—"}${dueLabel ? `（${dueLabel}）` : ""}`,
+      }),
+      el("span", { text: "·" }),
+      el("span", { text: `来源：${t.source_title}（${t.request_id}）` }),
+    );
+    info.appendChild(meta);
     if (t.progress.length) {
-      const ul = el("ul", { class: "small progress" });
+      const ul = el("ul", { class: "task-progress-list" });
       for (const p of t.progress) ul.appendChild(el("li", { text: `${new Date(p.at).toLocaleString("zh-CN")} ${p.text}` }));
-      card.appendChild(ul);
+      info.appendChild(ul);
     }
-    if (google && !t.task_id.startsWith("gt_")) return card;
-    const note = el("input", { class: "grow", placeholder: "记录进展，如：已督促房管所，周五前报送" });
-    const st = el("select", {}, ...Object.entries(TST).filter(([k]) => !google || k === "open" || k === "done").map(([k, v]) => el("option", { value: k, text: v })));
-    st.value = t.status;
-    const dl = el("input", { type: "date", value: t.deadline || "" });
-    const save = el("button", { type: "button", class: "ghost", text: "保存" });
-    save.addEventListener("click", async () => {
-      const body = {};
-      if (note.value.trim()) body.progress = note.value.trim();
-      if (st.value !== t.status) body.status = st.value;
-      if ((dl.value || null) !== t.deadline) body.deadline = dl.value || null;
-      if (!Object.keys(body).length) return;
-      try {
-        await OA.api(`/api/tasks/${t.task_id}`, { body });
-        OA.toast("已更新");
-        loadTasks();
-        refreshReminders();
-      } catch (e) {
-        OA.toast(e.message, true);
+    left.appendChild(info);
+
+    const actions = el("div", { class: "task-actions" });
+    if (canEdit) {
+      if (isOpen) {
+        const doneBtn = el("button", { type: "button", class: "ghost small-btn", text: "✓ 办结" });
+        doneBtn.addEventListener("click", async () => {
+          const prevStatus = t.status;
+          try {
+            await OA.api(`/api/tasks/${t.task_id}`, { body: { status: "done" } });
+            window.OAUI?.toast(`已办结：${t.item}`, "ok", {
+              actionLabel: "撤销",
+              onAction: async () => {
+                await OA.api(`/api/tasks/${t.task_id}`, { body: { status: prevStatus } });
+                loadTasks();
+                refreshReminders();
+              },
+            });
+            loadTasks();
+            refreshReminders();
+          } catch (e) {
+            OA.toast(e.message, true);
+          }
+        });
+        actions.appendChild(doneBtn);
       }
-    });
-    card.appendChild(el("div", { class: "row wrap" }, note, st, dl, save));
+      const toggleBtn = el("button", { type: "button", class: "ghost small-btn", text: isExp ? "收起" : isOpen ? "进展 / 改期" : "编辑" });
+      toggleBtn.addEventListener("click", () => {
+        expandedTaskId = isExp ? null : t.task_id;
+        loadTasks();
+      });
+      actions.appendChild(toggleBtn);
+    }
+    main.append(left, actions);
+    card.appendChild(main);
+
+    if (canEdit && isExp) {
+      const editor = el("div", { class: "task-inline-editor" });
+      const note = el("input", { class: "grow", placeholder: "记录进展，如：已督促房管所，周五前报送" });
+      const st = el(
+        "select",
+        {},
+        ...Object.entries(TST)
+          .filter(([k]) => !google || k === "open" || k === "done")
+          .map(([k, v]) => el("option", { value: k, text: v })),
+      );
+      st.value = t.status;
+      const dl = el("input", { type: "date", value: t.deadline || "" });
+      const save = el("button", { type: "button", class: "small-btn", text: "保存" });
+      save.addEventListener("click", async () => {
+        const body = {};
+        if (note.value.trim()) body.progress = note.value.trim();
+        if (st.value !== t.status) body.status = st.value;
+        if ((dl.value || null) !== t.deadline) body.deadline = dl.value || null;
+        if (!Object.keys(body).length) return;
+        try {
+          await OA.api(`/api/tasks/${t.task_id}`, { body });
+          expandedTaskId = null;
+          OA.toast("已更新督办事项");
+          loadTasks();
+          refreshReminders();
+        } catch (e) {
+          OA.toast(e.message, true);
+        }
+      });
+      editor.append(note, st, dl, save);
+      card.appendChild(editor);
+    }
+
     return card;
   }
 
@@ -795,6 +914,13 @@
     $("#tasks-open-cal").addEventListener("click", () => OA.openSettings("sec-calendar"));
     $("#reminder-bar").addEventListener("click", () => show("tasks"));
     for (const id of ["#t-status", "#t-dir", "#t-unit"]) $(id).addEventListener("change", loadTasks);
+    document.querySelectorAll("[data-t-status]").forEach((b) =>
+      b.addEventListener("click", () => {
+        $("#t-status").value = b.dataset.tStatus;
+        document.querySelectorAll("[data-t-status]").forEach((x) => x.classList.toggle("active", x === b));
+        loadTasks();
+      }),
+    );
     $("#kb-search-form").addEventListener("submit", (e) => {
       e.preventDefault();
       loadKb();
@@ -811,8 +937,15 @@
     $("#w-prev").addEventListener("click", () => loadWeekly(shift(week, -7)));
     $("#w-next").addEventListener("click", () => loadWeekly(shift(week, 7)));
     $("#w-gen").addEventListener("click", genWeekly);
-    $("#usage-box").addEventListener("toggle", () => $("#usage-box").open && loadUsage());
-    $("#u-days").addEventListener("change", loadUsage);
+    document.querySelectorAll("[data-weekly-tab]").forEach((b) => b.addEventListener("click", () => showWeeklyTab(b.dataset.weeklyTab)));
+    document.querySelectorAll("[data-u-days]").forEach((b) =>
+      b.addEventListener("click", () => {
+        $("#u-days").value = b.dataset.uDays;
+        document.querySelectorAll("[data-u-days]").forEach((x) => x.classList.toggle("active", x === b));
+        loadUsage();
+      }),
+    );
+    $("#u-days")?.addEventListener("change", loadUsage);
     $("#cal-copy").addEventListener("click", async () => {
       const url = `${location.origin}/api/calendar.ics`;
       try {

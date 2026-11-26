@@ -445,8 +445,12 @@ describe("网页设置", () => {
         await page.waitForSelector("#r-doc-fields");
       }
 
-      // 从督办页跳转到统一设置页的 Google 集成
+      // 从督办页验证 KPI 卡片、状态分段切换并跳转到统一设置页的 Google 集成
       await page.click(".tab[data-view='tasks']");
+      await page.waitForSelector("#tasks-kpi .kpi-card");
+      expect(await page.locator("#tasks-kpi .kpi-card").count()).toBe(3);
+      await page.click("[data-t-status='all']");
+      await page.click("[data-t-status='open']");
       await page.waitForSelector("#tasks-open-google");
       await page.click("#tasks-open-google");
       await page.waitForSelector("body.v-settings");
@@ -478,6 +482,15 @@ describe("网页设置", () => {
       expect(await page.locator("#kb-volumes .vol-card").count()).toBe(3);
       await page.click("#kb-vol-settings");
       await page.waitForSelector("body.v-settings");
+
+      // 验证周报与模型用量统计双子页签切换无报错
+      await page.click(".tab[data-view='weekly']");
+      await page.waitForSelector("#weekly-pane-report:not(.hidden)");
+      await page.click("[data-weekly-tab='usage']");
+      await page.waitForSelector("#weekly-pane-usage:not(.hidden)");
+      await page.click("[data-u-days='7']");
+      await page.click("[data-weekly-tab='report']");
+      await page.waitForSelector("#weekly-pane-report:not(.hidden)");
       expect(errors).toEqual([]);
     } finally {
       await ctx.close();

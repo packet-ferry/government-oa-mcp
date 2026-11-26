@@ -59,6 +59,8 @@ describe("第一阶段：现代设计系统底座与模块化静态资源", () =
     expect(revJs.status).toBe(200);
     const asstCss = await fetch(`${base}/styles/assistant.css`, { headers });
     expect(asstCss.status).toBe(200);
+    const twCss = await fetch(`${base}/styles/tasks-weekly.css`, { headers });
+    expect(twCss.status).toBe(200);
 
     // 路径穿越、多级子目录、错误后缀、不存在文件一律 404
     for (const bad of ["/styles/..%2fpackage.json", "/js/..%2f..%2fpackage.json", "/styles/sub/tokens.css", "/styles/tokens.js", "/js/tokens.css", "/js/not-found.js", "/styles/UPPER.css"]) {
@@ -97,5 +99,11 @@ describe("第一阶段：现代设计系统底座与模块化静态资源", () =
     expect(html).toContain('data-kb-tab="local"');
     expect(html).toContain('data-kb-tab="cloud"');
     expect(html).toContain('id="kb-volumes"');
+    // 第四阶段：督办 KPI 卡、行内操作与周报/模型用量双子页签
+    expect(html).toContain('href="/styles/tasks-weekly.css"');
+    expect(html).toContain('id="tasks-kpi"');
+    expect(html).toContain('data-t-status="open"');
+    expect(html).toContain('data-weekly-tab="report"');
+    expect(html).toContain('data-weekly-tab="usage"');
   });
 });
