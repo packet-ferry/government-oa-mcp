@@ -53,6 +53,11 @@ describe("第一阶段：现代设计系统底座与模块化静态资源", () =
     expect(uiRes.status).toBe(200);
     expect(uiRes.headers.get("content-type")).toContain("text/javascript");
 
+    const revCss = await fetch(`${base}/styles/review.css`, { headers });
+    expect(revCss.status).toBe(200);
+    const revJs = await fetch(`${base}/js/review.js`, { headers });
+    expect(revJs.status).toBe(200);
+
     // 路径穿越、多级子目录、错误后缀、不存在文件一律 404
     for (const bad of ["/styles/..%2fpackage.json", "/js/..%2f..%2fpackage.json", "/styles/sub/tokens.css", "/styles/tokens.js", "/js/tokens.css", "/js/not-found.js", "/styles/UPPER.css"]) {
       const r = await fetch(`${base}${bad}`, { headers });
@@ -76,5 +81,13 @@ describe("第一阶段：现代设计系统底座与模块化静态资源", () =
     expect(html).toContain('data-theme-pick="frost"');
     expect(html).toContain('data-theme-pick="sage"');
     expect(html).toContain('data-theme-pick="dark"');
+    // 第二阶段：主从批阅工作区结构与资源
+    expect(html).toContain('href="/styles/review.css"');
+    expect(html).toContain('src="/js/review.js"');
+    expect(html).toContain('id="review-split"');
+    expect(html).toContain('id="review-filters"');
+    expect(html).toContain('id="r-pick-notask"');
+    expect(html).toContain('id="r-search"');
+    expect(html).not.toContain('id="card-tpl"');
   });
 });

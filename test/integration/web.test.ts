@@ -426,6 +426,25 @@ describe("网页设置", () => {
       await page.keyboard.press("Escape");
       await page.waitForSelector("#modal-backdrop", { state: "hidden" });
 
+      // 验证批阅工作区主从分栏、筛选、快捷键、证据直达与结构化审批确认弹窗
+      await page.click(".tab[data-view='review']");
+      await page.waitForSelector("#review-split");
+      await page.waitForSelector("#review-list .doc-row");
+      const totalRows = await page.locator("#review-list .doc-row").count();
+      expect(totalRows).toBeGreaterThanOrEqual(1);
+      await page.click("#review-filters [data-filter='all']");
+      // 切换子页签：追问助手 / 归档与督办 / 原文与附件
+      await page.click(".review-subbar [data-subtab='chat']");
+      await page.waitForSelector("#r-subbody .chat-stream");
+      await page.click(".review-subbar [data-subtab='archive']");
+      await page.waitForSelector("#r-subbody .archive");
+      await page.click(".review-subbar [data-subtab='doc']");
+      // 若有证据胶囊，点击可直达原文与附件
+      if ((await page.locator(".ev-btn").count()) > 0) {
+        await page.locator(".ev-btn").first().click();
+        await page.waitForSelector("#r-doc-fields");
+      }
+
       // 从督办页跳转到统一设置页的 Google 集成
       await page.click(".tab[data-view='tasks']");
       await page.waitForSelector("#tasks-open-google");

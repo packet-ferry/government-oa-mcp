@@ -2,13 +2,10 @@
 (() => {
   "use strict";
   const $ = (s, el = document) => el.querySelector(s);
-  const STATUS = { queued: "排队中", reviewing: "批阅中…", ready: "待批准", failed: "批阅失败", submitting: "提交中…", submitted: "已提交并核验", submit_failed: "未提交", unknown: "结果待核验", skipped: "已跳过" };
   let csrf = "";
   let sessionInfo = { user: "", local: false };
   let batchId = null;
   let cards = [];
-  const selected = new Set();
-  const openChats = new Set();
 
   async function api(path, opts = {}, retried = false) {
     const init = { method: opts.method || "GET", headers: {} };
@@ -59,6 +56,7 @@
     const b = await api("/api/batches");
     renderBatchSelect(b.batches, b.running);
     if (b.running || b.batches[0]) await loadBatch(b.running || b.batches[0].batch_id);
+    else window.OAReview?.setBatch(null, []);
     connectEvents();
   }
 
@@ -162,264 +160,13 @@
     const r = await api(`/api/batches/${id}`);
     cards = r.cards;
     $("#batch-note").textContent = r.batch.note || "";
-    for (const id2 of [...selected]) if (!cards.find((c) => c.card_id === id2 && (c.status === "ready" || c.status === "submit_failed"))) selected.delete(id2);
-    renderCards();
+    window.OAReview?.setBatch(id, cards);
     renderRetry();
   }
 
   async function refreshBatches() {
     const b = await api("/api/batches");
     renderBatchSelect(b.batches, b.running);
-  }
-
-  // ---------- 卡片 ----------
-  function renderCards() {
-    const box = $("#cards");
-    const tpl = $("#card-tpl");
-    // 保留正在编辑的意见与输入框焦点
-    const editing = document.activeElement && document.activeElement.closest(".card") ? document.activeElement.closest(".card").dataset.id : null;
-    const drafts = {};
-    box.querySelectorAll(".card").forEach((el) => (drafts[el.dataset.id] = $(".opinion", el).value));
-    box.textContent = "";
-    if (!cards.length) {
-      const p = document.createElement("p");
-      p.className = "muted";
-      p.textContent = "还没有批阅结果。设置件数后点“开始批阅”。";
-      box.appendChild(p);
-    }
-    for (const c of cards) {
-      const el = tpl.content.firstElementChild.cloneNode(true);
-      el.dataset.id = c.card_id;
-      $(".title", el).textContent = `${c.seq}. ${c.title}`;
-      $(".meta", el).textContent = [c.request_id, c.sender, c.received_at].filter(Boolean).join(" · ");
-      const badge = $(".badge", el);
-      badge.textContent = STATUS[c.status] || c.status;
-      badge.className = `badge ${c.status}`;
-      const sel = $(".sel", el);
-      sel.disabled = c.status !== "ready" && c.status !== "submit_failed";
-      sel.checked = selected.has(c.card_id);
-      sel.addEventListener("change", () => {
-        sel.checked ? selected.add(c.card_id) : selected.delete(c.card_id);
-        renderApproveBar();
-      });
-      const k = c.card;
-      $(".summary", el).textContent = k ? k.summary : c.status === "reviewing" ? "智能体正在阅读…" : "";
-      $(".relevance", el).textContent = k ? `${k.relevance.has_task ? "涉及分管单位任务" : "分管单位无具体任务"}${k.relevance.units.length ? `：${k.relevance.units.join("、")}` : ""}（${k.relevance.reason}）` : "";
-      const ev = $(".evidence", el);
-      for (const e of (k && k.evidence) || []) {
-        const li = document.createElement("li");
-        li.textContent = `${e.source} ${e.location}：${e.quote}`;
-        ev.appendChild(li);
-      }
-      const checks = (k && k.needs_human_check) || [];
-      const notesEl = $(".notes", el);
-      notesEl.textContent = [k && k.completeness_notes ? `读取情况：${k.completeness_notes}` : "", checks.length ? `⚠️ 需人工核对：${checks.join("；")}` : ""].filter(Boolean).join("\n");
-      notesEl.classList.toggle("warn", checks.length > 0);
-      notesEl.classList.toggle("muted", checks.length === 0);
-      const ta = $(".opinion", el);
-      ta.value = drafts[c.card_id] !== undefined && editing === c.card_id ? drafts[c.card_id] : c.final_opinion || "";
-      const editable = c.status === "ready" || c.status === "submit_failed";
-      ta.disabled = !editable;
-      $(".save", el).disabled = !editable;
-      $(".save", el).addEventListener("click", async () => {
-        try {
-          await api(`/api/cards/${c.card_id}/opinion`, { body: { opinion: ta.value } });
-          toast("意见已保存");
-        } catch (e) {
-          toast(e.message, true);
-        }
-      });
-      $(".open", el).disabled = !k && c.status !== "failed";
-      $(".open", el).addEventListener("click", () => openDetail(c));
-      const chat = $(".chat", el);
-      chat.classList.toggle("hidden", !openChats.has(c.card_id));
-      if (openChats.has(c.card_id)) loadMessages(c.card_id, $(".msgs", el));
-      $(".chat-toggle", el).addEventListener("click", () => {
-        openChats.has(c.card_id) ? openChats.delete(c.card_id) : openChats.add(c.card_id);
-        chat.classList.toggle("hidden");
-        if (!chat.classList.contains("hidden")) loadMessages(c.card_id, $(".msgs", el));
-      });
-      $(".ask-form", el).addEventListener("submit", async (ev2) => {
-        ev2.preventDefault();
-        const q = $(".ask", el).value.trim();
-        if (!q) return;
-        $(".ask", el).value = "";
-        const msgs = $(".msgs", el);
-        addMsg(msgs, "user", q);
-        addMsg(msgs, "assistant", "思考中…");
-        try {
-          const r = await api(`/api/cards/${c.card_id}/ask`, { body: { question: q } });
-          msgs.lastChild.remove();
-          addMsg(msgs, "assistant", r.answer);
-          if (r.revised_opinion && (await window.OAUI.confirm({ title: "采用助手建议意见？", message: r.revised_opinion, confirmLabel: "采用并保存" }))) {
-            ta.value = r.revised_opinion;
-            await api(`/api/cards/${c.card_id}/opinion`, { body: { opinion: r.revised_opinion } });
-            toast("已采用并保存建议意见");
-          }
-        } catch (e) {
-          msgs.lastChild.textContent = e.message;
-        }
-      });
-      const recheck = $(".recheck", el);
-      recheck.classList.toggle("hidden", c.status !== "unknown");
-      recheck.addEventListener("click", async () => {
-        try {
-          await api(`/api/cards/${c.card_id}/recheck`, { body: {} });
-          await loadBatch(batchId);
-        } catch (e) {
-          toast(e.message, true);
-        }
-      });
-      $(".error", el).textContent = c.error || "";
-      if (window.OAMemory) window.OAMemory.renderArchive(el, c);
-      window.OAAssistant?.oaCardPublication($(".body", el), c);
-      box.appendChild(el);
-    }
-    renderApproveBar();
-  }
-
-  function addMsg(box, role, text) {
-    const d = document.createElement("div");
-    d.className = `msg ${role}`;
-    d.textContent = (role === "user" ? "我：" : "助手：") + text;
-    box.appendChild(d);
-    box.scrollTop = box.scrollHeight;
-  }
-
-  async function loadMessages(cardId, box) {
-    const r = await api(`/api/cards/${cardId}/messages`);
-    box.textContent = "";
-    for (const m of r.messages) addMsg(box, m.role, m.content);
-  }
-
-  function renderApproveBar() {
-    const n = selected.size;
-    $("#approve-bar").classList.toggle("hidden", n === 0);
-    $("#approve-count").textContent = `已选 ${n} 件`;
-  }
-
-  async function approve() {
-    const items = cards.filter((c) => selected.has(c.card_id));
-    // 以页面上当前文本为准：先保存有改动的意见
-    for (const c of items) {
-      const ta = document.querySelector(`.card[data-id="${c.card_id}"] .opinion`);
-      if (ta && ta.value.trim() !== (c.final_opinion || "").trim()) await api(`/api/cards/${c.card_id}/opinion`, { body: { opinion: ta.value } });
-    }
-    const latest = (await api(`/api/batches/${batchId}`)).cards.filter((c) => selected.has(c.card_id));
-    const text = latest.map((c, i) => `${i + 1}. ${c.title}\n   意见：${c.final_opinion}`).join("\n\n");
-    // Mac 客户端：由原生代码弹出 Touch ID（列出待批准内容），通过后才提交
-    const bridge = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.oaApprove;
-    if (!bridge && !(await window.OAUI.confirm({ title: `确认批准并提交以下 ${latest.length} 件公文？`, subtitle: "确认后将按顺序在 OA 中提交并核验签字记录", message: text, confirmLabel: `批准并提交 (${latest.length})` }))) return;
-    $("#btn-approve").disabled = true;
-    try {
-      const ids = latest.map((c) => c.card_id);
-      let r;
-      if (bridge) {
-        const reply = await bridge.postMessage({ card_ids: ids, count: latest.length, titles: latest.map((c) => c.title) });
-        if (!reply || reply.cancelled) {
-          toast("已取消批准");
-          return;
-        }
-        if (reply.error) throw new Error(reply.error);
-        r = reply.result;
-      } else r = await api("/api/approve", { body: { card_ids: ids } });
-      selected.clear();
-      if (r.rejected.length) {
-        const reasons = r.rejected.map(x => x.reason).join("；");
-        toast(`${r.preview_id ? "部分已开始提交" : "未开始提交"}；${r.rejected.length} 件未能冻结：${reasons}`, !r.preview_id);
-      } else {
-        toast("已开始提交，结果会自动更新");
-      }
-      await loadBatch(batchId);
-    } catch (e) {
-      toast(e.message, true);
-    } finally {
-      $("#btn-approve").disabled = false;
-    }
-  }
-
-  // ---------- 原文/附件详情 ----------
-  async function openDetail(c) {
-    const d = $("#detail");
-    d.classList.remove("hidden");
-    d.textContent = "加载中…";
-    if (window.innerWidth < 1100) d.scrollIntoView({ behavior: "smooth" });
-    try {
-      const doc = await api(`/api/cards/${c.card_id}/document`);
-      d.textContent = "";
-      const h = document.createElement("h3");
-      h.textContent = doc.title || c.title;
-      d.appendChild(h);
-      const close = document.createElement("button");
-      close.className = "ghost";
-      close.textContent = "关闭";
-      close.addEventListener("click", () => d.classList.add("hidden"));
-      d.appendChild(close);
-      const f = document.createElement("pre");
-      f.textContent = Object.entries(doc.fields).map(([k, v]) => `${k}：${v}`).join("\n") + (doc.opinions.length ? `\n\n签字意见：\n${doc.opinions.map((o) => `${o.user || ""}（${o.at || ""}）：${o.text}`).join("\n")}` : "");
-      d.appendChild(f);
-      const list = document.createElement("div");
-      list.className = "attlist";
-      const view = document.createElement("div");
-      for (const a of doc.attachments) {
-        const b = document.createElement("button");
-        b.className = "ghost";
-        b.textContent = `📎 ${a.name}`;
-        b.addEventListener("click", () => showAttachment(c, a, view));
-        list.appendChild(b);
-      }
-      d.appendChild(list);
-      d.appendChild(view);
-    } catch (e) {
-      d.textContent = e.message;
-    }
-  }
-
-  async function showAttachment(c, a, view, cursor, pages) {
-    view.textContent = "读取中…";
-    try {
-      const q = new URLSearchParams({ id: a.attachment_id });
-      if (cursor) q.set("cursor", cursor);
-      if (pages) q.set("pages", pages);
-      const r = await api(`/api/cards/${c.card_id}/attachment?${q}`);
-      view.textContent = "";
-      const info = document.createElement("p");
-      info.className = "small muted";
-      info.textContent = `${r.format} · ${r.expected_pages ?? "-"} 页 · 完整性 ${r.completeness}${r.completeness_reasons.length ? `（${r.completeness_reasons.join("；")}）` : ""}`;
-      view.appendChild(info);
-      const pre = document.createElement("pre");
-      pre.textContent = r.text;
-      view.appendChild(pre);
-      const row = document.createElement("div");
-      row.className = "row wrap";
-      if (r.next_cursor) {
-        const more = document.createElement("button");
-        more.className = "ghost";
-        more.textContent = r.mode === "index" ? "目录下一页" : "继续读";
-        more.addEventListener("click", () => showAttachment(c, a, view, r.next_cursor));
-        row.appendChild(more);
-      }
-      const pg = document.createElement("input");
-      pg.placeholder = "页码，如 3 或 3-5";
-      const go = document.createElement("button");
-      go.className = "ghost";
-      go.textContent = "读页";
-      go.addEventListener("click", () => pg.value && showAttachment(c, a, view, null, pg.value));
-      const img = document.createElement("button");
-      img.className = "ghost";
-      img.textContent = "看页图";
-      img.addEventListener("click", () => {
-        const unit = `p${(pg.value || "1").split("-")[0]}`;
-        const im = document.createElement("img");
-        im.alt = `${a.name} ${unit}`;
-        im.src = `/api/cards/${c.card_id}/evidence?${new URLSearchParams({ id: a.attachment_id, unit })}`;
-        view.appendChild(im);
-      });
-      row.append(pg, go, img);
-      view.appendChild(row);
-    } catch (e) {
-      view.textContent = e.message;
-    }
   }
 
   // ---------- 事件流 ----------
@@ -897,7 +644,7 @@
     const skip = $("#skip").value.split(/[,，\s]+/).filter(Boolean);
     try {
       const r = await api("/api/batches", { body: { limit: Number($("#limit").value), skip } });
-      selected.clear();
+      window.OAReview?.clearSelection();
       await refreshBatches();
       await loadBatch(r.batch_id);
       toast("已开始批阅，结果会逐件出现");
@@ -924,7 +671,6 @@
     }
   });
   $("#batch-select").addEventListener("change", (e) => loadBatch(e.target.value));
-  $("#btn-approve").addEventListener("click", approve);
 
   window.OA = {
     api,

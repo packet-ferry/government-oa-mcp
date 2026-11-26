@@ -6,6 +6,7 @@
 <title>公文批阅工作台</title>
 <link rel="stylesheet" href="/styles/tokens.css">
 <link rel="stylesheet" href="/styles/components.css">
+<link rel="stylesheet" href="/styles/review.css">
 <link rel="stylesheet" href="/app.css">
 </head>
 <body class="v-review">
@@ -24,6 +25,7 @@
     <button type="button" class="tab nav-pill active" data-view="review">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
       <span>批阅</span>
+      <span id="tab-review-badge" class="tab-badge hidden"></span>
     </button>
     <button type="button" class="tab nav-pill" data-view="tasks">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
@@ -89,23 +91,37 @@
     <button id="login-cancel" type="button" class="ghost hidden">取消</button>
   </section>
 
-  <section class="panel controls view-review">
-    <form id="batch-form" class="row wrap">
-      <label>读取最新 <input id="limit" type="number" min="1" max="30" value="10"> 件</label>
+  <section class="panel review-toolbar view-review">
+    <form id="batch-form" class="review-batch-row">
+      <label class="small">读取最新 <input id="limit" type="number" min="1" max="30" value="10"> 件</label>
       <input id="skip" placeholder="暂缓的 request ID（逗号分隔，可空）">
       <button type="submit" id="btn-start">开始批阅</button>
       <button type="button" id="btn-cancel" class="ghost hidden">取消批次</button>
       <button type="button" id="btn-retry" class="ghost hidden">重新批阅失败件</button>
+      <label class="small">历史批次 <select id="batch-select"></select></label>
+      <span id="batch-note" class="small muted"></span>
     </form>
-    <div class="row wrap small">
-      <label>历史批次 <select id="batch-select"></select></label>
-      <span id="batch-note" class="muted"></span>
+    <div class="review-filter-row">
+      <div id="review-filters" class="seg-group" role="group" aria-label="批阅筛选"></div>
+      <div class="row wrap" style="margin:0;">
+        <button type="button" id="r-pick-notask" class="ghost small-btn">✓ 一键勾选“无任务·已阅”件</button>
+        <span class="kbd-hint"><kbd>J</kbd>/<kbd>K</kbd> 切件 · <kbd>Space</kbd> 勾选 · <kbd>⌘S</kbd> 保存</span>
+      </div>
     </div>
   </section>
 
-  <main class="layout view-review">
-    <section id="cards" class="cards"></section>
-    <aside id="detail" class="detail hidden"></aside>
+  <main id="review-split" class="review-split view-review">
+    <section class="review-list-pane" aria-label="待批清单">
+      <div class="review-search-box">
+        <span class="review-search-icon" aria-hidden="true">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        </span>
+        <input id="r-search" placeholder="筛选标题、文号、来文单位或科室…">
+      </div>
+      <div id="review-list-meta" class="review-list-meta tnum"></div>
+      <div id="review-list" class="review-list"></div>
+    </section>
+    <section id="review-detail" class="review-detail-pane" aria-label="公文批阅详情"></section>
   </main>
 
   <section id="view-tasks" class="view-tasks panel">
@@ -410,7 +426,8 @@
 </div>
 
 <footer id="approve-bar" class="approve-bar hidden view-review">
-  <span id="approve-count"></span>
+  <span id="approve-count" class="small"></span>
+  <button id="btn-approve-clear" class="ghost small-btn" type="button">清空勾选</button>
   <button id="btn-approve" type="button">批准所选并提交</button>
 </footer>
 
@@ -447,43 +464,8 @@
   <div id="modal-dialog" class="modal-dialog"></div>
 </div>
 
-<template id="card-tpl">
-  <article class="card">
-    <div class="card-head">
-      <label class="pick"><input type="checkbox" class="sel"></label>
-      <div class="titles">
-        <div class="title"></div>
-        <div class="meta"></div>
-      </div>
-      <span class="badge"></span>
-    </div>
-    <div class="body">
-      <p class="summary"></p>
-      <p class="relevance small"></p>
-      <ul class="evidence small"></ul>
-      <p class="notes small"></p>
-      <label class="small muted">拟办意见（可修改）</label>
-      <textarea class="opinion" rows="3"></textarea>
-      <div class="row wrap">
-        <button type="button" class="ghost save">保存意见</button>
-        <button type="button" class="ghost open">查看原文/附件</button>
-        <button type="button" class="ghost chat-toggle">追问</button>
-        <button type="button" class="ghost recheck hidden">核验结果</button>
-      </div>
-      <div class="chat hidden">
-        <div class="msgs"></div>
-        <form class="row ask-form"><input class="ask" placeholder="就这件公文提问，如：哪条涉及房管所？"><button type="submit">发送</button></form>
-      </div>
-      <details class="archive">
-        <summary>归档 <span class="archive-state small"></span></summary>
-        <div class="archive-body"></div>
-      </details>
-      <p class="error small warn"></p>
-    </div>
-  </article>
-</template>
-
 <script src="/js/ui.js"></script>
+<script src="/js/review.js"></script>
 <script src="/memory.js"></script>
 <script src="/app.js"></script>
 <script src="/assistant.js"></script>
