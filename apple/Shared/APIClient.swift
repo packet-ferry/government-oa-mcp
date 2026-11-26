@@ -16,7 +16,9 @@ enum APIError: LocalizedError, Sendable {
         case .server(_, let m, _, _, _):
             return m
         case .network(let m):
-            return "无法连接到工作台（请确认已连上 Tailscale、Mac 已开机）：\(m)"
+            return m.contains("连接异常")
+                ? "无法连接到工作台（请确认已连上 Tailscale、Mac 已开机）：\(m)"
+                : "连接异常：无法连接到工作台（请确认已连上 Tailscale、Mac 已开机）：\(m)"
         }
     }
 

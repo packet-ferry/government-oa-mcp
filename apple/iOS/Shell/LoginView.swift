@@ -8,11 +8,16 @@ struct LoginView: View {
     @State private var step: LoginStep?
     @State private var otp = ""
     @State private var busy = false
+    @State private var didSendCancel = false
     @State private var message = "OA 登录已失效。账号密码由虚拟机 Chrome 已保存的密码自动填充；动态密码会发到你的手机。"
+
+    private var trimmedOtp: String {
+        otp.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
 
     var body: some View {
         NavigationStack {
-            ZStack {
+            ZStack(alignment: .top) {
                 tokens.bg.ignoresSafeArea()
                 ScrollView {
                     VStack(spacing: 14) {
@@ -55,10 +60,10 @@ struct LoginView: View {
                                             .accessibilityIdentifier("oa.login.otp")
 
                                         Button("提交动态密码") {
-                                            go("otp", otp)
+                                            go("otp", trimmedOtp)
                                         }
                                         .buttonStyle(OAPrimaryButtonStyle(fillWidth: true))
-                                        .disabled(busy || otp.count < 4)
+                                        .disabled(busy || trimmedOtp.count < 4)
                                         .accessibilityIdentifier("oa.login.submit")
                                     }
                                 }
@@ -76,6 +81,14 @@ struct LoginView: View {
                     }
                     .padding(16)
                 }
+
+                if !model.toasts.isEmpty {
+                    OAToastOverlay(toasts: model.toasts) { id in
+                        model.triggerToastAction(id)
+                    }
+                    .padding(.top, 8)
+                    .zIndex(120)
+                }
             }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("oa.login.sheet")
@@ -84,14 +97,23 @@ struct LoginView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("关闭") {
-                        if step?.state == "otp_required" {
-                            Task { _ = try? await model.api.login("cancel", otp: nil) }
-                        }
+                        cancelOtpIfNeeded()
                         dismiss()
                     }
+                    .accessibilityIdentifier("oa.login.cancel")
                 }
             }
+            .onDisappear {
+                cancelOtpIfNeeded()
+            }
         }
+    }
+
+    private func cancelOtpIfNeeded() {
+        guard !didSendCancel, step?.state == "otp_required" else { return }
+        didSendCancel = true
+        let api = model.api
+        Task { _ = try? await api.login("cancel", otp: nil) }
     }
 
     private func go(_ s: String, _ code: String? = nil) {

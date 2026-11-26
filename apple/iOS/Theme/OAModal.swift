@@ -97,11 +97,18 @@ struct OAModalSheet<BodyContent: View, FooterContent: View>: View {
                     .fill(tokens.lineSubtle)
                     .frame(height: 1)
 
-                ScrollView {
+                ViewThatFits(in: .vertical) {
                     bodyContent()
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 18)
                         .padding(.vertical, 16)
+
+                    ScrollView {
+                        bodyContent()
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 18)
+                            .padding(.vertical, 16)
+                    }
                 }
                 .frame(maxHeight: 420)
 

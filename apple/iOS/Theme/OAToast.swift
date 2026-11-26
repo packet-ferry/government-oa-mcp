@@ -58,7 +58,7 @@ struct OAToastOverlay: View {
         self.onAction = onAction
     }
 
-    private var visibleToasts: [OAToastItem] {
+    var visibleToasts: [OAToastItem] {
         Array(toasts.suffix(maxVisible))
     }
 

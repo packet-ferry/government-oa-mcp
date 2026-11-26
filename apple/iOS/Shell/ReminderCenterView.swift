@@ -6,7 +6,12 @@ struct ReminderCenterView: View {
 
     var body: some View {
         ZStack {
-            tokens.bg.ignoresSafeArea()
+            tokens.backdrop
+                .ignoresSafeArea()
+                .onTapGesture {
+                    model.showReminderCenter = false
+                }
+
             VStack(spacing: 0) {
                 HStack(alignment: .top, spacing: 12) {
                     VStack(alignment: .leading, spacing: 3) {
@@ -43,88 +48,107 @@ struct ReminderCenterView: View {
                     .fill(tokens.line)
                     .frame(height: 1)
 
-                ScrollView {
-                    VStack(spacing: 12) {
-                        if model.remindersLoading && model.dueCount == 0 && model.assistantReminders.isEmpty {
-                            HStack(spacing: 8) {
-                                ProgressView()
-                                    .controlSize(.small)
-                                Text("正在加载提醒…")
-                                    .font(OATypography.small)
-                                    .foregroundStyle(tokens.muted)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.vertical, 12)
-                        }
-
-                        if model.dueCount > 0 {
-                            OACard(padding: 14, cornerRadius: 10) {
-                                HStack(alignment: .center, spacing: 12) {
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        Text(dueSummaryTitle)
-                                            .font(.system(size: 14, weight: .semibold))
-                                            .foregroundStyle(model.overdueCount > 0 ? tokens.bad : tokens.warn)
-                                        Text("请及时跟进督办台账进度或更新截止日期。")
-                                            .font(OATypography.meta)
-                                            .foregroundStyle(tokens.muted)
-                                    }
-                                    Spacer(minLength: 8)
-                                    Button("前往督办") {
-                                        model.showReminderCenter = false
-                                        model.navigate(to: .tasks)
-                                    }
-                                    .buttonStyle(OAGhostButtonStyle(compact: true))
-                                    .accessibilityIdentifier("oa.reminders.goto_tasks")
-                                }
-                            }
-                        }
-
-                        ForEach(model.assistantReminders) { row in
-                            OACard(padding: 14, cornerRadius: 10) {
-                                HStack(alignment: .center, spacing: 12) {
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        HStack(spacing: 6) {
-                                            Text(reminderTitle(for: row))
-                                                .font(.system(size: 14, weight: .semibold))
-                                                .foregroundStyle(tokens.fg)
-                                            OABadge(reminderKindBadge(for: row), tone: .accent, isCompactTag: true)
-                                        }
-                                        Text(reminderDescription(for: row))
-                                            .font(OATypography.meta)
-                                            .foregroundStyle(tokens.muted)
-                                            .lineLimit(3)
-                                    }
-                                    Spacer(minLength: 8)
-                                    Button("已查看") {
-                                        Task {
-                                            await model.ackAssistantReminder(row.event_id)
-                                        }
-                                    }
-                                    .buttonStyle(OAGhostButtonStyle(compact: true))
-                                    .accessibilityIdentifier("oa.reminders.ack.\(row.event_id)")
-                                }
-                            }
-                        }
-
-                        if !model.remindersLoading && model.dueCount == 0 && model.assistantReminders.isEmpty {
-                            OACard {
-                                OAEmptyState(
-                                    title: "暂无提醒",
-                                    message: "当前没有未读提醒或临期督办。",
-                                    systemImage: "bell.slash"
-                                )
-                            }
-                        }
+                ViewThatFits(in: .vertical) {
+                    listContent
+                    ScrollView {
+                        listContent
                     }
-                    .padding(16)
                 }
+                .frame(maxHeight: 480)
             }
+            .frame(maxWidth: 540)
+            .background(tokens.surface)
+            .clipShape(RoundedRectangle(cornerRadius: tokens.radiusModal, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: tokens.radiusModal, style: .continuous)
+                    .stroke(tokens.line, lineWidth: 1)
+            )
+            .oaShadow(tokens.shadowLg)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 24)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("oa.reminders.sheet")
         }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("oa.reminders.sheet")
+        .transition(.oaFadeUp)
         .task {
             await model.refreshReminders()
         }
+    }
+
+    private var listContent: some View {
+        VStack(spacing: 12) {
+            if model.remindersLoading && model.dueCount == 0 && model.assistantReminders.isEmpty {
+                HStack(spacing: 8) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text("正在加载提醒…")
+                        .font(OATypography.small)
+                        .foregroundStyle(tokens.muted)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 12)
+            }
+
+            if model.dueCount > 0 {
+                OACard(padding: 14, cornerRadius: 10) {
+                    HStack(alignment: .center, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(dueSummaryTitle)
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(model.overdueCount > 0 ? tokens.bad : tokens.warn)
+                            Text("请及时跟进督办台账进度或更新截止日期。")
+                                .font(OATypography.meta)
+                                .foregroundStyle(tokens.muted)
+                        }
+                        Spacer(minLength: 8)
+                        Button("前往督办") {
+                            model.showReminderCenter = false
+                            model.navigate(to: .tasks)
+                        }
+                        .buttonStyle(OAGhostButtonStyle(compact: true))
+                        .accessibilityIdentifier("oa.reminders.goto_tasks")
+                    }
+                }
+            }
+
+            ForEach(model.assistantReminders) { row in
+                OACard(padding: 14, cornerRadius: 10) {
+                    HStack(alignment: .center, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 6) {
+                                Text(reminderTitle(for: row))
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundStyle(tokens.fg)
+                                OABadge(reminderKindBadge(for: row), tone: .accent, isCompactTag: true)
+                            }
+                            Text(reminderDescription(for: row))
+                                .font(OATypography.meta)
+                                .foregroundStyle(tokens.muted)
+                                .lineLimit(3)
+                        }
+                        Spacer(minLength: 8)
+                        Button("已查看") {
+                            Task {
+                                await model.ackAssistantReminder(row.event_id)
+                            }
+                        }
+                        .buttonStyle(OAGhostButtonStyle(compact: true))
+                        .accessibilityIdentifier("oa.reminders.ack.\(row.event_id)")
+                    }
+                }
+            }
+
+            if !model.remindersLoading && model.dueCount == 0 && model.assistantReminders.isEmpty {
+                OACard {
+                    OAEmptyState(
+                        title: "暂无提醒",
+                        message: "当前没有未读提醒或临期督办。",
+                        systemImage: "bell.slash"
+                    )
+                }
+            }
+        }
+        .padding(16)
     }
 
     private var dueSummaryTitle: String {

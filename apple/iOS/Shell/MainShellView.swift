@@ -15,33 +15,22 @@ struct MainShellView: View {
                     dueBanner
                 }
 
-                Group {
-                    switch model.tab {
-                    case .review:
-                        NavigationStack { ReviewWorkbenchView() }
-                    case .tasks:
-                        NavigationStack { TasksLedgerView() }
-                    case .assistant:
-                        NavigationStack { MaterialsView() }
-                    case .kb:
-                        NavigationStack { KnowledgeBaseView() }
-                    case .weekly:
-                        NavigationStack { WeeklyUsageView() }
-                    case .settings:
-                        NavigationStack { UnifiedSettingsView() }
-                    }
+                ZStack {
+                    tabContainer(.review) { NavigationStack { ReviewWorkbenchView() } }
+                    tabContainer(.tasks) { NavigationStack { TasksLedgerView() } }
+                    tabContainer(.assistant) { NavigationStack { MaterialsView() } }
+                    tabContainer(.kb) { NavigationStack { KnowledgeBaseView() } }
+                    tabContainer(.weekly) { NavigationStack { WeeklyUsageView() } }
+                    tabContainer(.settings) { NavigationStack { UnifiedSettingsView() } }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
                 mobileBottomBar
             }
 
-            if !model.toasts.isEmpty {
-                OAToastOverlay(toasts: model.toasts) { id in
-                    model.triggerToastAction(id)
-                }
-                .padding(.top, 54)
-                .zIndex(50)
+            if model.showReminderCenter {
+                ReminderCenterView()
+                    .zIndex(90)
             }
 
             if let confirmRequest = model.pendingConfirm {
@@ -50,13 +39,18 @@ struct MainShellView: View {
                 }
                 .zIndex(100)
             }
+
+            if !model.toasts.isEmpty && !model.showLogin {
+                OAToastOverlay(toasts: model.toasts) { id in
+                    model.triggerToastAction(id)
+                }
+                .padding(.top, 54)
+                .zIndex(120)
+            }
         }
-        .sheet(isPresented: $model.showReminderCenter) {
-            ReminderCenterView()
-                .environmentObject(model)
-                .environment(\.oaTheme, model.theme)
-                .environment(\.oaTokens, model.theme.tokens)
-                .preferredColorScheme(model.theme.colorScheme)
+        .animation(.oaFadeUp, value: model.showReminderCenter)
+        .onAppear {
+            model.start()
         }
         .sheet(isPresented: $model.showLogin) {
             LoginView()
@@ -67,12 +61,22 @@ struct MainShellView: View {
         }
     }
 
+    @ViewBuilder
+    private func tabContainer<Content: View>(_ tab: OATab, @ViewBuilder content: () -> Content) -> some View {
+        let active = model.tab == tab
+        content()
+            .opacity(active ? 1 : 0)
+            .allowsHitTesting(active)
+            .accessibilityHidden(!active)
+            .zIndex(active ? 1 : 0)
+    }
+
     // MARK: - Top Bar
 
     private var topBar: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                HStack(spacing: 8) {
+            HStack(spacing: 6) {
+                HStack(spacing: 7) {
                     ZStack {
                         RoundedRectangle(cornerRadius: 10, style: .continuous)
                             .fill(tokens.gradient)
@@ -87,14 +91,17 @@ struct MainShellView: View {
                             .font(.system(size: 15, weight: .bold))
                             .foregroundStyle(tokens.fg)
                             .lineLimit(1)
+                            .layoutPriority(1)
                             .accessibilityIdentifier("oa.topbar.title")
                         if let user = model.me?.user, !user.isEmpty {
                             Text(user)
                                 .font(.system(size: 10.5, weight: .medium))
                                 .foregroundStyle(tokens.muted)
                                 .lineLimit(1)
+                                .truncationMode(.tail)
                         }
                     }
+                    .frame(minWidth: 0)
                 }
 
                 Spacer(minLength: 4)
@@ -102,14 +109,14 @@ struct MainShellView: View {
                 Button {
                     Task { await model.checkConnectionStatus() }
                 } label: {
-                    HStack(spacing: 5) {
+                    HStack(spacing: 4) {
                         OAStatusDot(tone: model.connectionState.tone, size: 7)
                         Text(compactConnectionLabel)
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(tokens.fg2)
                             .lineLimit(1)
                     }
-                    .padding(.horizontal, 8)
+                    .padding(.horizontal, 7)
                     .padding(.vertical, 5)
                     .background(tokens.surface2)
                     .clipShape(Capsule())
@@ -118,9 +125,11 @@ struct MainShellView: View {
                     )
                 }
                 .buttonStyle(.plain)
+                .layoutPriority(1)
                 .accessibilityIdentifier("oa.topbar.status")
 
                 themeSegmentedControl
+                    .layoutPriority(1)
 
                 ZStack(alignment: .topTrailing) {
                     Button {
@@ -154,8 +163,9 @@ struct MainShellView: View {
                             .accessibilityIdentifier("oa.topbar.badge.notif")
                     }
                 }
+                .layoutPriority(1)
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, 10)
             .padding(.vertical, 8)
             .background(tokens.glass)
 
@@ -170,7 +180,7 @@ struct MainShellView: View {
         case .checking: return "检查中"
         case .connected: return "已连接"
         case .loginRequired: return "需登录"
-        case .error: return "异常"
+        case .error: return "连接异常"
         }
     }
 
@@ -185,13 +195,22 @@ struct MainShellView: View {
                 } label: {
                     Text(option.shortLabel)
                         .font(.system(size: 10.5, weight: isSelected ? .semibold : .medium))
-                        .foregroundStyle(isSelected ? tokens.fg : tokens.muted)
+                        .foregroundStyle(isSelected ? tokens.accent : tokens.muted)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 4)
                         .background(isSelected ? tokens.surface : Color.clear)
                         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .shadow(
+                            color: isSelected ? tokens.shadowSm.color : .clear,
+                            radius: isSelected ? tokens.shadowSm.radius : 0,
+                            x: isSelected ? tokens.shadowSm.x : 0,
+                            y: isSelected ? tokens.shadowSm.y : 0
+                        )
                 }
                 .buttonStyle(.plain)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+                .accessibilityRemoveTraits(isSelected ? [] : .isSelected)
+                .accessibilityValue(isSelected ? "1" : "0")
                 .accessibilityIdentifier("oa.topbar.theme.\(option.rawValue)")
             }
         }
@@ -280,6 +299,8 @@ struct MainShellView: View {
                                 .frame(width: 7, height: 7)
                                 .offset(x: 10, y: 6)
                                 .allowsHitTesting(false)
+                                .accessibilityElement(children: .ignore)
+                                .accessibilityLabel("督办提醒")
                                 .accessibilityIdentifier("oa.topbar.badge.tasks")
                         }
                     }

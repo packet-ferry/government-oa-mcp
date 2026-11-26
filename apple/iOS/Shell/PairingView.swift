@@ -76,8 +76,11 @@ struct PairingView: View {
 
                                 #if targetEnvironment(simulator)
                                 Button("粘贴配对内容（模拟器调试）") {
-                                    if let t = UIPasteboard.general.string {
+                                    if let t = UIPasteboard.general.string,
+                                       !t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                                         pair(t)
+                                    } else {
+                                        message = "剪贴板为空，请先复制配对二维码内容"
                                     }
                                 }
                                 .buttonStyle(OAGhostButtonStyle(compact: true, fillWidth: true))
@@ -102,6 +105,7 @@ struct PairingView: View {
                     .frame(maxWidth: 460)
                 }
             }
+            .accessibilityElement(children: .contain)
             .accessibilityIdentifier("oa.pairing.view")
             .sheet(isPresented: $scanning) {
                 QRScanner { text in
@@ -127,7 +131,6 @@ struct PairingView: View {
             do {
                 try await model.api.register(payload: p, name: deviceName.isEmpty ? "iPhone" : deviceName)
                 model.paired = true
-                model.start()
             } catch {
                 message = error.localizedDescription
             }

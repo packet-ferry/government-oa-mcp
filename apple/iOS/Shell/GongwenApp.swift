@@ -90,7 +90,6 @@ struct GongwenApp: App {
                 if !model.isMockMode {
                     PushDelegate.model = model
                 }
-                model.start()
             }
         }
     }

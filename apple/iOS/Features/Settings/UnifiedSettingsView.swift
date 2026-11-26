@@ -7,18 +7,49 @@ struct UnifiedSettingsView: View {
     var body: some View {
         ZStack {
             tokens.bg.ignoresSafeArea()
-            ScrollView {
-                VStack(spacing: 14) {
-                    appearanceCard
-                    connectionAndLoginCard
-                    securityAndCacheCard
-                    pairingCard
-                    upcomingSectionsCard
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(spacing: 14) {
+                        appearanceCard
+                            .id("sec-appearance")
+                        connectionAndLoginCard
+                            .id("sec-connection")
+                        securityAndCacheCard
+                            .id("sec-security")
+                        pairingCard
+                            .id("sec-devices")
+                        upcomingSectionsCard
+                            .id("sec-system")
+                    }
+                    .padding(16)
                 }
-                .padding(16)
+                .onAppear {
+                    scrollToPendingAnchor(proxy: proxy)
+                }
+                .onChange(of: model.pendingSectionAnchor) { _, _ in
+                    scrollToPendingAnchor(proxy: proxy)
+                }
+                .onChange(of: model.tab) { _, newTab in
+                    if newTab == .settings {
+                        scrollToPendingAnchor(proxy: proxy)
+                    }
+                }
             }
         }
         .accessibilityIdentifier("oa.settings.view")
+    }
+
+    private func scrollToPendingAnchor(proxy: ScrollViewProxy) {
+        guard model.tab == .settings,
+              let raw = model.pendingSectionAnchor,
+              !raw.isEmpty else {
+            return
+        }
+        let targetId = raw.hasPrefix("sec-") ? raw : "sec-\(raw)"
+        withAnimation(.oaInteractive) {
+            proxy.scrollTo(targetId, anchor: .top)
+        }
+        model.pendingSectionAnchor = nil
     }
 
     // MARK: - Appearance (3 Themes)
@@ -72,6 +103,9 @@ struct UnifiedSettingsView: View {
                         )
                     }
                     .buttonStyle(.plain)
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                    .accessibilityRemoveTraits(isSelected ? [] : .isSelected)
+                    .accessibilityValue(isSelected ? "1" : "0")
                     .accessibilityIdentifier("oa.settings.theme.\(option.rawValue)")
                 }
             }
@@ -112,7 +146,7 @@ struct UnifiedSettingsView: View {
             }
         }
         .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("oa.settings.section.appearance")
+        .accessibilityIdentifier("oa.settings.section.connection")
     }
 
     // MARK: - Security & Local Cache
@@ -128,12 +162,32 @@ struct UnifiedSettingsView: View {
                     .font(OATypography.meta)
                     .foregroundStyle(tokens.muted)
 
+                Toggle("启用本机加密缓存（24 小时自动过期）", isOn: Binding(
+                    get: { model.cacheEnabled },
+                    set: { model.setCacheEnabled($0) }
+                ))
+                .font(OATypography.small)
+                .foregroundStyle(tokens.fg)
+                .tint(tokens.accent)
+                .accessibilityIdentifier("oa.settings.cache_toggle")
+
                 HStack {
                     OABadge(model.skipBiometricLock ? "测试模式跳过锁屏" : "Face ID 锁屏已启用", tone: .accent, isCompactTag: true)
                     Spacer()
                     Button("清除本地缓存") {
-                        model.cache.clear()
-                        model.showToast("已清除本地加密缓存", tone: .ok)
+                        Task {
+                            let ok = await model.confirm(
+                                title: "确认清除本地缓存",
+                                message: "清除后将移除本机离线缓存数据，确定继续吗？",
+                                confirmLabel: "清除",
+                                cancelLabel: "取消",
+                                danger: true
+                            )
+                            if ok {
+                                model.cache.clear()
+                                model.showToast("已清除本地加密缓存", tone: .ok)
+                            }
+                        }
                     }
                     .buttonStyle(OAGhostButtonStyle(compact: true))
                     .accessibilityIdentifier("oa.settings.cache_clear")
@@ -141,7 +195,7 @@ struct UnifiedSettingsView: View {
             }
         }
         .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("oa.settings.section.appearance")
+        .accessibilityIdentifier("oa.settings.section.security")
     }
 
     // MARK: - Device Pairing
@@ -156,7 +210,7 @@ struct UnifiedSettingsView: View {
                 if let p = model.api.pairing {
                     row(label: "账号", value: p.user)
                     row(label: "设备 ID", value: p.deviceId)
-                    row(label: "工作台地址", value: p.baseURL)
+                    row(label: "工作台地址", value: p.baseURL, valueId: "oa.settings.server_url")
                 }
 
                 Button("解除设备配对") {
@@ -199,16 +253,24 @@ struct UnifiedSettingsView: View {
         .accessibilityIdentifier("oa.settings.section.system")
     }
 
-    private func row(label: String, value: String) -> some View {
+    private func row(label: String, value: String, valueId: String? = nil) -> some View {
         HStack {
             Text(label)
                 .font(OATypography.small)
                 .foregroundStyle(tokens.muted)
             Spacer()
-            Text(value)
-                .font(OATypography.mono)
-                .foregroundStyle(tokens.fg2)
-                .lineLimit(1)
+            if let valueId {
+                Text(value)
+                    .font(OATypography.mono)
+                    .foregroundStyle(tokens.fg2)
+                    .lineLimit(1)
+                    .accessibilityIdentifier(valueId)
+            } else {
+                Text(value)
+                    .font(OATypography.mono)
+                    .foregroundStyle(tokens.fg2)
+                    .lineLimit(1)
+            }
         }
     }
 }

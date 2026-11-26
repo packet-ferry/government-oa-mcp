@@ -84,6 +84,8 @@ enum OAConnectionBadgeState: Equatable, Sendable {
 
 @MainActor
 final class AppModel: ObservableObject {
+    static let cacheEnabledStorageKey = "oa_cache_enabled"
+
     // MARK: - Injected Dependencies
     let api: any APIClientProtocol
     let biometricAuth: any BiometricAuthProviding
@@ -100,6 +102,8 @@ final class AppModel: ObservableObject {
     @Published var paired: Bool
     @Published var showLogin = false
     @Published var connectionState: OAConnectionBadgeState = .checking
+    @Published private(set) var isBiometricAuthenticating = false
+    @Published var cacheEnabled: Bool
 
     // MARK: - Navigation & Theme
     @Published var tab: OATab = .review
@@ -127,6 +131,8 @@ final class AppModel: ObservableObject {
     @Published var pendingConfirm: OAConfirmRequest?
 
     // MARK: - Internal Tasks
+    private(set) var isStarted = false
+    private var biometricAuthDepth = 0
     private var startupTask: Task<Void, Never>?
     private var eventTask: Task<Void, Never>?
     private var reminderPollTask: Task<Void, Never>?
@@ -155,6 +161,7 @@ final class AppModel: ObservableObject {
         self.reminderInterval = reminderInterval
         self.paired = api.isPaired
         self.theme = OATheme.load(from: userDefaults)
+        self.cacheEnabled = userDefaults.object(forKey: Self.cacheEnabledStorageKey) as? Bool ?? true
     }
 
     // MARK: - Computed Badges
@@ -190,14 +197,16 @@ final class AppModel: ObservableObject {
     // MARK: - Lifecycle
 
     func start() {
-        guard paired else { return }
+        guard paired, !isStarted else { return }
+        isStarted = true
         stopBackgroundLoops()
 
         startupTask = Task { [weak self] in
             guard let self else { return }
-            await self.refreshAll()
-            await self.refreshReminders()
-            await self.refreshSettingsBadge()
+            async let allTask: Void = self.refreshAll()
+            async let remTask: Void = self.refreshReminders()
+            async let badgeTask: Void = self.refreshSettingsBadge()
+            _ = await (allTask, remTask, badgeTask)
         }
 
         eventTask = Task { [weak self] in
@@ -223,11 +232,69 @@ final class AppModel: ObservableObject {
     }
 
     func stop() {
+        isStarted = false
         stopBackgroundLoops()
         for (_, task) in toastDismissTasks {
             task.cancel()
         }
         toastDismissTasks.removeAll()
+    }
+
+    // MARK: - Biometric Lock & Cache Preferences
+
+    func setBiometricAuthenticating(_ active: Bool) {
+        if active {
+            biometricAuthDepth += 1
+        } else {
+            biometricAuthDepth = max(0, biometricAuthDepth - 1)
+        }
+        isBiometricAuthenticating = biometricAuthDepth > 0
+    }
+
+    func withBiometricAuth<T>(_ operation: () async throws -> T) async rethrows -> T {
+        setBiometricAuthenticating(true)
+        defer { setBiometricAuthenticating(false) }
+        return try await operation()
+    }
+
+    func authenticateForUnlock() async throws {
+        try await withBiometricAuth {
+            _ = try await biometricAuth.authenticate(reason: "解锁工作台与本机缓存", biometricsOnly: false)
+        }
+    }
+
+    func approveCards(
+        _ cardIds: [String],
+        reason: @escaping @Sendable (ApproveChallenge) -> String
+    ) async throws -> (ConfirmResult?, [ApproveChallenge.Rejected]) {
+        try await withBiometricAuth {
+            try await api.approve(cardIds: cardIds, reason: reason)
+        }
+    }
+
+    static func shouldLockOnScenePhase(
+        _ phase: ScenePhase,
+        isBiometricAuthenticating: Bool,
+        skipBiometricLock: Bool
+    ) -> Bool {
+        !skipBiometricLock && phase == .background && !isBiometricAuthenticating
+    }
+
+    static func shouldShowPrivacyCover(
+        phase: ScenePhase,
+        unlocked: Bool,
+        isBiometricAuthenticating: Bool,
+        skipBiometricLock: Bool
+    ) -> Bool {
+        !skipBiometricLock && unlocked && phase == .inactive && !isBiometricAuthenticating
+    }
+
+    func setCacheEnabled(_ enabled: Bool) {
+        cacheEnabled = enabled
+        userDefaults.set(enabled, forKey: Self.cacheEnabledStorageKey)
+        if !enabled {
+            cache.clear()
+        }
     }
 
     private func stopBackgroundLoops() {
@@ -363,8 +430,12 @@ final class AppModel: ObservableObject {
     func checkConnectionStatus(silent: Bool = false) async {
         if !silent {
             showToast("正在检查连接…", tone: .info)
+            connectionState = .checking
+        } else if case .connected = connectionState {
+            // Preserve .connected during silent refresh so SSE hello is not overwritten
+        } else {
+            connectionState = .checking
         }
-        connectionState = .checking
         do {
             let st = try await api.status()
             if st.login?.state == "login_required" || st.overall == "login_required" {
@@ -373,16 +444,16 @@ final class AppModel: ObservableObject {
                 if !silent {
                     showToast(st.login?.message ?? "OA 登录已失效，请重新登录", tone: .warn)
                 }
-            } else if st.overall == "error" || st.overall == "down" {
-                let msg = st.recommendations?.first ?? "连接异常"
-                connectionState = .error(msg)
-                if !silent {
-                    showToast(msg, tone: .bad)
-                }
-            } else {
+            } else if st.overall == "ok" {
                 connectionState = .connected(accountName: st.account?.name)
                 if !silent {
                     showToast("连接正常", tone: .ok)
+                }
+            } else {
+                let msg = st.recommendations?.first ?? "连接异常"
+                connectionState = .error(msg)
+                if !silent {
+                    showToast(msg.contains("连接异常") ? msg : "连接异常：\(msg)", tone: .bad)
                 }
             }
         } catch let e as APIError where e.isLoginRequired {
@@ -549,6 +620,7 @@ final class AppModel: ObservableObject {
     func unpair() {
         stop()
         api.unpair()
+        cache.clear()
         paired = false
         showLogin = false
         connectionState = .checking

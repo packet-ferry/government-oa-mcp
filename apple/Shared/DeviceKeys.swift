@@ -49,6 +49,25 @@ struct LAContextBiometricAuthProvider: BiometricAuthProviding {
     }
 }
 
+final class TrackingBiometricAuthProvider: BiometricAuthProviding, @unchecked Sendable {
+    private let base: any BiometricAuthProviding
+    private let onStateChange: @Sendable (Bool) -> Void
+
+    init(
+        wrapping base: any BiometricAuthProviding,
+        onStateChange: @escaping @Sendable (Bool) -> Void
+    ) {
+        self.base = base
+        self.onStateChange = onStateChange
+    }
+
+    func authenticate(reason: String, biometricsOnly: Bool) async throws -> BiometricContextHandle? {
+        onStateChange(true)
+        defer { onStateChange(false) }
+        return try await base.authenticate(reason: reason, biometricsOnly: biometricsOnly)
+    }
+}
+
 protocol DeviceKeysProviding: Sendable {
     var exists: Bool { get }
     func generate() throws -> (request: String, approval: String)

@@ -54,13 +54,86 @@ struct MockBiometricProvider: BiometricAuthProviding {
     }
 }
 
+enum MockScenario: String, CaseIterable, Sendable {
+    case requireOALogin = "require_oa_login"
+    case networkError = "network_error"
+    case runningBatch = "running_batch"
+    case expiredCache = "expired_cache"
+    case sparseCardDTO = "sparse_card_dto"
+    case emptyReview = "empty_review"
+    case emptyReminders = "empty_reminders"
+    case reminderAckFail = "reminder_ack_fail"
+    case allNoTaskNeedCheck = "all_notask_need_check"
+    case partialApproveReject = "partial_approve_reject"
+    case lightboxPageError = "lightbox_page_error"
+    case cardNoAttachments = "card_no_attachments"
+    case docRefreshError = "doc_refresh_error"
+    case chatNoRevisedOpinion = "chat_no_revised_opinion"
+    case hasQueuedCard = "has_queued_card"
+    case hasSubmittedCard = "has_submitted_card"
+    case strictMode = "strict_mode"
+    case oversizePayload = "oversize_payload"
+    case oversizeAudio = "oversize_audio"
+    case syncUncertain = "sync_uncertain"
+    case surrogate49750 = "surrogate_49750"
+    case emptyMaterials = "empty_materials"
+    case unanalyzedTranscript = "unanalyzed_transcript"
+    case staleDraftHash = "stale_draft_hash"
+    case geminiPartialSegment = "gemini_partial_segment"
+    case kbDocMissingBody = "kb_doc_missing_body"
+    case volumeEdgeUnits = "volume_edge_units"
+    case fullVolumeNoDocId = "full_volume_no_doc_id"
+    case googleTasksSource = "google_tasks_source"
+    case emptyTasks = "empty_tasks"
+    case zeroUsage = "zero_usage"
+    case weeklyZeroOverdue = "weekly_zero_overdue"
+    case fewStyleEdits = "few_style_edits"
+
+    private static let flagLookup: [String: MockScenario] = {
+        var map: [String: MockScenario] = [:]
+        for scenario in MockScenario.allCases {
+            let pascal = scenario.rawValue
+                .split(separator: "_")
+                .map { part in
+                    part.prefix(1).uppercased() + part.dropFirst()
+                }
+                .joined()
+            map["-mock\(pascal.lowercased())"] = scenario
+            map[scenario.rawValue.lowercased()] = scenario
+        }
+        return map
+    }()
+
+    static func parse(arguments: [String]) -> Set<MockScenario> {
+        var parsed: Set<MockScenario> = []
+        var idx = 0
+        while idx < arguments.count {
+            let arg = arguments[idx]
+            if arg == "-MockScenario", idx + 1 < arguments.count {
+                let raw = arguments[idx + 1]
+                if let match = MockScenario(rawValue: raw) ?? flagLookup[raw.lowercased()] {
+                    parsed.insert(match)
+                }
+                idx += 2
+                continue
+            }
+            if arg.hasPrefix("-Mock"), let match = flagLookup[arg.lowercased()] {
+                parsed.insert(match)
+            }
+            idx += 1
+        }
+        return parsed
+    }
+}
+
 enum MockEnvironment {
     static let uiTestSuiteName = "com.majun.gongwen.uitest"
 
     @MainActor
     static func makeAppModelIfRequested() -> AppModel? {
         let args = ProcessInfo.processInfo.arguments
-        guard args.contains("-UITestMockMode") || args.contains("-MockUnpaired") else {
+        let scenarios = MockScenario.parse(arguments: args)
+        guard args.contains("-UITestMockMode") || args.contains("-MockUnpaired") || !scenarios.isEmpty else {
             return nil
         }
         return makeAppModel(arguments: args)
@@ -76,6 +149,7 @@ enum MockEnvironment {
         let resolvedCacheDir = cacheDirectory ?? FileManager.default.temporaryDirectory
             .appendingPathComponent("gongwen-uitest-cache", isDirectory: true)
         let cache = ProtectedCacheStore(directory: resolvedCacheDir, ttl: 86_400)
+        let scenarios = MockScenario.parse(arguments: arguments)
 
         if arguments.contains("-ResetMockState") {
             if defaults == nil {
@@ -83,8 +157,18 @@ enum MockEnvironment {
             } else {
                 resolvedDefaults.removeObject(forKey: OATheme.storageKey)
                 resolvedDefaults.removeObject(forKey: "pairing")
+                resolvedDefaults.removeObject(forKey: AppModel.cacheEnabledStorageKey)
             }
             cache.clear()
+        }
+
+        if scenarios.contains(.expiredCache) {
+            try? cache.save(Data("expired-mock".utf8), name: "expired_probe")
+            let expiredFile = resolvedCacheDir.appendingPathComponent("expired_probe")
+            try? FileManager.default.setAttributes(
+                [.modificationDate: Date().addingTimeInterval(-90_000)],
+                ofItemAtPath: expiredFile.path
+            )
         }
 
         if let themeIndex = arguments.firstIndex(of: "-InitialTheme"),
@@ -101,6 +185,7 @@ enum MockEnvironment {
         let biometric = MockBiometricProvider(shouldFail: biometricFail)
         let api = MockAPIClient(
             paired: !unpaired,
+            scenarios: scenarios,
             deviceKeys: keys,
             biometricAuth: biometric
         )
@@ -122,8 +207,11 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
     private let lock = NSLock()
     private let deviceKeys: any DeviceKeysProviding
     private let biometricAuth: any BiometricAuthProviding
+    let scenarios: Set<MockScenario>
 
     private var _pairing: Pairing?
+    private var requireOALoginActive: Bool
+    private var batchRunning: Bool
     private var batchInfo: BatchInfo
     private var cardsList: [CardRow]
     private var tasksList: [TaskRow]
@@ -140,11 +228,15 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
 
     init(
         paired: Bool = true,
+        scenarios: Set<MockScenario> = [],
         deviceKeys: any DeviceKeysProviding = MockDeviceKeysProvider(exists: true),
         biometricAuth: any BiometricAuthProviding = MockBiometricProvider(shouldFail: false)
     ) {
+        self.scenarios = scenarios
         self.deviceKeys = deviceKeys
         self.biometricAuth = biometricAuth
+        self.requireOALoginActive = scenarios.contains(.requireOALogin)
+        self.batchRunning = scenarios.contains(.runningBatch)
         self._pairing = paired
             ? Pairing(baseURL: "https://mock-oa.local", deviceId: "dev_mock_ios_1", user: "tester@example.com")
             : nil
@@ -153,7 +245,7 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
         self.batchInfo = BatchInfo(
             batch_id: batchId,
             created_at: 1_764_160_000_000,
-            status: "done",
+            status: scenarios.contains(.runningBatch) ? "running" : "done",
             limit_n: 10,
             model: "claude-sonnet-mock",
             note: nil
@@ -494,7 +586,12 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
                 config_file: "/mock/config.json"
             ),
             system: .init(
-                security: .init(enabled: true, processing_mode: "non_sensitive", trusted_devices_count: 1, public_sources_count: 0),
+                security: .init(
+                    enabled: true,
+                    processing_mode: scenarios.contains(.strictMode) ? "strict" : "non_sensitive",
+                    trusted_devices_count: 1,
+                    public_sources_count: 0
+                ),
                 internal_llm: .init(configured: false, base_url: "", model: ""),
                 audio: .init(enabled: true, inboxes: ["inbox_default"], ffprobe_exists: true),
                 asr: .init(python_configured: false, python_exists: false, models_exists: false),
@@ -527,6 +624,66 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
                 CardMessage(role: "assistant", content: "已提取附件中的时间要求与责任单位。", created_at: 1_764_160_000_000),
             ],
         ]
+
+        // Apply deterministic scenario overrides for R1/Shell and clean M3–M5 hooks
+        if scenarios.contains(.emptyReminders) {
+            self.tasksList = self.tasksList.map { row in
+                guard row.due == "overdue" || row.due == "soon" else { return row }
+                return TaskRow(
+                    task_id: row.task_id,
+                    request_id: row.request_id,
+                    source_title: row.source_title,
+                    item: row.item,
+                    units: row.units,
+                    direction: row.direction,
+                    deadline: row.deadline,
+                    deadline_text: row.deadline_text,
+                    quote: row.quote,
+                    source: row.source,
+                    status: row.status,
+                    progress: row.progress,
+                    created_at: row.created_at,
+                    updated_at: row.updated_at,
+                    due: "later"
+                )
+            }
+            self.assistantRemindersList = []
+        }
+
+        if scenarios.contains(.emptyReview) {
+            self.cardsList = []
+        }
+
+        if scenarios.contains(.emptyTasks) {
+            self.tasksList = []
+        }
+
+        if scenarios.contains(.emptyMaterials) {
+            self.contentsIndex = AssistantDraftIndex(
+                collections: self.contentsIndex.collections,
+                contents: [],
+                drafts: [],
+                releases: []
+            )
+        }
+    }
+
+    private func throwIfNetworkError() throws {
+        if scenarios.contains(.networkError) {
+            throw APIError.network("连接异常：无法连接到工作台")
+        }
+    }
+
+    private func throwIfLoginRequired() throws {
+        if lock.withLock({ requireOALoginActive }) {
+            throw APIError.server(
+                code: "LOGIN_REQUIRED",
+                message: "OA 登录已失效，请重新登录",
+                status: 401,
+                retryable: false,
+                needsUserAction: true
+            )
+        }
     }
 
     var pairing: Pairing? {
@@ -576,19 +733,32 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
     // MARK: - Core / Auth / Status
 
     func me() async throws -> MeInfo {
-        let (p, r) = lock.withLock { (_pairing, computeRemindersLocked()) }
+        try throwIfNetworkError()
+        let (p, r, runningId) = lock.withLock {
+            (_pairing, computeRemindersLocked(), batchRunning ? batchInfo.batch_id : nil)
+        }
         guard let p else { throw APIError.notPaired }
         return MeInfo(
             user: p.user,
             device: .init(device_id: p.deviceId, name: "Mock iPhone", platform: "ios"),
             model: settingsState.llm.model,
-            running_batch: nil,
+            running_batch: runningId,
             reminders: r
         )
     }
 
     func status() async throws -> OAConnectionStatus {
         guard isPaired else { throw APIError.notPaired }
+        try throwIfNetworkError()
+        if lock.withLock({ requireOALoginActive }) {
+            return OAConnectionStatus(
+                overall: "login_required",
+                login: LoginStep(state: "login_required", message: "OA 登录已失效，请重新登录", otp_sent: false),
+                account: nil,
+                recommendations: ["请重新登录 OA"],
+                layers: [.init(name: "OA 会话", ok: false, code: "LOGIN_REQUIRED")]
+            )
+        }
         return OAConnectionStatus(
             overall: "ok",
             login: LoginStep(state: "logged_in", message: "OA 会话正常", otp_sent: false),
@@ -599,11 +769,12 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
     }
 
     func summary() async throws -> SummaryInfo {
-        lock.withLock {
+        try throwIfNetworkError()
+        return lock.withLock {
             SummaryInfo(
                 ready: cardsList.filter { $0.status == "ready" }.count,
                 unknown: cardsList.filter { $0.status == "unknown" }.count,
-                running_batch: nil,
+                running_batch: batchRunning ? batchInfo.batch_id : nil,
                 reminders: computeRemindersLocked(),
                 model: settingsState.llm.model,
                 push: true,
@@ -613,16 +784,19 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
     }
 
     func login(_ step: String, otp: String?) async throws -> LoginResponse {
+        try throwIfNetworkError()
         switch step {
         case "start":
             return LoginResponse(login: LoginStep(state: "otp_required", message: "请发送并输入手机动态密码", otp_sent: false))
         case "sendotp":
             return LoginResponse(login: LoginStep(state: "otp_required", message: "动态密码已发送至手机", otp_sent: true))
         case "otp":
+            lock.withLock { requireOALoginActive = false }
             return LoginResponse(login: LoginStep(state: "logged_in", message: "已登录 OA。", otp_sent: false))
         case "cancel":
             return LoginResponse(login: LoginStep(state: "cancelled", message: "已取消登录", otp_sent: false))
         default:
+            lock.withLock { requireOALoginActive = false }
             return LoginResponse(login: LoginStep(state: "logged_in", message: "已登录 OA。", otp_sent: false))
         }
     }
@@ -640,16 +814,28 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
 
     func reminders() async throws -> Reminders {
         guard isPaired else { throw APIError.notPaired }
+        try throwIfNetworkError()
         return lock.withLock { computeRemindersLocked() }
     }
 
     func assistantReminders() async throws -> AssistantRemindersResponse {
         guard isPaired else { throw APIError.notPaired }
+        try throwIfNetworkError()
         return lock.withLock { AssistantRemindersResponse(reminders: assistantRemindersList) }
     }
 
     func ackAssistantReminder(_ eventId: String) async throws -> OkResult {
         guard isPaired else { throw APIError.notPaired }
+        try throwIfNetworkError()
+        if scenarios.contains(.reminderAckFail) {
+            throw APIError.server(
+                code: "ACK_FAILED",
+                message: "标记提醒失败",
+                status: 500,
+                retryable: true,
+                needsUserAction: false
+            )
+        }
         lock.withLock {
             assistantRemindersList.removeAll { $0.event_id == eventId }
         }
@@ -659,19 +845,57 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
     // MARK: - R2 Review Workbench
 
     func batches() async throws -> BatchList {
-        lock.withLock { BatchList(batches: [batchInfo], running: nil) }
+        try throwIfNetworkError()
+        try throwIfLoginRequired()
+        return lock.withLock {
+            BatchList(batches: [batchInfo], running: batchRunning ? batchInfo.batch_id : nil)
+        }
     }
 
     func batch(_ id: String) async throws -> BatchDetail {
-        lock.withLock { BatchDetail(batch: batchInfo, cards: cardsList) }
+        try throwIfNetworkError()
+        try throwIfLoginRequired()
+        return lock.withLock { BatchDetail(batch: batchInfo, cards: cardsList) }
     }
 
     func startBatch(limit: Int, skip: [String]) async throws -> BatchStarted {
-        BatchStarted(batch_id: batchInfo.batch_id)
+        try throwIfNetworkError()
+        try throwIfLoginRequired()
+        if lock.withLock({ batchRunning }) {
+            throw APIError.server(
+                code: "LOCK_BUSY",
+                message: "当前已有批阅任务正在进行，请稍候",
+                status: 409,
+                retryable: true,
+                needsUserAction: false
+            )
+        }
+        guard (1...30).contains(limit) else {
+            throw APIError.server(
+                code: "INVALID_LIMIT",
+                message: "件数需在 1~30 之间",
+                status: 400,
+                retryable: false,
+                needsUserAction: true
+            )
+        }
+        return BatchStarted(batch_id: batchInfo.batch_id)
     }
 
     func cancelBatch(_ batchId: String) async throws -> OkResult {
-        OkResult(ok: true)
+        try throwIfNetworkError()
+        lock.withLock {
+            batchRunning = false
+            batchInfo = BatchInfo(
+                batch_id: batchInfo.batch_id,
+                created_at: batchInfo.created_at,
+                status: "cancelled",
+                limit_n: batchInfo.limit_n,
+                model: batchInfo.model,
+                note: batchInfo.note
+            )
+        }
+        return OkResult(ok: true)
     }
 
     func retry(_ batchId: String) async throws -> RetryCount {
@@ -828,7 +1052,9 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
     }
 
     func recheck(_ cardId: String) async throws -> CardRow {
-        try lock.withLock {
+        try throwIfNetworkError()
+        try throwIfLoginRequired()
+        return try lock.withLock {
             guard let row = cardsList.first(where: { $0.card_id == cardId }) else {
                 throw APIError.server(code: "NOT_FOUND", message: "卡片不存在", status: 404)
             }
@@ -902,7 +1128,8 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
     // MARK: - R3 Materials, Audio, Releases & Knowledge Base
 
     func assistantContents() async throws -> AssistantDraftIndex {
-        lock.withLock { contentsIndex }
+        try throwIfNetworkError()
+        return lock.withLock { contentsIndex }
     }
 
     func assistantVersion(_ versionId: String) async throws -> AssistantVersion {
@@ -1044,7 +1271,8 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
     }
 
     func assistantVolumes() async throws -> CloudVolumesResponse {
-        lock.withLock {
+        try throwIfNetworkError()
+        return lock.withLock {
             CloudVolumesResponse(
                 collections: ["政策与办事依据", "OA 公文与办理记录", "会议与录音记录"],
                 volumes: volumesList
@@ -1053,7 +1281,8 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
     }
 
     func kbList(status: String, domain: String?) async throws -> KbListResponse {
-        lock.withLock {
+        try throwIfNetworkError()
+        return lock.withLock {
             let filtered = kbDocs.filter { doc in
                 (status == "all" || doc.status == status) && (domain == nil || doc.domains.contains(domain!))
             }
@@ -1062,7 +1291,8 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
     }
 
     func kbSearch(query: String, includeInactive: Bool) async throws -> KbSearchResponse {
-        lock.withLock {
+        try throwIfNetworkError()
+        return lock.withLock {
             let results = kbDocs
                 .filter { includeInactive || $0.status == "active" }
                 .filter { query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) }
@@ -1159,7 +1389,9 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
     }
 
     func tasks(status: String, direction: String?, unit: String?) async throws -> TaskList {
-        lock.withLock {
+        try throwIfNetworkError()
+        try throwIfLoginRequired()
+        return lock.withLock {
             let filtered = tasksList.filter { row in
                 let statusMatch: Bool
                 switch status {
@@ -1171,7 +1403,11 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
                 let unitMatch = unit == nil || unit!.isEmpty || row.units.contains(unit!)
                 return statusMatch && dirMatch && unitMatch
             }
-            return TaskList(source: "local", tasks: filtered, units: ["住建科", "城管办", "公用事业科", "物业科", "应急办"])
+            return TaskList(
+                source: scenarios.contains(.googleTasksSource) ? "google_tasks" : "local",
+                tasks: filtered,
+                units: ["住建科", "城管办", "公用事业科", "物业科", "应急办"]
+            )
         }
     }
 
@@ -1243,7 +1479,8 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
     }
 
     func weekly(week: String?) async throws -> WeeklyData {
-        WeeklyData(
+        try throwIfNetworkError()
+        return WeeklyData(
             week: week ?? "2026-11-23",
             range: .init(from: "2026-11-23", to: "2026-11-29"),
             reviewed: 8,
@@ -1253,7 +1490,9 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
             closed_tasks: [.init(task_id: "task_done_1", item: "完成主城区隐患井盖更换")],
             progress: [],
             due_this_week: [],
-            overdue: [.init(task_id: "task_overdue_1", item: "报送安置房验收问题整改清单", units: ["住建科"], deadline: "2026-11-24")],
+            overdue: scenarios.contains(.weeklyZeroOverdue)
+                ? []
+                : [.init(task_id: "task_overdue_1", item: "报送安置房验收问题整改清单", units: ["住建科"], deadline: "2026-11-24")],
             hot_entities: [.init(name: "住建科", count: 4)],
             meetings: [.init(title: "冬季安全工作部署会", date: "2026-11-27", place: "302室")],
             summary: "本周累计批阅 8 件公文，重点推进燃气与供暖安全专项工作。"
@@ -1269,7 +1508,11 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
     }
 
     func usage(days: Int) async throws -> UsageStatsResponse {
-        UsageStatsResponse(
+        try throwIfNetworkError()
+        if scenarios.contains(.zeroUsage) {
+            return UsageStatsResponse(days: days, docs: 0, models: [], top: [])
+        }
+        return UsageStatsResponse(
             days: days,
             docs: 12,
             models: [
@@ -1286,15 +1529,30 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
     }
 
     func summarizeStyle() async throws -> StyleSummaryResult {
-        StyleSummaryResult(rules: ["批示简洁明确，落实责任单位与时限"], edits: 15, changed: 3)
+        try throwIfNetworkError()
+        if scenarios.contains(.fewStyleEdits) {
+            throw APIError.server(code: "TOO_FEW_EDITS", message: "可学习的修改记录太少", status: 400)
+        }
+        return StyleSummaryResult(rules: ["批示简洁明确，落实责任单位与时限"], edits: 15, changed: 3)
     }
 
     func settings() async throws -> SettingsViewResponse {
-        lock.withLock { settingsState }
+        try throwIfNetworkError()
+        return lock.withLock { settingsState }
     }
 
     func updateSettings(_ patch: SettingsPatch) async throws -> SettingsViewResponse {
-        lock.withLock {
+        try throwIfNetworkError()
+        if lock.withLock({ batchRunning }) {
+            throw APIError.server(
+                code: "LOCK_BUSY",
+                message: "批阅进行中，不能修改模型设置",
+                status: 409,
+                retryable: false,
+                needsUserAction: false
+            )
+        }
+        return lock.withLock {
             if let model = patch.llm?.model { settingsState.llm.model = model }
             if let role = patch.context?.role { settingsState.context.role = role }
             if let units = patch.context?.supervised_units { settingsState.context.supervised_units = units }
