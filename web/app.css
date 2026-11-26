@@ -145,3 +145,41 @@ h4 { margin: 10px 0 4px; font: 700 14px var(--title-font); color: var(--head); }
 .qr { margin: 8px 0; padding: 10px; background: #fff; border: 1px solid var(--line); border-radius: 4px; display: inline-block; }
 .qr img { width: 240px; height: 240px; display: block; }
 .device { padding: 4px 0; border-bottom: 1px dashed var(--line); }
+/* 工作助理：独立页签、分组操作与响应式表单 */
+body:not(.v-assistant) .view-assistant { display: none !important; }
+.assistant-panel { margin: 16px auto; padding: 0 16px; width: 100%; max-width: 1200px; }
+.assistant-panel h2 { margin: 0; font: 700 21px var(--title-font); color: var(--head); }
+.assistant-intro { margin: 4px 0 16px; }
+.assistant-status:empty { display: none; }
+.assistant-status { padding: 10px 14px; background: var(--chip); border-left: 3px solid var(--gold); overflow-wrap: anywhere; }
+.assistant-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
+.assistant-section { min-width: 0; padding: 18px; background: var(--card); border: 1px solid var(--line); border-radius: 6px; }
+.assistant-section h3 { margin: 0 0 6px; font: 700 17px var(--title-font); color: var(--head); }
+.assistant-section > p { margin: 0 0 14px; }
+.assistant-section:first-child { grid-column: 1 / -1; }
+.assistant-wide { grid-column: 1 / -1; grid-row: 2; }
+.assistant-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.assistant-actions input { flex: 1 1 200px; min-width: 0; }
+.assistant-panel button { margin: 4px 6px 4px 0; max-width: 100%; white-space: normal; }
+.assistant-actions button { margin: 0; }
+.assistant-results { margin-top: 12px; }
+.assistant-panel details { padding: 12px; margin: 10px 0; border: 1px solid var(--line); border-radius: 4px; min-width: 0; }
+.assistant-panel summary { cursor: pointer; font-weight: 600; overflow-wrap: anywhere; }
+.assistant-panel textarea { min-height: 120px; font: inherit; }
+.assistant-panel pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 28rem; overflow: auto; background: var(--chip); padding: 12px; font: inherit; }
+.assistant-panel fieldset { margin: 12px 0; padding: 12px; border: 1px solid var(--line); min-width: 0; }
+.assistant-panel label { display: block; margin: 10px 0; overflow-wrap: anywhere; }
+.assistant-panel .assistant-field > input, .assistant-panel .assistant-field > textarea { display: block; width: 100%; margin-top: 5px; }
+.assistant-panel input[type="checkbox"] { width: auto; margin-right: 6px; }
+.assistant-panel select { max-width: 100%; }
+@media (max-width: 650px) {
+  .tabs { overflow-x: auto; }
+  .tab { flex-shrink: 0; padding: 6px 12px; }
+  .assistant-grid { grid-template-columns: minmax(0, 1fr); }
+  .assistant-wide { grid-column: auto; grid-row: auto; }
+  .assistant-section { padding: 14px; }
+  .assistant-actions { align-items: stretch; flex-direction: column; }
+  .assistant-actions input { flex-basis: auto; width: 100%; }
+}
+.card .assistant-field { display: block; margin: 6px 0; }
+.card .assistant-field > input, .card .assistant-field > textarea { display: block; width: 100%; }

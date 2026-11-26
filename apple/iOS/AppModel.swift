@@ -11,6 +11,7 @@ final class AppModel: ObservableObject {
     @Published var running: String?
     @Published var currentBatch: BatchDetail?
     @Published var tasks: [TaskRow] = []
+    @Published var units: [String] = []
     @Published var error: String?
     @Published var toast: String?
     @Published var showLogin = false
@@ -45,7 +46,19 @@ final class AppModel: ObservableObject {
 
     func loadBatch(_ id: String) async { await run { self.currentBatch = try await self.api.batch(id) } }
 
-    func loadTasks(_ status: String = "open") async { await run { self.tasks = try await self.api.tasks(status: status).tasks } }
+    func loadTasks(_ status: String = "open") async {
+        await run {
+            let r = try await self.api.tasks(status: status)
+            self.tasks = r.tasks
+            self.units = r.units
+        }
+    }
+
+    /// 分管单位列表（归档编辑时快速选择责任单位用），未取到时顺带拉一次督办台账
+    func ensureUnits() async {
+        guard units.isEmpty, let r = try? await api.tasks(status: "open") else { return }
+        units = r.units
+    }
 
     /// 统一处理错误：登录失效时弹出登录面板
     func run(_ f: @escaping () async throws -> Void) async {

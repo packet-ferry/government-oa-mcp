@@ -1,3 +1,5 @@
+import type { TaskRow } from "./store.js";
+import { shanghaiTime } from "../reminders/service.js";
 // 周报与日历：数据由代码统计（不经模型），模型只写一段综述；日历导出 iCalendar（.ics）。
 import type { App } from "../app.js";
 import { OaError } from "../core/errors.js";
@@ -19,20 +21,20 @@ export interface WeeklyData {
 }
 
 const pad = (n: number) => String(n).padStart(2, "0");
-const iso = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const iso = (d: Date) => shanghaiTime(d).day;
 
 /** 给定任意日期，返回该周周一（YYYY-MM-DD） */
 export function weekStart(date?: string): string {
-  const d = date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? new Date(`${date}T00:00:00`) : new Date();
+  const d = new Date(`${date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : iso(new Date())}T00:00:00Z`);
   if (Number.isNaN(d.getTime())) throw new OaError("INVALID_ARGUMENT", "日期格式应为 YYYY-MM-DD");
-  d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+  d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
   return iso(d);
 }
 
-export function weeklyData(app: App, week: string): WeeklyData {
-  const from = new Date(`${week}T00:00:00`);
+export function weeklyData(app: App, week: string, all: TaskRow[] = app.memory.listTasks({ status: "all" })): WeeklyData {
+  const from = new Date(`${week}T00:00:00+08:00`);
   const to = new Date(from);
-  to.setDate(to.getDate() + 7);
+  to.setUTCDate(to.getUTCDate() + 7);
   const t0 = from.getTime();
   const t1 = to.getTime();
   const last = new Date(t1 - 86_400_000);
@@ -40,7 +42,6 @@ export function weeklyData(app: App, week: string): WeeklyData {
   const reviewed = (db.prepare("SELECT COUNT(*) AS n FROM web_cards WHERE card_json IS NOT NULL AND updated_at >= ? AND updated_at < ?").get(t0, t1) as { n: number }).n;
   const submitted = db.prepare("SELECT request_id, title, final_opinion AS opinion FROM web_cards WHERE status = 'submitted' AND updated_at >= ? AND updated_at < ? ORDER BY updated_at").all(t0, t1) as WeeklyData["submitted"];
   const new_policies = db.prepare("SELECT doc_id, title, doc_no FROM kb_docs WHERE created_at >= ? AND created_at < ? ORDER BY created_at").all(t0, t1) as WeeklyData["new_policies"];
-  const all = app.memory.listTasks({ status: "all" });
   const new_tasks = all.filter((t) => t.created_at >= t0 && t.created_at < t1).map((t) => ({ task_id: t.task_id, item: t.item, units: t.units, deadline: t.deadline, direction: t.direction }));
   const progress = all.flatMap((t) => t.progress.filter((p) => p.at >= t0 && p.at < t1).map((p) => ({ task_id: t.task_id, item: t.item, text: p.text })));
   const closed_tasks = all.filter((t) => (t.status === "done" || t.status === "cancelled") && t.updated_at >= t0 && t.updated_at < t1).map((t) => ({ task_id: t.task_id, item: t.item }));
@@ -51,6 +52,7 @@ export function weeklyData(app: App, week: string): WeeklyData {
     .prepare("SELECT e.name AS name, COUNT(*) AS count FROM entity_links l JOIN entities e ON e.entity_id = l.entity_id WHERE l.created_at >= ? AND l.created_at < ? GROUP BY e.entity_id ORDER BY count DESC LIMIT 8")
     .all(t0, t1) as WeeklyData["hot_entities"];
   const meetings = db.prepare("SELECT source_title AS title, date, place FROM meetings WHERE date >= ? AND date <= ? ORDER BY date").all(week, iso(last)) as WeeklyData["meetings"];
+  for(const m of db.prepare("SELECT title,start_at FROM calendar_events WHERE status='confirmed' AND date(start_at,'+8 hours') BETWEEN ? AND ? ORDER BY start_at").all(week,iso(last))) meetings.push({title:String(m.title),date:String(m.start_at).slice(0,10),place:null});
   const s = db.prepare("SELECT summary FROM weekly_reports WHERE week = ?").get(week) as { summary: string } | undefined;
   return { week, range: { from: week, to: iso(last) }, reviewed, submitted, new_policies, new_tasks, closed_tasks, progress, due_this_week, overdue, hot_entities, meetings, summary: s?.summary ?? null };
 }
@@ -135,15 +137,27 @@ function vevent(uid: string, date: string, summary: string, description: string,
 }
 
 /** 未办结督办事项的截止日与会议；都在前一天 9:00 提醒（全天事件相对当天 0 点） */
-export function calendarIcs(app: App): string {
+export function calendarIcs(app: App, open: TaskRow[] = app.memory.listTasks({ status: "open" })): string {
   const lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//government-oa//workbench//CN", "CALSCALE:GREGORIAN", "METHOD:PUBLISH", "X-WR-CALNAME:公文督办与会议", "X-WR-TIMEZONE:Asia/Shanghai", "REFRESH-INTERVAL;VALUE=DURATION:PT1H", "X-PUBLISHED-TTL:PT1H"];
-  for (const t of app.memory.listTasks({ status: "open" })) {
+  for (const t of open) {
+    if(app.config.security.enabled && !app.store.db.prepare("SELECT 1 FROM tasks t JOIN content_sources s USING(source_id) WHERE t.task_id=? AND s.data_class='public'").get(t.task_id)) continue;
     if (!t.deadline) continue;
     lines.push(...vevent(`task-${t.task_id}`, t.deadline, `【督办截止】${t.item}`, `责任单位：${t.units.join("、") || "—"}\n${t.direction === "up" ? "向上报送" : "交办分管单位"}\n来源：${t.source_title}（${t.request_id}）${t.quote ? `\n依据：${t.quote}` : ""}`, "-PT15H"));
   }
   for (const m of app.memory.listMeetings() as { request_id: string; source_title: string; date: string | null; time_text: string | null; place: string | null; requirements: string | null }[]) {
+    if(app.config.security.enabled && !app.store.db.prepare("SELECT 1 FROM content_sources WHERE kind='oa' AND external_id=? AND data_class='public'").get(m.request_id)) continue;
     if (!m.date) continue;
     lines.push(...vevent(`meeting-${m.request_id}`, m.date, `【会议】${m.source_title}`, [m.time_text && `时间：${m.time_text}`, m.place && `地点：${m.place}`, m.requirements && `要求：${m.requirements}`, `来源：${m.request_id}`].filter(Boolean).join("\n"), "-PT15H"));
+  }
+  const newMeetings=app.store.db.prepare("SELECT e.*,s.data_class FROM calendar_events e JOIN content_sources s USING(source_id) WHERE e.status='confirmed'").all();
+  for(const m of newMeetings) {
+    if(app.config.security.enabled && m.data_class !== "public") continue;
+    const start=String(m.start_at ?? "");if(!start)continue;
+    if(m.all_day) lines.push(...vevent(`event-${m.event_id}`,start.slice(0,10),String(m.title),"", "-PT15H"));
+    else { const stamp=(s:string)=>new Date(s).toISOString().replace(/[-:]/g,"").replace(/\.\d+Z$/,"Z");
+      if(!Number.isFinite(Date.parse(start)))continue;
+      lines.push("BEGIN:VEVENT",`UID:event-${m.event_id}@government-oa`,`DTSTAMP:${stamp(new Date().toISOString())}`,`DTSTART:${stamp(start)}`,...(m.end_at?[`DTEND:${stamp(String(m.end_at))}`]:[]),`SUMMARY:${esc(String(m.title))}`,"BEGIN:VALARM","ACTION:DISPLAY",`DESCRIPTION:${esc(String(m.title))}`,"TRIGGER:-PT30M","END:VALARM","END:VEVENT");
+    }
   }
   lines.push("END:VCALENDAR");
   return lines.map(fold).join("\r\n") + "\r\n";

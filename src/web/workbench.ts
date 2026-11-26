@@ -1,3 +1,4 @@
+import { forContent } from "../agent/router.js";
 // 批阅工作台：批次编排（逐件串行调用批阅智能体）、卡片存取、追问、批准提交。事件经 EventEmitter 推给 SSE。
 // 批准只来自已认证用户的网页操作；智能体没有任何批准通道。
 import { EventEmitter } from "node:events";
@@ -101,9 +102,10 @@ export class Workbench {
   private reviewer(): Reviewer {
     if (!this.reviewerInstance) {
       if (this.llmFactory) this.reviewerInstance = new LlmReviewer(this.app, this.llmFactory(), () => this.opts());
+      else if (this.app.config.security.enabled) this.reviewerInstance = new LlmReviewer(this.app, forContent(this.app.config, "unknown"), () => this.opts());
       else if (this.app.config.llm.provider === "claude-code") this.reviewerInstance = new ClaudeCodeReviewer(this.app);
       else if (this.app.config.llm.provider === "antigravity") this.reviewerInstance = new AntigravityReviewer(this.app);
-      else this.reviewerInstance = new LlmReviewer(this.app, createLlm(this.app.config.llm), () => this.opts());
+      else this.reviewerInstance = new LlmReviewer(this.app, forContent(this.app.config, "unknown"), () => this.opts());
     }
     return this.reviewerInstance;
   }
@@ -286,7 +288,7 @@ export class Workbench {
       await this.closePagesOf(all);
       setBatch(signal.aborted ? "cancelled" : "done");
     } catch (e) {
-      log.error("batch failed", { batch_id: batchId, error: e instanceof Error ? e.message : String(e) });
+      log.error("batch failed", { batch_id: batchId, error: this.app.config.security.enabled ? "INTERNAL" : e instanceof Error ? e.message : String(e) });
       if (e instanceof OaError && e.code === "LOGIN_REQUIRED") this.emit({ type: "login_required", message: LOGIN_MSG });
       setBatch("failed", e instanceof Error ? e.message.slice(0, 200) : String(e));
     }
@@ -314,7 +316,7 @@ export class Workbench {
         await this.closePagesOf(cards);
         if (abort.signal.aborted) status = "cancelled";
       } catch (e) {
-        log.error("batch retry failed", { batch_id: batchId, error: e instanceof Error ? e.message : String(e) });
+        log.error("batch retry failed", { batch_id: batchId, error: this.app.config.security.enabled ? "INTERNAL" : e instanceof Error ? e.message : String(e) });
         status = "failed";
       }
       db.prepare("UPDATE web_batches SET status = ? WHERE batch_id = ?").run(status, batchId);
@@ -506,7 +508,7 @@ export class Workbench {
       const out = await r.runScoped({ OA_MCP_KB_SCOPE: "1" }, [], sample, `${system}\n按要求的 JSON 结构输出。`, schema);
       rules = ((out.structured_output ?? {}) as { rules?: unknown }).rules;
     } else {
-      const llm = this.llmFactory ? this.llmFactory() : createLlm(this.app.config.llm);
+      const llm = this.llmFactory ? this.llmFactory() : forContent(this.app.config, "unknown");
       const res = await llm.chat({ system: `${system}\n调用 propose_rules 给出结果。`, messages: [{ role: "user", content: sample }], tools: [{ name: "propose_rules", description: "给出总结的规则", parameters: schema }] });
       rules = res.toolCalls.find((c) => c.name === "propose_rules")?.arguments["rules"];
     }
@@ -533,7 +535,7 @@ export class Workbench {
       this.app.memory.commit({ card_id: c.card_id, request_id: c.request_id, title: c.title }, c.archive, user);
       this.setCard(cardId, { archive_status: "committed" });
     } catch (e) {
-      log.error("memory commit failed", { card_id: cardId, error: e instanceof Error ? e.message : String(e) });
+      log.error("memory commit failed", { card_id: cardId, error: this.app.config.security.enabled ? "INTERNAL" : e instanceof Error ? e.message : String(e) });
       this.setCard(cardId, { error: `入库失败：${e instanceof Error ? e.message : String(e)}` });
     }
     return this.card(cardId);
@@ -546,13 +548,14 @@ export class Workbench {
     this.app.store.audit("kb_ask", { user, chars: q.length });
     const r = this.reviewer();
     if (r instanceof ClaudeCodeReviewer) return askKnowledgeClaudeCode(this.app, r, q);
-    const llm = this.llmFactory ? this.llmFactory() : createLlm(this.app.config.llm);
+    const llm = this.llmFactory ? this.llmFactory() : forContent(this.app.config, "unknown");
     return askKnowledgeLlm(this.app, llm, q, this.app.config.llm.max_steps);
   }
 
   /** 周报综述：数据由代码统计，模型只写 3~5 句综述（不读公文正文）。 */
   async weeklySummary(week: string, user: string): Promise<WeeklyData> {
-    const d = weeklyData(this.app, week);
+    const tasks = await this.app.googleTasks.tasks({ status: "all" });
+    const d = weeklyData(this.app, week, tasks);
     const ctx = this.app.processingContext();
     const system = `你是${ctx.role}的秘书。根据给出的本周统计，写一段 3~5 句的工作周报综述：先总体情况，再点出逾期和本周到期的重点事项（写明责任单位），最后一句提示下周需要关注的事。只依据材料，不编造；不用列表，不加标题。`;
     const facts = weeklyFacts(d);
@@ -562,14 +565,14 @@ export class Workbench {
       const out = await r.runScoped({ OA_MCP_KB_SCOPE: "1" }, [], facts, `${system}\n按要求的 JSON 结构输出。`, { type: "object", properties: { summary: { type: "string" } }, required: ["summary"] });
       text = String(((out.structured_output ?? {}) as { summary?: unknown }).summary ?? "");
     } else {
-      const llm = this.llmFactory ? this.llmFactory() : createLlm(this.app.config.llm);
+      const llm = this.llmFactory ? this.llmFactory() : forContent(this.app.config, "unknown");
       text = (await llm.chat({ system, messages: [{ role: "user", content: facts }], tools: [] })).text;
     }
     text = text.trim().slice(0, 1500);
     if (!text) throw new OaError("INTERNAL", "模型没有给出综述");
     this.app.store.db.prepare("INSERT INTO weekly_reports(week, summary, created_by, created_at) VALUES (?, ?, ?, ?) ON CONFLICT(week) DO UPDATE SET summary = excluded.summary, created_by = excluded.created_by, created_at = excluded.created_at").run(week, text, user, Date.now());
     this.app.store.audit("weekly_summary", { user, week });
-    return weeklyData(this.app, week);
+    return weeklyData(this.app, week, tasks);
   }
 
   /** 用量统计：按模型汇总最近 days 天每件公文的 token 用量（批阅成功与失败都计入），列出最耗用的件。 */

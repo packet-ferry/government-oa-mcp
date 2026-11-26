@@ -6,7 +6,7 @@ import path from "node:path";
 import type { App } from "../app.js";
 import { OaError } from "../core/errors.js";
 import { log } from "../core/log.js";
-import type { Archive } from "../agent/reviewer.js";
+import type { Archive } from "./archive-types.js";
 
 export type DocStatus = "active" | "expired" | "superseded" | "repealed";
 export type TaskStatus = "open" | "doing" | "done" | "cancelled";
@@ -51,8 +51,9 @@ export interface TaskRow {
 const CHUNK = 600;
 
 export function today(): string {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  const p = new Intl.DateTimeFormat("en-CA", {timeZone:"Asia/Shanghai",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(new Date());
+  const get=(k:string)=>p.find(x=>x.type===k)!.value;
+  return `${get("year")}-${get("month")}-${get("day")}`;
 }
 
 function addDays(iso: string, n: number): string {
@@ -350,6 +351,7 @@ export class Memory {
   /** 提交成功后入库（幂等：按 request_id 覆盖文件与会议；事项按序号插入一次，已有进展不覆盖）。 */
   commit(card: { card_id: string; request_id: string; title: string }, a: Archive, user: string): { doc_id: string | null; tasks: number } {
     const now = Date.now();
+    const source = this.app.content.upsertSource({kind:"oa",namespace:this.app.config.oa.base_url,external_id:card.request_id,title:card.title,data_class:"unknown"});
     let docId: string | null = null;
     this.app.store.tx(() => {
       if (a.handling.includes("policy")) {
@@ -400,6 +402,12 @@ export class Memory {
         const id = (this.db.prepare("SELECT entity_id FROM entities WHERE name = ?").get(e.name.trim()) as { entity_id: number }).entity_id;
         this.db.prepare("INSERT OR IGNORE INTO entity_links(entity_id, request_id, title, created_at) VALUES (?, ?, ?, ?)").run(id, card.request_id, card.title, now);
       }
+      for(const m of a.meetings ?? []) {
+        if(!m.date || !m.quote) continue;
+        const key = `${source.source_id}:${m.date}:${m.time_text ?? ""}:${m.place ?? ""}`;
+        this.db.prepare("INSERT OR IGNORE INTO calendar_events(event_id,source_id,title,start_at,evidence_json) VALUES(?,?,?,?,?)").run(key,source.source_id,card.title,m.date,JSON.stringify({quote:m.quote,source:m.source}));
+      }
+      for(const table of ["tasks","kb_docs","web_cards","entity_links"]) this.db.prepare(`UPDATE ${table} SET source_id=? WHERE request_id=? AND source_id IS NULL`).run(source.source_id,card.request_id);
       if (a.handling.includes("meeting") && a.meeting) {
         const m = a.meeting;
         this.db
@@ -417,21 +425,24 @@ export class Memory {
     const d = this.doc(docId);
     try {
       const doc = await this.app.readDocument({ request_id: d.request_id, form_text_chars: 3000 });
+      let partial = false;
       const pieces: { source: string; location: string; text: string }[] = [];
       if (doc.form_text) for (const c of chunkText(doc.form_text)) pieces.push({ source: "表单", location: "表单", text: c });
-      for (const att of doc.attachments.filter((x) => x.downloadable).slice(0, 8)) {
+      for (const att of doc.attachments.filter((x) => x.downloadable)) {
         try {
           const u = await this.app.attachmentUnits(d.request_id, att.attachment_id);
+          if(u.completeness !== "complete") partial=true;
           for (const unit of u.units) for (const c of chunkText(unit.text)) pieces.push({ source: u.name, location: unit.page ? `p${unit.page}` : unit.id, text: c });
         } catch (e) {
+          partial=true;
           log.warn("kb attachment text failed", { doc_id: docId, attachment: att.name, error: e instanceof Error ? e.message : String(e) });
         }
       }
       this.app.store.tx(() => {
         this.db.prepare("DELETE FROM kb_chunks WHERE doc_id = ?").run(docId);
         const ins = this.db.prepare("INSERT INTO kb_chunks(doc_id, source, location, text) VALUES (?, ?, ?, ?)");
-        for (const p of pieces.slice(0, 2000)) ins.run(docId, p.source, p.location, p.text);
-        this.db.prepare("UPDATE kb_docs SET text_status = ?, updated_at = ? WHERE doc_id = ?").run(pieces.length ? "ready" : "empty", Date.now(), docId);
+        for (const p of pieces) ins.run(docId, p.source, p.location, p.text);
+        this.db.prepare("UPDATE kb_docs SET text_status = ?, updated_at = ? WHERE doc_id = ?").run(partial ? "partial" : pieces.length ? "ready" : "empty", Date.now(), docId);
       });
     } catch (e) {
       this.db.prepare("UPDATE kb_docs SET text_status = 'failed', updated_at = ? WHERE doc_id = ?").run(Date.now(), docId);

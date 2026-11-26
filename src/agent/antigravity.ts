@@ -67,6 +67,7 @@ export class AntigravityReviewer extends ClaudeCodeReviewer {
   }
 
   override async runScoped(scopeEnv: Record<string, string>, allowed: string[], prompt: string, system: string, schema: object, signal?: AbortSignal): Promise<CliResult> {
+    if(this.app.config.security.enabled) throw new OaError("POLICY_DENIED", "内部上下文禁止启动 Antigravity 云端批阅");
     const ag = this.app.config.llm.antigravity;
     const id = randomUUID();
     const work = path.join(this.tmpDir(), `agy-${id}`);
@@ -95,10 +96,15 @@ export class AntigravityReviewer extends ClaudeCodeReviewer {
     writeFileSync(path.join(plugin, "rules", "AGENTS.md"), `${system}\n\n- 只能使用 ${AGY_SERVER_NAME} 提供的工具；不要运行命令、读写文件或打开浏览器（这些操作会被拒绝）。\n`);
     // 日志会记录模型回复（含公文内容），放进临时目录随之删除
     const args = ["-p", prompt, "--log-file", path.join(work, "agy.log"), "--output-format", "json", "--json-schema", JSON.stringify(schema), "--sandbox", "--dangerously-skip-permissions", "--print-timeout", `${Math.round(ag.timeout_ms / 1000)}s`, ...(ag.model ? ["--model", ag.model] : [])];
+    // The workbench proxy can return a different model catalog than the direct CLI connection.
+    const cliEnv = { ...process.env };
+    for (const key of Object.keys(cliEnv)) {
+      if (/^(https?|all)_proxy$/i.test(key)) delete cliEnv[key];
+    }
     let conversationId: string | undefined;
     try {
       const r = await new Promise<AgyResult>((resolve, reject) => {
-        const child = spawn(ag.cli_path, args, { cwd: work, env: { ...process.env }, stdio: ["ignore", "pipe", "pipe"] });
+        const child = spawn(ag.cli_path, args, { cwd: work, env: cliEnv, stdio: ["ignore", "pipe", "pipe"] });
         let out = "";
         let err = "";
         child.stdout.on("data", (d: Buffer) => {

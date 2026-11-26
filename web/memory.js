@@ -525,7 +525,31 @@
   }
 
   // ---------- 督办 ----------
+  async function googleTasksSetup(start = false) {
+    const button = $("#tasks-google-connect");
+    const link = $("#tasks-google-authorize");
+    const status = $("#tasks-google-status");
+    button.disabled = true;
+    try {
+      const result = await OA.api("/api/tasks/google/setup", start ? { body: {} } : undefined);
+      link.hidden = !result.url;
+      if (result.url) link.href = result.url;
+      else link.removeAttribute("href");
+      button.textContent = result.pending || result.url ? "刷新授权状态" : "连接 Google Tasks";
+      button.dataset.pending = String(Boolean(result.pending || result.url));
+      status.textContent = result.url ? "请在运行工作台的 Mac 上打开授权页面，完成后刷新授权状态。"
+        : result.active ? "已连接 Google Tasks · 政务督办"
+        : result.authorized ? "Google Tasks 已授权，等待迁移。"
+        : "Google Tasks 尚未授权。";
+    } catch (err) {
+      status.textContent = err.message;
+    } finally {
+      button.disabled = false;
+    }
+  }
+
   async function loadTasks() {
+    void googleTasksSetup();
     const qs = new URLSearchParams({ status: $("#t-status").value });
     if ($("#t-dir").value) qs.set("direction", $("#t-dir").value);
     if ($("#t-unit").value) qs.set("unit", $("#t-unit").value);
@@ -535,7 +559,7 @@
         units = r.units;
         for (const u of units) $("#t-unit").appendChild(el("option", { value: u, text: u }));
       }
-      renderTasks(r.tasks);
+      renderTasks(r.tasks, r.source === "google");
       const m = await OA.api("/api/meetings");
       const ml = $("#meeting-list");
       ml.textContent = "";
@@ -546,7 +570,7 @@
     }
   }
 
-  function renderTasks(tasks) {
+  function renderTasks(tasks, google) {
     const box = $("#task-list");
     box.textContent = "";
     if (!tasks.length) box.appendChild(el("p", { class: "muted", text: "没有符合条件的事项。" }));
@@ -558,11 +582,11 @@
       const list = tasks.filter((t) => t.direction === dir);
       if (!list.length) continue;
       box.appendChild(el("h3", { text: `${label}（${list.length}）` }));
-      for (const t of list) box.appendChild(taskCard(t));
+      for (const t of list) box.appendChild(taskCard(t, google));
     }
   }
 
-  function taskCard(t) {
+  function taskCard(t, google) {
     const dueText = { overdue: "已逾期", soon: "即将到期", later: "", none: "无明确期限", closed: "" }[t.due];
     const card = el(
       "div",
@@ -576,8 +600,9 @@
       for (const p of t.progress) ul.appendChild(el("li", { text: `${new Date(p.at).toLocaleString("zh-CN")} ${p.text}` }));
       card.appendChild(ul);
     }
+    if (google && !t.task_id.startsWith("gt_")) return card;
     const note = el("input", { class: "grow", placeholder: "记录进展，如：已督促房管所，周五前报送" });
-    const st = el("select", {}, ...Object.entries(TST).map(([k, v]) => el("option", { value: k, text: v })));
+    const st = el("select", {}, ...Object.entries(TST).filter(([k]) => !google || k === "open" || k === "done").map(([k, v]) => el("option", { value: k, text: v })));
     st.value = t.status;
     const dl = el("input", { type: "date", value: t.deadline || "" });
     const save = el("button", { type: "button", class: "ghost", text: "保存" });
@@ -690,6 +715,8 @@
 
   document.addEventListener("DOMContentLoaded", () => {
     document.querySelectorAll(".tab").forEach((b) => b.addEventListener("click", () => show(b.dataset.view)));
+    $("#tasks-refresh").addEventListener("click", loadTasks);
+    $("#tasks-google-connect").addEventListener("click", () => googleTasksSetup($("#tasks-google-connect").dataset.pending !== "true"));
     $("#reminder-bar").addEventListener("click", () => show("tasks"));
     for (const id of ["#t-status", "#t-dir", "#t-unit"]) $(id).addEventListener("change", loadTasks);
     $("#kb-search-form").addEventListener("submit", (e) => {

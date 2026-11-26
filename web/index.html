@@ -20,6 +20,7 @@
   <button type="button" class="tab" data-view="tasks">督办<span id="tab-tasks-badge" class="tab-badge hidden"></span></button>
   <button type="button" class="tab" data-view="kb">知识库</button>
   <button type="button" class="tab" data-view="weekly">周报</button>
+  <button type="button" class="tab" data-view="assistant">工作助理</button>
 </nav>
 <section id="reminder-bar" class="reminder hidden"></section>
 <section id="status-bar" class="status hidden"></section>
@@ -146,6 +147,12 @@
     <button type="button" id="cal-copy" class="ghost">复制订阅地址</button>
     <span id="cal-msg" class="muted"></span>
   </div>
+  <div class="row wrap small">
+    <button type="button" id="tasks-refresh" class="ghost">刷新督办</button>
+    <button type="button" id="tasks-google-connect" class="ghost">连接 Google Tasks</button>
+    <a id="tasks-google-authorize" target="_blank" rel="noopener noreferrer" hidden>打开 Google 授权页面</a>
+    <span id="tasks-google-status" class="muted" role="status"></span>
+  </div>
   <div id="task-list"></div>
   <h3>会议活动</h3>
   <div id="meeting-list" class="small"></div>
@@ -231,5 +238,6 @@
 
 <script src="/memory.js"></script>
 <script src="/app.js"></script>
+<script src="/assistant.js"></script>
 </body>
 </html>

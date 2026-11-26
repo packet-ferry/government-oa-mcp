@@ -1,0 +1,8 @@
+{
+  "publish_dir": "/path/to/shared-publish",
+  "credentials_path": "/path/to/cloud-only/oauth.json",
+  "folder_id": "",
+  "max_utf16_units": 450000,
+  "chunk_units": 50000,
+  "policy_document_ids": []
+}

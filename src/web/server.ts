@@ -1,11 +1,16 @@
+import { GEMINI_AUDIO_BODY_LIMIT, transcribeGemini } from "../audio/gemini.js";
+import { GoogleSetup } from "./google-setup.js";
+import { assistantRequest } from "./assistant.js";
 // 批阅工作台 Web 服务：只绑定 127.0.0.1，经 `tailscale serve` 以 HTTPS 提供给 tailnet。
 // 认证：Tailscale-User-Login 必须在白名单；写操作必须 POST + 允许的 Origin + CSRF 令牌。审计记录身份。
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
+import type { Transcript } from "../audio/types.js";
 import type { App } from "../app.js";
 import type { Notifier } from "../push/notifier.js";
 import QRCode from "qrcode";
@@ -18,7 +23,7 @@ import type { Workbench, WorkbenchEvent } from "./workbench.js";
 import { Settings } from "./settings.js";
 
 const STATIC_DIR = path.join(PROJECT_ROOT, "web");
-const STATIC: Record<string, string> = { "/": "index.html", "/app.js": "app.js", "/app.css": "app.css", "/memory.js": "memory.js" };
+const STATIC: Record<string, string> = { "/": "index.html", "/app.js": "app.js", "/app.css": "app.css", "/memory.js": "memory.js", "/assistant.js": "assistant.js" };
 const MIME: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8" };
 
 function safeEq(a: string, b: string): boolean {
@@ -111,12 +116,23 @@ export class WebServer {
   }
   private loginBusy = false;
   private settings: Settings;
+  private googleSetup: GoogleSetup;
+  private googleTasksSetup: GoogleSetup;
+  private pendingTranscripts = new Map<string, {
+    user: string;
+    audioHash: string;
+    title: string;
+    expires: number;
+    result: Transcript;
+  }>();
 
   constructor(
     private readonly app: App,
     private readonly wb: Workbench,
   ) {
     this.settings = new Settings(app, wb);
+    this.googleSetup = new GoogleSetup(app.config.data_dir);
+    this.googleTasksSetup = new GoogleSetup(app.config.data_dir, "tasks");
     wb.events.on("event", (e: WorkbenchEvent) => this.broadcast(e));
   }
 
@@ -128,7 +144,7 @@ export class WebServer {
     this.server = http.createServer((req, res) => {
       this.handle(req, res).catch((e) => {
         const p = toErrorPayload(e);
-        if (!res.headersSent) this.json(res, p.code === "INVALID_ARGUMENT" ? 400 : p.code === "LOCK_BUSY" ? 409 : p.code === "LOGIN_REQUIRED" ? 401 : p.code === "CONFIRMATION_REQUIRED" ? 403 : 500, { error: p });
+        if (!res.headersSent) this.json(res, p.code === "INVALID_ARGUMENT" ? 400 : p.code === "LOCK_BUSY" ? 409 : p.code === "LOGIN_REQUIRED" ? 401 : p.code === "CONFIRMATION_REQUIRED" || p.code === "POLICY_DENIED" ? 403 : 500, { error: p });
       });
     });
     await new Promise<void>((r) => this.server!.listen(port, "127.0.0.1", r));
@@ -138,6 +154,8 @@ export class WebServer {
   }
 
   async stop(): Promise<void> {
+    this.googleSetup.stop();
+    this.googleTasksSetup.stop();
     for (const r of this.sse) r.end();
     this.server?.closeAllConnections();
     await new Promise<void>((r) => (this.server ? this.server.close(() => r()) : r()));
@@ -225,10 +243,16 @@ export class WebServer {
     }
     if (!p.startsWith("/api/")) return this.json(res, 404, { error: { code: "INVALID_ARGUMENT", message: "未找到" } });
 
+    if (this.app.config.security.enabled && who.kind === "tailscale" && !p.startsWith("/api/v1/")) return this.json(res,403,{error:{code:"POLICY_DENIED",message:"内部内容请使用已授权设备或本机工作台"}});
+    if (p === "/api/tasks/google/setup" && req.method === "GET")
+      return this.json(res, 200, { ...await this.googleTasksSetup.status(), active: Boolean(this.app.googleTasks.listId) });
+    if (p === "/api/assistant/google/setup" && req.method === "GET")
+      return this.json(res, 200, { ...await this.googleSetup.status(), sync_enabled: this.app.config.cloud.enabled });
     if (p.startsWith("/api/v1/")) return this.v1(p, url, user, req, res);
     if (req.method === "GET") return this.get(p, url, user, req, res);
     if (req.method !== "POST") return this.json(res, 405, { error: { code: "INVALID_ARGUMENT", message: "方法不允许" } });
-    if (who.kind === "local-native") return this.post(p, await body(req), user, res, who.kind);
+    const limit = (p === "/api/assistant/audio/gemini" || p === "/api/assistant/audio/local") ? GEMINI_AUDIO_BODY_LIMIT : undefined;
+    if (who.kind === "local-native") return this.post(p, await body(req, limit), user, res, who.kind);
     // 写操作：Origin + CSRF
     const token = String(req.headers["x-csrf-token"] ?? "");
     const expect = this.csrf.get(user);
@@ -237,7 +261,7 @@ export class WebServer {
       log.warn("web csrf/origin rejected", { user });
       return this.json(res, 403, { error: { code: "CONFIRMATION_REQUIRED", message: "来源或 CSRF 校验失败，请刷新页面" } });
     }
-    const b = await body(req);
+    const b = await body(req, limit);
     return this.post(p, b, user, res, who.kind);
   }
 
@@ -257,7 +281,10 @@ export class WebServer {
     }
     const h = (k: string) => (req.headers[k] as string | undefined) ?? undefined;
     const device = this.wb.devices.authenticate({ device: h("x-oa-device"), ts: h("x-oa-timestamp"), nonce: h("x-oa-nonce"), sig: h("x-oa-signature") }, method, `${p}${url.search}`, raw);
-    if (p === "/api/v1/me") return this.json(res, 200, { user, device: { device_id: device.device_id, name: device.name, platform: device.platform }, model: this.wb.reviewerLabel(), running_batch: this.wb.runningBatch(), reminders: this.app.memory.reminders() });
+    if(this.app.config.security.enabled && !this.app.config.security.trusted_device_ids.includes(device.device_id) && !device.restricted_access) return this.json(res,403,{error:{code:"POLICY_DENIED",message:"请在本机配置中授权此设备读取内部内容"}});
+    if(p.startsWith("/api/v1/assistant/")) return this.json(res,200,await assistantRequest(this.app,method,p.replace("/api/v1/","/"),b,user));
+    if (p === "/api/v1/tasks/google/setup") throw new OaError("POLICY_DENIED", "请在 Mac 工作台配置 Google Tasks");
+    if (p === "/api/v1/me") return this.json(res, 200, { user, device: { device_id: device.device_id, name: device.name, platform: device.platform }, model: this.wb.reviewerLabel(), running_batch: this.wb.runningBatch(), reminders: await this.app.googleTasks.reminders() });
     if (method === "POST") {
       if (p === "/api/v1/approve/challenge") {
         const ids = Array.isArray(b["card_ids"]) ? (b["card_ids"] as unknown[]).map(String).slice(0, 50) : [];
@@ -280,6 +307,7 @@ export class WebServer {
   }
 
   private async get(p: string, url: URL, user: string, req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+    if(p.startsWith("/api/assistant/")) return this.json(res,200,await assistantRequest(this.app,"GET",p.replace("/api/","/"),{},user));
     if (p === "/api/session") {
       let t = this.csrf.get(user);
       if (!t) {
@@ -312,15 +340,16 @@ export class WebServer {
     if (p === "/api/summary") {
       const ready = (this.app.store.db.prepare("SELECT COUNT(*) AS n FROM web_cards WHERE status IN ('ready','submit_failed')").get() as { n: number }).n;
       const unknown = (this.app.store.db.prepare("SELECT COUNT(*) AS n FROM web_cards WHERE status = 'unknown'").get() as { n: number }).n;
-      return this.json(res, 200, { ready, unknown, running_batch: this.wb.runningBatch(), reminders: this.app.memory.reminders(), model: this.wb.reviewerLabel(), push: !!this.notifier?.enabled(), devices: this.wb.devices.list().filter((d) => !d.revoked_at).length });
+      return this.json(res, 200, { ready, unknown, running_batch: this.wb.runningBatch(), reminders: await this.app.googleTasks.reminders(), model: this.wb.reviewerLabel(), push: !!this.notifier?.enabled(), devices: this.wb.devices.list().filter((d) => !d.revoked_at).length });
     }
     if (p === "/api/devices") return this.json(res, 200, { devices: this.wb.devices.list().map(({ push_token, ...d }) => ({ ...d, push: !!push_token })) });
-    if (p === "/api/reminders") return this.json(res, 200, this.app.memory.reminders());
+    if (p === "/api/reminders") return this.json(res, 200, await this.app.googleTasks.reminders());
     if (p === "/api/tasks") {
       const st = q.get("status");
       const dir = q.get("direction");
       return this.json(res, 200, {
-        tasks: this.app.memory.listTasks({
+        source: this.app.googleTasks.listId ? "google" : "local",
+        tasks: await this.app.googleTasks.tasks({
           ...(st === "closed" || st === "all" || st === "open" ? { status: st } : {}),
           ...(q.get("unit") ? { unit: q.get("unit")! } : {}),
           ...(dir === "up" || dir === "down" ? { direction: dir } : {}),
@@ -328,16 +357,18 @@ export class WebServer {
         units: this.app.config.context.supervised_units,
       });
     }
-    if (p === "/api/weekly") return this.json(res, 200, weeklyData(this.app, weekStart(q.get("week") ?? undefined)));
+    if (p === "/api/weekly") return this.json(res, 200, weeklyData(this.app, weekStart(q.get("week") ?? undefined), await this.app.googleTasks.tasks({ status: "all" })));
     if (p === "/api/weekly.md") {
       const w = weekStart(q.get("week") ?? undefined);
+      const markdown = weeklyMarkdown(weeklyData(this.app, w, await this.app.googleTasks.tasks({ status: "all" })));
       res.writeHead(200, { "Content-Type": "text/markdown; charset=utf-8", "Content-Disposition": `attachment; filename="weekly-${w}.md"`, "Cache-Control": "no-store" });
-      res.end(weeklyMarkdown(weeklyData(this.app, w)));
+      res.end(markdown);
       return;
     }
     if (p === "/api/calendar.ics") {
+      const calendar = calendarIcs(this.app, await this.app.googleTasks.tasks({ status: "open" }));
       res.writeHead(200, { "Content-Type": "text/calendar; charset=utf-8", "Content-Disposition": 'inline; filename="oa-calendar.ics"', "Cache-Control": "no-store" });
-      res.end(calendarIcs(this.app));
+      res.end(calendar);
       return;
     }
     if (p === "/api/entities") {
@@ -402,6 +433,111 @@ export class WebServer {
   }
 
   private async post(p: string, b: Record<string, unknown>, user: string, res: http.ServerResponse, kind: "tailscale" | "local-native" | "local-web" = "tailscale"): Promise<void> {
+    if (p === "/api/assistant/audio/local/save") {
+      const pending = typeof b.save_id === "string" ? this.pendingTranscripts.get(b.save_id) : undefined;
+      if (!pending || pending.user !== user || pending.expires < Date.now())
+        throw new OaError("INVALID_ARGUMENT", "转写会话已过期，请重新转写后保存");
+      const dataClass = this.app.config.security.processing_mode === "non_sensitive" ? "internal" : "restricted";
+      const source = this.app.content.upsertSource({
+        kind: "audio", namespace: "manual-upload", external_id: pending.audioHash,
+        title: pending.title, data_class: dataClass,
+      });
+      const versionId = this.app.content.saveVersion(
+        source.source_id,
+        pending.result.segments.map(segment => ({
+          unitId: segment.id, text: segment.text.trim(),
+          evidence: { startMs: segment.startMs, endMs: segment.endMs },
+        })),
+        { audioSha: pending.audioHash, model: pending.result.model, durationS: pending.result.durationS },
+        "complete",
+        dataClass,
+      );
+      return this.json(res, 200, { version_id: versionId });
+    }
+    if (p === "/api/assistant/audio/local") {
+      if (typeof b.audio !== "string" || b.audio.length > Math.ceil(14_000_000 / 3) * 4)
+        throw new OaError("INVALID_ARGUMENT", "请选择 14 MB 以内的录音");
+      const audio = Buffer.from(b.audio, "base64");
+      if (!audio.length || audio.length > 14_000_000 || (b.format !== "m4a" && b.format !== "wav" && b.format !== "ogg"))
+        throw new OaError("INVALID_ARGUMENT", "仅支持 14 MB 以内的 M4A、WAV 和 OGG");
+      const dir = await mkdtemp(path.join(os.tmpdir(), "oa-local-asr-"));
+      const abort = new AbortController();
+      const onClose = () => abort.abort();
+      res.once("close", onClose);
+      try {
+        const file = path.join(dir, "recording." + b.format);
+        await writeFile(file, audio, { mode: 0o600 });
+        const result = await this.app.audio.worker.transcribe(file, abort.signal);
+        const text = result.segments.map((segment) => segment.text.trim()).filter(Boolean).join("\n");
+        if (!text) throw new OaError("AUDIO_INVALID", "没有识别到可转写的语音");
+        if (!abort.signal.aborted) {
+          const now = Date.now();
+          for (const [id, pending] of this.pendingTranscripts) {
+            if (pending.expires < now) this.pendingTranscripts.delete(id);
+          }
+          while (this.pendingTranscripts.size >= 20)
+            this.pendingTranscripts.delete(this.pendingTranscripts.keys().next().value!);
+          const saveId = randomUUID();
+          const title = typeof b.name === "string"
+            ? b.name.split(/[\\/]/).pop()?.trim().slice(0, 200) : undefined;
+          this.pendingTranscripts.set(saveId, {
+            user, title: title || "本地录音逐字稿", result,
+            audioHash: createHash("sha256").update(audio).digest("hex"),
+            expires: now + 30 * 60_000,
+          });
+          return this.json(res, 200, { text, duration_s: result.durationS, save_id: saveId });
+        }
+      } finally {
+        res.off("close", onClose);
+        await rm(dir, { recursive: true, force: true });
+      }
+      return;
+    }
+    if (p === "/api/assistant/audio/gemini") {
+      if (this.app.config.security.processing_mode !== "non_sensitive")
+        throw new OaError("POLICY_DENIED", "仅非涉密模式可使用 Gemini 转写");
+      const abort = new AbortController();
+      const onClose = () => abort.abort();
+      res.once("close", onClose);
+      try {
+        const ffmpeg = path.join(path.dirname(this.app.config.audio.ffprobe), "ffmpeg");
+        const result = await transcribeGemini(b.audio, b.format, ffmpeg, b.startSegment, abort.signal);
+        if (!abort.signal.aborted) return this.json(res, 200, result);
+      } finally {
+        res.off("close", onClose);
+      }
+      return;
+    }
+    if (p === "/api/tasks/google/setup")
+      return this.json(res, 200, await this.googleTasksSetup.startTasks());
+    if (p === "/api/assistant/google/setup")
+      return this.json(res, 200, await this.googleSetup.start(b.client));
+    if(p === "/api/assistant/devices/permit") {
+      if(kind !== "local-native" && kind !== "local-web") throw new OaError("POLICY_DENIED","设备授权只能在本机完成");
+      if(typeof b.allowed !== "boolean") throw new OaError("INVALID_ARGUMENT","授权值无效");
+      this.app.store.db.prepare("UPDATE devices SET restricted_access=? WHERE device_id=? AND revoked_at IS NULL").run(b.allowed?1:0,String(b.device_id));
+      this.app.store.audit("device_restricted_access",{device_id:String(b.device_id),allowed:b.allowed,user});
+      return this.json(res,200,{ok:true});
+    }
+    if(p === "/api/assistant/classify") {
+      if(kind !== "local-native" && kind !== "local-web") throw new OaError("POLICY_DENIED","分级仅能在本机设置");
+      const id=String(b.source_id ?? ""),level=String(b.data_class ?? "");
+      if(!["restricted","internal","public"].includes(level)) throw new OaError("INVALID_ARGUMENT","级别无效");
+      const old=this.app.store.db.prepare("SELECT * FROM content_sources WHERE source_id=?").get(id);
+      const latest=this.app.store.db.prepare("SELECT version_id FROM content_versions WHERE source_id=? ORDER BY created_at DESC,rowid DESC LIMIT 1").get(id);
+      if(!latest || latest.version_id !== b.version_id) throw new OaError("DOCUMENT_CHANGED","请刷新并核对当前内容版本再分级");
+      if(old?.kind === "oa" && level === "public") throw new OaError("POLICY_DENIED","OA 原件含内部流转信息，请审核独立发布副本");
+      if(!old || old.data_class === "restricted" && level !== "restricted") throw new OaError("POLICY_DENIED","涉密原件不可直接降级");
+      this.app.store.db.prepare("UPDATE content_sources SET data_class=? WHERE source_id=?").run(level,id);
+      this.app.store.db.prepare("UPDATE content_versions SET data_class=? WHERE version_id=(SELECT version_id FROM content_versions WHERE source_id=? ORDER BY created_at DESC,rowid DESC LIMIT 1)").run(level,id);
+      this.app.store.audit("content_classified",{source_id:id,level,user});
+      if(level === "public" && this.app.releases && this.app.config.security.public_sources.includes(`${old.namespace}:${old.external_id}`)) {
+        const v=this.app.store.db.prepare("SELECT version_id FROM content_versions WHERE source_id=? ORDER BY created_at DESC,rowid DESC LIMIT 1").get(id);
+        if(v)this.app.releases.autoPublish(String(v.version_id),{principalId:user,kind:"trusted-user",capabilities:["internal:read"]});
+      }
+      return this.json(res,200,{ok:true});
+    }
+    if(p.startsWith("/api/assistant/")) return this.json(res,200,await assistantRequest(this.app,"POST",p.replace("/api/","/"),b,user));
     // Mac 壳：原生代码在 Touch ID 通过后调用；内嵌网页不能直接批准
     if (p === "/api/local/approve") {
       if (kind !== "local-native") throw new OaError("CONFIRMATION_REQUIRED", "仅限 Mac 客户端在 Touch ID 验证后调用");
@@ -448,6 +584,8 @@ export class WebServer {
     m = /^\/api\/cards\/([\w-]+)\/commit$/.exec(p);
     if (m) return this.json(res, 200, this.wb.commitArchive(m[1]!, user));
     m = /^\/api\/tasks\/([\w-]+)$/.exec(p);
+    if (m && this.app.googleTasks.listId)
+      return this.json(res, 200, await this.app.googleTasks.update(m[1]!, b));
     if (m)
       return this.json(
         res,

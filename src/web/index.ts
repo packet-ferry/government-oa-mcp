@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { startAssistantBroker } from "../mcp/assistant-broker.js";
 // 批阅工作台入口：npm run web。常驻运行（建议 launchd），经 `tailscale serve` 对 tailnet 提供 HTTPS。
 import { App } from "../app.js";
 import { existsSync } from "node:fs";
@@ -15,6 +16,8 @@ async function main(): Promise<void> {
   if (!app.config.web.allowed_logins.length) {
     process.stderr.write("配置缺少 web.allowed_logins（允许访问的 Tailscale 登录名），服务将拒绝所有请求。\n");
   }
+  app.startAssistant();
+  const broker = process.env.OA_ASSISTANT_SOCKET ? await startAssistantBroker(app, process.env.OA_ASSISTANT_SOCKET) : null;
   const wb = new Workbench(app);
   const server = new WebServer(app, wb);
   const notifier = new Notifier(app, wb, wb.devices);
@@ -39,11 +42,18 @@ async function main(): Promise<void> {
   } catch {
     /* 忽略 */
   }
+  const publishTasks = () => void app.googleTasks.publish().catch(() => log.warn("Google Tasks export pending"));
+  const tasksTimer = setInterval(publishTasks, 30_000);
+  tasksTimer.unref();
+  publishTasks();
   const backupTimer = setInterval(backupIfDue, 3_600_000);
   backupTimer.unref();
   const shutdown = async (reason: string) => {
     log.info("web shutting down", { reason });
+    clearInterval(tasksTimer);
     notifier.stop();
+    await app.googleTasks.publish().catch(() => undefined);
+    await broker?.close();
     await server.stop().catch(() => undefined);
     await app.close().catch(() => undefined);
     process.exit(0);

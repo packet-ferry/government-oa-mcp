@@ -24,10 +24,76 @@ struct ArchiveTask: Codable, Hashable, Sendable {
     var uncertain: Bool?
 }
 
+/// 任意 JSON 值：用来原样保留客户端不编辑的字段，回传时不丢失。
+enum JSONValue: Codable, Hashable, Sendable {
+    case null
+    case bool(Bool)
+    case number(Double)
+    case string(String)
+    case array([JSONValue])
+    case object([String: JSONValue])
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if c.decodeNil() { self = .null }
+        else if let v = try? c.decode(Bool.self) { self = .bool(v) }
+        else if let v = try? c.decode(Double.self) { self = .number(v) }
+        else if let v = try? c.decode(String.self) { self = .string(v) }
+        else if let v = try? c.decode([JSONValue].self) { self = .array(v) }
+        else { self = .object(try c.decode([String: JSONValue].self)) }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        switch self {
+        case .null: try c.encodeNil()
+        case .bool(let v): try c.encode(v)
+        case .number(let v): try c.encode(v)
+        case .string(let v): try c.encode(v)
+        case .array(let v): try c.encode(v)
+        case .object(let v): try c.encode(v)
+        }
+    }
+}
+
+private struct AnyKey: CodingKey {
+    let stringValue: String
+    var intValue: Int? { nil }
+    init(_ s: String) { stringValue = s }
+    init?(stringValue: String) { self.stringValue = stringValue }
+    init?(intValue: Int) { nil }
+}
+
+/// 归档草稿。App 只编辑分类与督办事项；政策要素、会议、线索、关联事项等其余字段放在 extra 中原样回传，
+/// 保存时不会被清掉（服务端按完整 schema 校验后覆盖整份草稿）。
 struct Archive: Codable, Hashable, Sendable {
     var handling: [String]
     var domains: [String]
     var tasks: [ArchiveTask]
+    var extra: [String: JSONValue] = [:]
+
+    private static let known: Set<String> = ["handling", "domains", "tasks"]
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: AnyKey.self)
+        handling = try c.decodeIfPresent([String].self, forKey: AnyKey("handling")) ?? []
+        domains = try c.decodeIfPresent([String].self, forKey: AnyKey("domains")) ?? []
+        tasks = try c.decodeIfPresent([ArchiveTask].self, forKey: AnyKey("tasks")) ?? []
+        for k in c.allKeys where !Self.known.contains(k.stringValue) {
+            extra[k.stringValue] = try c.decode(JSONValue.self, forKey: k)
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: AnyKey.self)
+        for (k, v) in extra where !Self.known.contains(k) { try c.encode(v, forKey: AnyKey(k)) }
+        try c.encode(handling, forKey: AnyKey("handling"))
+        try c.encode(domains, forKey: AnyKey("domains"))
+        try c.encode(tasks, forKey: AnyKey("tasks"))
+    }
+
+    /// 与服务端 Memory.problems 一致：标“需核对”或没有责任单位的事项会挡住批准。
+    var hasUncheckedTasks: Bool { tasks.contains { ($0.uncertain ?? false) || $0.units.isEmpty } }
 }
 
 struct CardContent: Codable, Hashable, Sendable {
@@ -73,7 +139,9 @@ struct CardRow: Codable, Hashable, Identifiable, Sendable {
     }
 
     var approvable: Bool { (status == "ready" || status == "submit_failed") && !(final_opinion ?? "").isEmpty }
-    var uncertainTasks: Bool { archive_status != "excluded" && (archive?.tasks.contains { ($0.uncertain ?? false) || $0.units.isEmpty } ?? false) }
+    var uncertainTasks: Bool { archive_status != "excluded" && (archive?.hasUncheckedTasks ?? false) }
+    /// 与网页端一致：这些状态下可修改归档草稿（已提交的件修改后重新入库）
+    var archiveEditable: Bool { ["ready", "submit_failed", "unknown", "submitted"].contains(status) }
 }
 
 struct BatchInfo: Codable, Hashable, Identifiable, Sendable {

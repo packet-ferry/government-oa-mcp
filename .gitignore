@@ -16,3 +16,10 @@ ocr/models/
 apple/build/
 apple/Gongwen.xcodeproj/xcuserdata/
 apple/Gongwen.xcodeproj/project.xcworkspace/xcuserdata/
+
+# Offline ASR assets
+asr/.venv/
+asr/models/
+asr/__pycache__/
+
+asr/funasr-trial/.venv/

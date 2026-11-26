@@ -1,3 +1,5 @@
+import { digest } from "../content/store.js";
+import { shanghaiTime } from "../reminders/service.js";
 // 推送通知：把工作台事件与每日督办提醒发给已登记设备。内容含公文标题（用户已同意），不含正文。
 import path from "node:path";
 import type { App } from "../app.js";
@@ -48,12 +50,28 @@ export class Notifier {
     return true;
   }
 
-  async broadcast(msg: PushMessage): Promise<{ sent: number; failed: number }> {
+  async broadcast(msg: PushMessage, existingEventId?: string): Promise<{ sent: number; failed: number }> {
+    if(this.app.config.security.enabled) {
+      // Batch titles can change between classification and notification. Only an immutable,
+      // approved public release is evidence that its notification payload may leave the host.
+      const releaseId=String(msg.data?.release_id ?? "");
+      const release=msg.data?.kind === "public-release" ? this.app.publish?.db.prepare("SELECT payload_json FROM releases WHERE release_id=?").get(releaseId) : null;
+      if(!release) return {sent:0,failed:0};
+      const payload=JSON.parse(String(release.payload_json));
+      msg={title:"公开资料已批准发布",body:String(payload.title).slice(0,120),data:{kind:"public-release",release_id:releaseId},thread:"public-release"};
+    }
     if (!this.apns) return { sent: 0, failed: 0 };
     let sent = 0;
     let failed = 0;
+    const day=shanghaiTime(new Date()).day;
+    const eventId=existingEventId ?? digest(JSON.stringify({msg,day}));
+    this.app.store.db.prepare("INSERT OR IGNORE INTO domain_events VALUES(?,?,?,?,'pending',?)").run(eventId,`push:${eventId}`,"public-push",JSON.stringify(msg),Date.now());
     for (const t of this.devices.pushTargets()) {
+      this.app.store.db.prepare("INSERT OR IGNORE INTO notification_deliveries VALUES(?,?,?,'pending',0,?)").run(eventId,t.device_id,"apns",Date.now());
+      const delivery=this.app.store.db.prepare("SELECT status,next_run_at,attempts FROM notification_deliveries WHERE event_id=? AND device_id=? AND channel='apns'").get(eventId,t.device_id)!;
+      if(delivery.status === "sent" || Number(delivery.attempts)>=8 || Number(delivery.next_run_at)>Date.now()) continue;
       const r = await this.apns.send(t.token, t.env, msg);
+      this.app.store.db.prepare("UPDATE notification_deliveries SET status=?,attempts=attempts+1,next_run_at=? WHERE event_id=? AND device_id=? AND channel='apns'").run(r.ok?"sent":"pending",Date.now()+60000,eventId,t.device_id);
       if (r.ok) sent++;
       else {
         failed++;
@@ -92,11 +110,22 @@ export class Notifier {
   /** 每日督办提醒：逾期与 3 天内到期 */
   private async daily(): Promise<void> {
     const now = new Date();
-    const hhmm = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
-    const day = now.toDateString();
-    if (hhmm !== this.app.config.push.daily_at || this.lastDaily === day) return;
+    const {hhmm,day}=shanghaiTime(now);
+    if(this.app.config.security.enabled && this.app.publish) {
+      for(const release of this.app.publish.db.prepare("SELECT release_id FROM releases ORDER BY created_at DESC LIMIT 100").all()) {
+        const id=String(release.release_id);
+        const key=`public-release-notified:${id}`;
+        if(this.app.store.db.prepare("SELECT 1 FROM meta WHERE key=?").get(key)) continue;
+        const result=await this.broadcast({title:"公开资料已批准发布",body:"",data:{kind:"public-release",release_id:id},thread:"public-release"});
+        if(result.sent || result.failed) this.app.store.db.prepare("INSERT OR IGNORE INTO meta VALUES(?, 'queued')").run(key);
+      }
+    }
+    // Retry pending public notifications independently of today's reminder time.
+    for(const row of this.app.store.db.prepare("SELECT DISTINCT e.event_id,e.payload_json FROM domain_events e JOIN notification_deliveries d USING(event_id) WHERE e.kind='public-push' AND d.status='pending' AND d.next_run_at<=? AND d.attempts<8 LIMIT 20").all(Date.now())) await this.broadcast(JSON.parse(String(row.payload_json)),String(row.event_id));
+    if (hhmm < this.app.config.push.daily_at || this.lastDaily === day) return;
+    if(this.app.config.security.enabled) return; // Internal reminders stay on trusted pull channels.
+    const open = await this.app.googleTasks.tasks({ status: "open" });
     this.lastDaily = day;
-    const open = this.app.memory.listTasks({ status: "open" });
     const overdue = open.filter((t) => t.due === "overdue");
     const soon = open.filter((t) => t.due === "soon");
     if (!overdue.length && !soon.length) return;

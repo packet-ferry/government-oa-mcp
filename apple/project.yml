@@ -46,6 +46,8 @@ targets:
         CFBundleName: 公文批阅
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        CFBundleShortVersionString: "1.0"
+        CFBundleVersion: "2"
         NSCameraUsageDescription: 扫描 Mac 工作台显示的配对二维码
         NSFaceIDUsageDescription: 批准公文前验证是本人
         ITSAppUsesNonExemptEncryption: false

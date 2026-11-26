@@ -59,5 +59,60 @@
     "provider": "anthropic",
     "model": "claude-sonnet-5-5",
     "api_key_env": "ANTHROPIC_API_KEY"
+  },
+  "security": {
+    "enabled": false,
+    "trusted_model_origins": [],
+    "trusted_model_ips": [],
+    "trusted_device_ids": [],
+    "public_sources": [],
+    "processing_mode": "non_sensitive"
+  },
+  "internal_llm": {
+    "base_url": "",
+    "model": "",
+    "api_key_env": "",
+    "timeout_ms": 120000
+  },
+  "audio": {
+    "enabled": false,
+    "inboxes": {},
+    "scan_interval_ms": 30000,
+    "stable_ms": 10000,
+    "min_duration_s": 5,
+    "min_speech_s": 2,
+    "max_bytes": 1073741824,
+    "max_duration_s": 14400,
+    "ffprobe": "/opt/homebrew/bin/ffprobe",
+    "filename_time_rule": "none",
+    "metadata_hmac_env": ""
+  },
+  "asr": {
+    "python": "",
+    "script": "/Users/majun/oa/asr/asr_worker.py",
+    "models_dir": "/Users/majun/oa/asr/models/fun-asr-nano-2512-hf",
+    "startup_timeout_ms": 120000,
+    "request_timeout_ms": 7200000
+  },
+  "scheduler": {
+    "enabled": false,
+    "interval_ms": 1000,
+    "lease_ms": 30000
+  },
+  "cloud": {
+    "enabled": false,
+    "publish_dir": "",
+    "credentials_path": "",
+    "collection": "公开资料",
+    "folder_id": "",
+    "max_utf16_units": 450000,
+    "chunk_units": 50000,
+    "policy_document_ids": []
+  },
+  "reminders": {
+    "enabled": false,
+    "daily_at": "08:30",
+    "advance_days": 3,
+    "meeting_minutes": 30
   }
 }

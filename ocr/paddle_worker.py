@@ -8,6 +8,7 @@
 import argparse
 import json
 import os
+import signal
 import sys
 import time
 
@@ -15,6 +16,14 @@ import time
 def emit(obj):
     sys.stdout.write(json.dumps(obj, ensure_ascii=False) + "\n")
     sys.stdout.flush()
+
+
+def install_exit_handlers():
+    def _exit(signum, _frame):
+        os._exit(0)  # 不走解释器清理：避免 Paddle 析构阶段再出问题
+
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(sig, _exit)
 
 
 def main():
@@ -46,6 +55,9 @@ def main():
         use_doc_unwarping=False,
         use_textline_orientation=False,
     )
+    # Paddle 内置的 glog 会接管 SIGTERM 等信号并打印调用栈，打印时自身段错误，进程卡死或被记为崩溃
+    # （macOS 弹出“Python 意外退出”）。加载完成后把 SIGTERM/SIGINT 改回直接退出。
+    install_exit_handlers()
     emit({"ready": True, "engine": "paddleocr", "models": [args.det, args.rec], "load_s": round(time.time() - t0, 2)})
 
     for raw in sys.stdin:

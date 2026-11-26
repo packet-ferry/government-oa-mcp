@@ -1,5 +1,5 @@
 // 配置：默认值仅为开发参考，实际以 config.json / 环境变量为准。
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { closeSync, openSync, unlinkSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -19,6 +19,13 @@ const ContextSchema = z.object({
 });
 
 export const ConfigSchema = z.object({
+  security: z.object({ processing_mode: z.enum(["strict", "non_sensitive"]).default("strict"), enabled: z.boolean().default(false), trusted_model_origins: z.array(z.string().url()).default([]), trusted_model_ips: z.array(z.string()).default([]), public_sources: z.array(z.string()).default([]), trusted_device_ids: z.array(z.string()).default([]) }).default({ processing_mode: "strict", enabled: false, trusted_model_origins: [], trusted_model_ips: [], public_sources: [], trusted_device_ids: [] }),
+  internal_llm: z.object({ base_url: z.string().default(""), model: z.string().default(""), api_key_env: z.string().default(""), timeout_ms: z.number().int().positive().default(120000) }).default({ base_url: "", model: "", api_key_env: "", timeout_ms: 120000 }),
+  audio: z.object({ filename_time_rule: z.enum(["none","yyyymmdd_hhmmss"]).default("none"), metadata_hmac_env: z.string().default(""), enabled: z.boolean().default(false), inboxes: z.record(z.string(), z.string()).default({}), scan_interval_ms: z.number().int().positive().default(30000), stable_ms: z.number().int().nonnegative().default(10000), min_duration_s: z.number().nonnegative().default(5), min_speech_s: z.number().nonnegative().default(2), max_bytes: z.number().positive().default(1073741824), max_duration_s: z.number().positive().default(14400), ffprobe: z.string().default("/opt/homebrew/bin/ffprobe") }).default({ filename_time_rule: "none", metadata_hmac_env: "", enabled: false, inboxes: {}, scan_interval_ms: 30000, stable_ms: 10000, min_duration_s: 5, min_speech_s: 2, max_bytes: 1073741824, max_duration_s: 14400, ffprobe: "/opt/homebrew/bin/ffprobe" }),
+  asr: z.object({ python: z.string().default(""), script: z.string().default(""), models_dir: z.string().default(""), startup_timeout_ms: z.number().positive().default(120000), request_timeout_ms: z.number().positive().default(7200000) }).default({ python: "", script: "", models_dir: "", startup_timeout_ms: 120000, request_timeout_ms: 7200000 }),
+  scheduler: z.object({ enabled: z.boolean().default(false), interval_ms: z.number().positive().default(1000), lease_ms: z.number().positive().default(30000) }).default({ enabled: false, interval_ms: 1000, lease_ms: 30000 }),
+  cloud: z.object({ enabled: z.boolean().default(false), publish_dir: z.string().default(""), credentials_path: z.string().default(""), collection: z.string().default("公开资料"), folder_id: z.string().default(""), max_utf16_units: z.number().int().min(1000).max(450000).default(450000), chunk_units: z.number().int().min(1000).max(50000).default(50000), policy_document_ids: z.array(z.string()).default([]) }).default({ enabled: false, publish_dir: "", credentials_path: "", collection: "公开资料", folder_id: "", max_utf16_units: 450000, chunk_units: 50000, policy_document_ids: [] }),
+  reminders: z.object({ enabled: z.boolean().default(false), daily_at: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/).default("08:30"), advance_days: z.number().int().nonnegative().default(3), meeting_minutes: z.number().int().nonnegative().default(30) }).default({ enabled: false, daily_at: "08:30", advance_days: 3, meeting_minutes: 30 }),
   data_dir: z.string(),
   cdp: z.object({
     endpoint: z.string().url(),
@@ -160,6 +167,13 @@ export type ProcessingContext = z.infer<typeof ContextSchema>;
 
 export function defaultConfig(): Config {
   return {
+    security: { processing_mode: "strict", enabled: false, trusted_model_origins: [], trusted_model_ips: [], public_sources: [], trusted_device_ids: [] },
+    internal_llm: { base_url: "", model: "", api_key_env: "", timeout_ms: 120000 },
+    audio: { filename_time_rule: "none", metadata_hmac_env: "", enabled: false, inboxes: {}, scan_interval_ms: 30000, stable_ms: 10000, min_duration_s: 5, min_speech_s: 2, max_bytes: 1073741824, max_duration_s: 14400, ffprobe: "/opt/homebrew/bin/ffprobe" },
+    asr: { python: "", script: path.join(PROJECT_ROOT, "asr", "asr_worker.py"), models_dir: path.join(PROJECT_ROOT, "asr", "models", "fun-asr-nano-2512-hf"), startup_timeout_ms: 120000, request_timeout_ms: 7200000 },
+    scheduler: { enabled: false, interval_ms: 1000, lease_ms: 30000 },
+    cloud: { enabled: false, publish_dir: "", credentials_path: "", collection: "公开资料", folder_id: "", max_utf16_units: 450000, chunk_units: 50000, policy_document_ids: [] },
+    reminders: { enabled: false, daily_at: "08:30", advance_days: 3, meeting_minutes: 30 },
     data_dir: path.join(PROJECT_ROOT, "data"),
     cdp: { endpoint: "http://10.37.129.3:9223", connect_timeout_ms: 10_000, rpc_timeout_ms: 5_000 },
     oa: {
@@ -272,13 +286,18 @@ export function configPath(env: NodeJS.ProcessEnv = process.env): string {
 
 /** 把部分配置深度合并写回配置文件（原子替换，权限 0600），返回合并后的文件内容。 */
 export function writeConfigPatch(patch: Record<string, unknown>, file = configPath()): Record<string, unknown> {
-  let current: Record<string, unknown> = {};
-  if (existsSync(file)) current = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
-  const merged = deepMerge(current, patch) as Record<string, unknown>;
-  const tmp = `${file}.tmp-${process.pid}`;
-  writeFileSync(tmp, JSON.stringify(merged, null, 2) + "\n", { mode: 0o600 });
-  renameSync(tmp, file);
-  return merged;
+  const lock=file+".lock";
+  let fd:number;
+  try { fd=openSync(lock,"wx",0o600); } catch { throw new OaError("LOCK_BUSY","配置正由其他进程更新，请稍后重试"); }
+  try {
+    let current: Record<string, unknown> = {};
+    if (existsSync(file)) current = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+    const merged = deepMerge(current, patch) as Record<string, unknown>;
+    const tmp = `${file}.tmp-${process.pid}`;
+    writeFileSync(tmp, JSON.stringify(merged, null, 2) + "\n", { mode: 0o600 });
+    renameSync(tmp, file);
+    return merged;
+  } finally { closeSync(fd); unlinkSync(lock); }
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -300,6 +319,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     throw new OaError("CONFIG_INVALID", "配置校验失败", { issues: parsed.error.issues.slice(0, 10) });
   }
   const config = parsed.data;
+  if((config.audio.enabled || (config.cloud.enabled && config.security.processing_mode !== "non_sensitive") || config.scheduler.enabled || config.reminders.enabled) && !config.security.enabled) throw new OaError("CONFIG_INVALID","新增助理模块必须先启用 security.enabled 并配置可信内网模型及设备");
   config.data_dir = path.resolve(config.data_dir);
   mkdirSync(config.data_dir, { recursive: true, mode: 0o700 });
   return config;

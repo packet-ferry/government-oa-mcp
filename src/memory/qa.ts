@@ -48,9 +48,22 @@ export function runKbTool(app: App, name: string, args: Record<string, unknown>,
   try {
     if (name === "search_knowledge") {
       const r = app.memory.search(String(args["query"] ?? ""), { include_inactive: true, limit: 8 });
-      return JSON.stringify({ results: r, ...(r.length ? {} : { note: "没有命中" }) }).slice(0, cap);
+      return JSON.stringify({ cloud_policies: app.publish?.search(String(args["query"] ?? "")) ?? [], local_history: app.content.search(String(args["query"] ?? ""), {principalId:"knowledge",kind:"internal-model",capabilities:["internal:read"]}), results: r, ...(r.length ? {} : { note: "没有命中" }) }).slice(0, cap);
     }
     if (name === "read_knowledge") {
+
+      const id=String(args["doc_id"] ?? "");
+      if(id.startsWith("cloud:")) {
+        const documentId=id.slice(6);const doc=app.publish?.db.prepare("SELECT * FROM policy_documents WHERE document_id=?").get(documentId);
+        if(!doc)throw new OaError("INVALID_ARGUMENT","政策镜像不存在");
+        const chunks=app.publish!.db.prepare("SELECT chunk_id,text FROM policy_chunks WHERE document_id=? AND chunk_id>=? ORDER BY chunk_id LIMIT 4").all(documentId,Number(args["from_chunk"]??0));
+        return JSON.stringify({doc:{...doc,doc_id:id},chunks});
+      }
+      if(id.startsWith("history:")) {
+        const version=app.content.readVersion(id.slice(8),{principalId:"knowledge",kind:"internal-model",capabilities:["internal:read"]});
+        const from=Number(args["from_chunk"]??0);const chunks=version.chunks.filter(c=>Number(c.chunk_id)>=from).slice(0,4);
+        return JSON.stringify({doc:{doc_id:id,title:version.title},chunks:chunks.map(c=>({...c,raw_text:String(c.raw_text).slice(0,2000)}))});
+      }
       const r = app.memory.read(String(args["doc_id"] ?? ""), Number(args["from_chunk"] ?? 0), Math.min(cap, 6000));
       return JSON.stringify({ doc: { doc_id: r.doc.doc_id, title: r.doc.title, doc_no: r.doc.doc_no, status: r.doc.status }, chunks: r.chunks, next_chunk: r.next_chunk }).slice(0, cap + 2000);
     }

@@ -1,3 +1,14 @@
+import { GoogleTasks } from "./cloud/google-tasks.js";
+import { ContentStore } from "./content/store.js";
+import { JobStore } from "./jobs/store.js";
+import { JobRunner } from "./jobs/runner.js";
+import { AudioService } from "./audio/service.js";
+import { PublishStore } from "./cloud/publish-store.js";
+import { ReleaseService } from "./cloud/release.js";
+import { captureDocument } from "./content/oa-adapter.js";
+import { planDueReminders } from "./reminders/service.js";
+import { generateDraft } from "./drafts/service.js";
+import { localUser } from "./security/context.js";
 // 应用核心（与 MCP 传输无关）：组装各服务，实现每个工具的业务逻辑。
 import { copyFileSync, existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -41,10 +52,18 @@ export class App {
   readonly review: ReviewServer;
   readonly login: LoginService;
   readonly memory: Memory;
+  readonly googleTasks: GoogleTasks;
+  readonly content: ContentStore;
+  readonly jobs: JobStore;
+  readonly audio: AudioService;
+  readonly runner: JobRunner;
+  readonly publish: PublishStore | null;
+  readonly releases: ReleaseService | null;
+  private assistantTimer: NodeJS.Timeout | undefined;
 
   constructor(deps: AppDeps = {}) {
     this.config = deps.config ?? loadConfig();
-    configureLog(path.join(this.config.data_dir, "logs"), this.config.log_level);
+    configureLog(path.join(this.config.data_dir, "logs"), this.config.log_level, this.config.security.enabled);
     this.store = new Store(this.config.data_dir);
     setSecretsFile(path.join(this.config.data_dir, "secrets", "llm-keys.json"));
     this.lease = new BrowserLease(this.store, this.config.lease.ttl_ms, this.config.lease.wait_ms);
@@ -58,6 +77,26 @@ export class App {
     this.login = new LoginService(this.config, this.store, this.session, this.lease);
     this.review.login = this.login;
     this.memory = new Memory(this);
+    this.googleTasks = new GoogleTasks(this);
+    this.content = new ContentStore(this.store);
+    this.jobs = new JobStore(this.store);
+    this.audio = new AudioService(this.config, this.store, this.content, this.jobs);
+    this.publish = this.config.cloud.enabled && this.config.cloud.publish_dir ? new PublishStore(this.config.cloud.publish_dir) : null;
+    this.releases = this.publish ? new ReleaseService(this.content, this.publish, this.config) : null;
+    this.runner = new JobRunner(this.jobs, {
+      "audio-scan": async p => this.audio.scan(String(p.inboxId)),
+      "audio": async (p, signal) => this.audio.processRecording(String(p.importId), signal),
+      "oa-capture": async p => {
+        const versionId=await captureDocument(this,this.content,String(p.requestId));
+        const row=this.store.db.prepare("SELECT v.data_class FROM content_versions v WHERE version_id=?").get(versionId);
+        if(row?.data_class === "public" && this.releases) { try { this.releases.autoPublish(versionId,localUser("public-source-worker")); } catch(e) { if(!(e instanceof OaError) || e.code!=="POLICY_DENIED") throw e; } }
+        const saved=this.store.db.prepare("SELECT completeness FROM content_versions WHERE version_id=?").get(versionId);
+        if(saved?.completeness!=="complete") throw new OaError("EXTRACTION_INCOMPLETE","历史内容已部分保存，等待补全",undefined,{retryable:true});
+        return {versionId};
+      },
+      "release-review-request": async p => { if(!this.releases) throw new OaError("CONFIG_INVALID","云发布未启用"); const r=await this.releases.proposeRelease(String(p.versionId),localUser("release-worker")); return {releaseId:r.release_id,requiresTrustedReview:true}; },
+      "draft": async p => generateDraft(this, p as unknown as {template_id:string;source_refs:string[];instructions?:string}, localUser("draft-worker")),
+    }, this.config.scheduler.lease_ms);
     try {
       const pr = prune(this.store, { retentionDays: this.config.cache.retention_days, maxBytes: this.config.cache.max_bytes });
       if (pr.removed_jobs || pr.removed_blobs) log.info("cache pruned", { ...pr });
@@ -68,9 +107,35 @@ export class App {
     if (recovered) log.warn("recovered interrupted submissions as unknown", { recovered_count: recovered });
   }
 
+  startAssistant(): void {
+    if (this.assistantTimer || !this.config.scheduler.enabled) return;
+    this.runner.start(this.config.scheduler.interval_ms);
+    const tick = () => {
+      if (this.config.audio.enabled) for (const id of Object.keys(this.config.audio.inboxes)) this.audio.enqueueInbox(id);
+      const now = new Date();
+      planDueReminders(this, now);
+      if (this.config.reminders.enabled && this.googleTasks.listId) {
+        void this.googleTasks.tasks({ status: "open" }).then((tasks) => {
+          if (this.assistantTimer) planDueReminders(this, now, tasks);
+        }).catch(() => log.warn("Google Tasks reminders unavailable"));
+      }
+      for(const event of this.store.db.prepare("SELECT event_id,payload_json FROM domain_events WHERE kind='submission-succeeded' AND status='pending' LIMIT 50").all()) {
+        const payload=JSON.parse(String(event.payload_json));
+        this.jobs.enqueue("oa-capture", `submitted:${payload.operationId}`, {requestId:payload.requestId});
+        this.store.db.prepare("UPDATE domain_events SET status='queued' WHERE event_id=?").run(String(event.event_id));
+      }
+    };
+    tick(); this.assistantTimer = setInterval(tick, this.config.audio.scan_interval_ms); this.assistantTimer.unref();
+  }
+
   async close(): Promise<void> {
+    if(this.assistantTimer) clearInterval(this.assistantTimer);
+    this.assistantTimer = undefined;
+    await this.runner.stop();
+    await this.audio.worker.stop();
+    this.publish?.close();
     await this.review.stop();
-    this.paddle.stop();
+    await this.paddle.stop();
     await this.session.disconnect();
     this.store.close();
   }
@@ -173,7 +238,9 @@ export class App {
 
   // ---------- read_document ----------
   async readDocument(args: { request_id: string; form_text_chars?: number }) {
-    return this.oa.readDocument(args.request_id, { refresh: true, formTextChars: Math.min(args.form_text_chars ?? 3000, this.config.output.hard_max_chars) });
+    const doc = await this.oa.readDocument(args.request_id, { refresh: true, formTextChars: Math.min(args.form_text_chars ?? 3000, this.config.output.hard_max_chars) });
+    if(this.config.scheduler.enabled) this.jobs.enqueue("oa-capture", `oa:${args.request_id}:${doc.content_version}`, {requestId:args.request_id});
+    return doc;
   }
 
   // ---------- 附件公共流程 ----------
@@ -283,9 +350,13 @@ export class App {
 
   // ---------- search_attachment ----------
   /** 知识库入库用：取附件全部提取单元（走缓存）。 */
-  async attachmentUnits(requestId: string, attachmentId: string): Promise<{ name: string; units: { id: string; page?: number; text: string }[] }> {
+  async attachmentSnapshot(requestId: string, attachmentId: string) {
+    const ex=await this.ensureExtracted(requestId,attachmentId,false);
+    return {result:ex.result,jobId:ex.job_id,name:ex.name};
+  }
+  async attachmentUnits(requestId: string, attachmentId: string): Promise<{ name: string; completeness: string; units: { id: string; page?: number; text: string; status: string }[] }> {
     const ex = await this.ensureExtracted(requestId, attachmentId, false);
-    return { name: ex.name, units: ex.result.units.map((u) => ({ id: u.id, ...(u.page !== undefined ? { page: u.page } : {}), text: u.text })) };
+    return { name: ex.name, completeness: ex.result.completeness, units: ex.result.units.map((u) => ({ status: u.status, id: u.id, ...(u.page !== undefined ? { page: u.page } : {}), text: u.text })) };
   }
 
   async searchAttachment(args: { request_id: string; attachment_id: string; keywords: string[]; context_chars?: number; max_hits?: number }) {

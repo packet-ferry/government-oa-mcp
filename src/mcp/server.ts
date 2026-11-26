@@ -40,6 +40,7 @@ async function guard<T>(fn: () => Promise<T>): Promise<T | ReturnType<typeof fai
 }
 
 export function buildServer(app: App): McpServer {
+  if(app.config.security.enabled) throw new OaError("POLICY_DENIED", "安全模式请使用 assistant-entry 外部调度入口，内部操作在可信工作台完成");
   const server = new McpServer(
     { name: "government-oa-mcp", version: "0.1.0" },
     {

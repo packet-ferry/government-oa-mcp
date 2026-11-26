@@ -69,6 +69,10 @@ export class SubmissionService {
       .prepare("UPDATE operations SET status = ?, status_reason = ?, evidence_json = COALESCE(?, evidence_json), updated_at = ? WHERE operation_id = ?")
       .run(status, reason, evidence ? JSON.stringify(evidence) : null, Date.now(), id);
     this.store.audit("operation_status", { operation_id: id, status, reason });
+    if(status === "succeeded") {
+      const op=this.op(id);
+      if(op) this.store.db.prepare("INSERT OR IGNORE INTO domain_events VALUES(?,?,?,?,'pending',?)").run(`submission:${id}`,`submission:${id}`,"submission-succeeded",JSON.stringify({operationId:id,requestId:op.request_id}),Date.now());
+    }
   }
 
   async prepare(items: PrepareItem[]): Promise<{ preview_id: string; items: PreviewItem[]; rejected: { request_id: string; code: string; reason: string }[] }> {

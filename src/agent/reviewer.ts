@@ -6,139 +6,8 @@ import { OaError, toErrorPayload } from "../core/errors.js";
 import { log } from "../core/log.js";
 import type { ChatMessage, LlmClient, ToolDef } from "./llm.js";
 
-const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
-const optDate = z.string().regex(ISO_DATE).nullable().optional().catch(null);
-const optText = (n: number) => z.string().max(n).nullable().optional().catch(null);
-
-/** 归档草稿：分类、政策要素、督办事项、会议。只是草稿，用户确认并提交成功后才入库。 */
-export const ArchiveSchema = z.object({
-  handling: z.array(z.enum(["policy", "task", "meeting", "info"])).max(4).catch([]),
-  domains: z.array(z.string().max(20)).max(5).catch([]),
-  policy: z
-    .object({
-      doc_no: optText(80),
-      issuer: optText(80),
-      issued_date: optDate,
-      effective_date: optDate,
-      expiry_date: optDate,
-      validity_quote: optText(300),
-      supersedes: z.array(z.string().max(150)).max(10).catch([]),
-      points: z.array(z.object({ text: z.string().max(300), source: z.string().max(200), location: z.string().max(100) })).max(8).catch([]),
-    })
-    .nullable()
-    .optional()
-    .catch(null),
-  tasks: z
-    .array(
-      z.object({
-        item: z.string().min(1).max(300),
-        units: z.array(z.string().max(40)).max(8).catch([]),
-        direction: z.enum(["down", "up"]).catch("down"),
-        deadline: optDate,
-        deadline_text: optText(100),
-        quote: z.string().max(300).catch(""),
-        source: z.string().max(200).catch(""),
-        uncertain: z.boolean().catch(false),
-      }),
-    )
-    .max(10)
-    .catch([]),
-  meeting: z
-    .object({ date: optDate, time_text: optText(100), place: optText(150), requirements: optText(500) })
-    .nullable()
-    .optional()
-    .catch(null),
-  task_links: z
-    .array(
-      z.object({
-        task_id: z.string().max(40),
-        item: z.string().max(300).catch(""),
-        action: z.enum(["progress", "done", "merge"]).catch("progress"),
-        note: z.string().max(300).catch(""),
-        new_deadline: optDate,
-      }),
-    )
-    .max(5)
-    .catch([]),
-  entities: z
-    .array(z.object({ name: z.string().min(2).max(60), type: z.enum(["project", "community", "company", "other"]).catch("other") }))
-    .max(8)
-    .catch([]),
-  related: z
-    .array(z.object({ doc_id: z.string().max(80), title: z.string().max(200), relation: z.enum(["related", "supplements", "conflicts", "supersedes"]).catch("related"), note: z.string().max(300).catch("") }))
-    .max(8)
-    .catch([]),
-});
-export type Archive = z.infer<typeof ArchiveSchema>;
-export const EMPTY_ARCHIVE: Archive = { handling: [], domains: [], policy: null, tasks: [], meeting: null, task_links: [], entities: [], related: [] };
-
-export const ARCHIVE_JSON = {
-  type: "object",
-  description: "归档草稿（分类与抽取）。日期一律 YYYY-MM-DD；原文没有或拿不准就留 null 并写入 needs_human_check，不得臆造。",
-  properties: {
-    handling: { type: "array", items: { type: "string", enum: ["policy", "task", "meeting", "info"] }, description: "处理方式，可多选：policy 政策/制度性文件（办法、规定、意见、标准等，需长期参照）；task 有需落实或报送的事项；meeting 会议/活动通知；info 信息通报类，阅知即可" },
-    domains: { type: "array", items: { type: "string" }, description: "业务领域，从给定清单中选 1~3 个" },
-    policy: {
-      type: ["object", "null"],
-      description: "仅 policy 类填写",
-      properties: {
-        doc_no: { type: ["string", "null"], description: "发文字号，如 灵政办发〔2026〕12号" },
-        issuer: { type: ["string", "null"] },
-        issued_date: { type: ["string", "null"] },
-        effective_date: { type: ["string", "null"], description: "施行日期" },
-        expiry_date: { type: ["string", "null"], description: "有效期截止日期" },
-        validity_quote: { type: ["string", "null"], description: "关于施行/有效期/废止的原文" },
-        supersedes: { type: "array", items: { type: "string" }, description: "本文件声明废止或替代的文件（文号或标题）" },
-        points: { type: "array", items: { type: "object", properties: { text: { type: "string" }, source: { type: "string" }, location: { type: "string" } }, required: ["text", "source", "location"] }, description: "3~5 条要点，每条带出处" },
-      },
-    },
-    tasks: {
-      type: "array",
-      description: "需要落实或报送的事项（仅与本局或分管单位相关的）",
-      items: {
-        type: "object",
-        properties: {
-          item: { type: "string", description: "事项，一句话" },
-          units: { type: "array", items: { type: "string" }, description: "责任单位（分管单位或本局）" },
-          direction: { type: "string", enum: ["down", "up"], description: "down 交办分管单位落实；up 本局需向上级报送" },
-          deadline: { type: ["string", "null"], description: "截止日期 YYYY-MM-DD；原文无明确日期为 null" },
-          deadline_text: { type: ["string", "null"], description: "原文对期限的表述" },
-          quote: { type: "string", description: "原文依据" },
-          source: { type: "string", description: "出处，如 附件1 p2" },
-          uncertain: { type: "boolean", description: "责任单位或期限拿不准时为 true" },
-        },
-        required: ["item", "units", "direction", "deadline", "quote", "source", "uncertain"],
-      },
-    },
-    meeting: { type: ["object", "null"], properties: { date: { type: ["string", "null"] }, time_text: { type: ["string", "null"] }, place: { type: ["string", "null"] }, requirements: { type: ["string", "null"] } } },
-    task_links: {
-      type: "array",
-      description: "用 search_tasks 查到的已有督办事项与本件的关系：本件是该事项的办理回复/报送材料（progress 记进展，或 done 可办结）；本件是对该事项的催办、补充或延期通知（merge 合并，不新建事项，可给 new_deadline）。没有就空数组。被合并的事项不要再写进 tasks。",
-      items: {
-        type: "object",
-        properties: {
-          task_id: { type: "string" },
-          item: { type: "string", description: "该事项内容（照抄）" },
-          action: { type: "string", enum: ["progress", "done", "merge"] },
-          note: { type: "string", description: "进展说明，如 “房管所已报送巡查台账”" },
-          new_deadline: { type: ["string", "null"], description: "延期后的截止日期 YYYY-MM-DD，没有为 null" },
-        },
-        required: ["task_id", "item", "action", "note", "new_deadline"],
-      },
-    },
-    entities: {
-      type: "array",
-      description: "本件涉及的具体项目、小区、企业（专有名称，不要泛称），用于串联线索",
-      items: { type: "object", properties: { name: { type: "string" }, type: { type: "string", enum: ["project", "community", "company", "other"] } }, required: ["name", "type"] },
-    },
-    related: {
-      type: "array",
-      description: "用 search_knowledge 查到的相关旧文件（没有就空数组）",
-      items: { type: "object", properties: { doc_id: { type: "string" }, title: { type: "string" }, relation: { type: "string", enum: ["related", "supplements", "conflicts", "supersedes"] }, note: { type: "string" } }, required: ["doc_id", "title", "relation", "note"] },
-    },
-  },
-  required: ["handling", "domains", "tasks"],
-};
+import { ArchiveSchema, ARCHIVE_JSON, EMPTY_ARCHIVE, type Archive } from "../memory/archive-types.js";
+export { ArchiveSchema, ARCHIVE_JSON, EMPTY_ARCHIVE, type Archive };
 
 export const CardSchema = z.object({
   summary: z.string().min(1).max(1500),
@@ -251,7 +120,7 @@ export function systemPrompt(app: App): string {
     "- 读取结果中的 completeness 不是 complete、或有“需复核”（如疑似手写）时，必须在 completeness_notes / needs_human_check 中如实写明，不得猜测补全。",
     "- 你只能读取当前这一件公文；无法提交、批准或登录，也不要建议用户把密码告诉你。",
     `- ${ctx.injection_notice}`,
-    `- 同时给出归档草稿 archive：处理方式可多选；业务领域从【${(ctx.domains ?? []).join("、")}】中选 1~3 个；政策性文件填 policy（文号、施行/有效期、废止的旧文件、3~5 条带出处的要点）；需落实或报送的事项逐条填 tasks（责任单位、截止日期、原文依据，向上级报送的 direction=up）；会议通知填 meeting。日期必须有原文依据，拿不准留 null、uncertain=true 并写进 needs_human_check。`,
+    `- 同时给出归档草稿 archive：处理方式可多选；业务领域从【${(ctx.domains ?? []).join("、")}】中选 1~3 个；政策性文件填 policy（文号、施行/有效期、废止的旧文件、3~5 条带出处的要点）；需落实或报送的事项逐条填 tasks（责任单位、截止日期、原文依据，向上级报送的 direction=up）；会议通知填 meeting；多场会议同时填 meetings，每场附 quote/source。日期必须有原文依据，拿不准留 null、uncertain=true 并写进 needs_human_check。`,
     "- 可用 search_knowledge 查知识库中相关的旧政策，在 archive.related 中注明相关、补充、冲突或替代关系（没有就空数组）。",
     "- 本件像是下级单位的回复、报送材料，或上级的催办、补充、延期通知时，用 search_tasks 查督办台账，在 archive.task_links 中关联已有事项（回复记 progress/done，催办延期记 merge 并且不要重复写进 tasks）。",
     "- archive.entities 列出本件涉及的具体项目、小区、企业名称（专有名称）。",
@@ -325,7 +194,7 @@ export async function runTool(app: App, requestId: string, name: string, args: R
       const q = typeof args["query"] === "string" ? (args["query"] as string) : "";
       const r = app.memory.search(q, { include_inactive: true, limit: 6, exclude_request_id: requestId });
       const history = app.memory.entityHistory(app.memory.entitiesIn(q), requestId);
-      return clip(JSON.stringify({ results: r, ...(history.length ? { entity_history: history } : {}), note: r.length || history.length ? undefined : "知识库中没有相关文件" }), cap);
+      return clip(JSON.stringify({ cloud_policies: app.publish?.search(q) ?? [], local_history: app.content.search(q, {principalId:"reviewer",kind:"internal-model",capabilities:["internal:read"]}), results: r, ...(history.length ? { entity_history: history } : {}), note: r.length || history.length ? undefined : "知识库中没有相关文件" }), cap);
     }
     if (name === "search_tasks") {
       const q = typeof args["query"] === "string" ? (args["query"] as string) : "";

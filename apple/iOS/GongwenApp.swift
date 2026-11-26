@@ -35,7 +35,7 @@ struct GongwenApp: App {
         WindowGroup {
             Group {
                 if model.paired {
-                    MainTabs()
+                    AssistantLockView { MainTabs() }
                 } else {
                     PairingView()
                 }
@@ -62,6 +62,9 @@ struct MainTabs: View {
                 .tabItem { Label("督办", systemImage: "checklist") }
                 .badge((model.me?.reminders.overdue ?? 0) + (model.me?.reminders.soon ?? 0))
                 .tag(1)
+            NavigationStack { ContentInboxView() }
+                .tabItem { Label("助理", systemImage: "tray.full") }
+                .tag(3)
             NavigationStack { MeView() }
                 .tabItem { Label("我的", systemImage: "person.crop.circle") }
                 .tag(2)

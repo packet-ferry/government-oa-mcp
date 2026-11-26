@@ -84,6 +84,23 @@ describe("PaddleOCR 复识别路由（假进程）", () => {
     expect(res.map((x) => x.ok)).toEqual([true, false]);
     worker.stop();
   });
+
+  it("关闭：先关输入让进程自行退出（不发信号）；卡死的进程超时后强制结束，关闭不挂住", async () => {
+    const { worker } = setup({}, "ok");
+    await worker.ocr([path.join(FIXTURE_DIR, "scan.png")]);
+    let t0 = Date.now();
+    await worker.stop({ grace_ms: 3_000 });
+    expect(Date.now() - t0).toBeLessThan(2_000); // 读到 EOF 即退出，未等到 SIGTERM
+
+    process.env.FAKE_PADDLE_MODE = "stubborn";
+    await worker.ocr([path.join(FIXTURE_DIR, "scan.png")]);
+    t0 = Date.now();
+    await worker.stop({ grace_ms: 300 });
+    expect(Date.now() - t0).toBeLessThan(2_000); // 忽略 EOF 与 SIGTERM，最终 SIGKILL
+    process.env.FAKE_PADDLE_MODE = "ok";
+    expect((await worker.ocr([path.join(FIXTURE_DIR, "scan.png")]))[0]!.ok).toBe(true); // 之后可重新启动
+    await worker.stop();
+  });
 });
 
 const REAL = defaultConfig().ocr.paddle;
@@ -91,7 +108,10 @@ describe.skipIf(!existsSync(REAL.python) || !existsSync(REAL.models_dir))("Paddl
   it("离线加载本地模型并识别印刷样本", async () => {
     const worker = new PaddleWorker({ ...REAL, request_timeout_ms: 120_000 });
     const [r] = await worker.ocr([path.join(FIXTURE_DIR, "scan.png")]);
-    worker.stop();
+    // 关闭不能落入 Paddle/glog 的信号处理器（曾导致卡死并被系统记为 Python 崩溃）：读到 EOF 即正常退出
+    const t0 = Date.now();
+    await worker.stop({ grace_ms: 10_000 });
+    expect(Date.now() - t0).toBeLessThan(8_000);
     expect(r!.ok).toBe(true);
     expect((r!.lines ?? []).map((l) => l.text).join("").replace(/\s/g, "")).toContain("房管所负责公房安全巡查");
   }, 180_000);

@@ -46,7 +46,7 @@ export class PaddleWorker {
       this.proc = proc;
       const timer = setTimeout(() => {
         reject(new OaError("HELPER_UNAVAILABLE", "PaddleOCR 启动超时", { timeout_ms: this.cfg.startup_timeout_ms }));
-        this.stop();
+        void this.stop({ force: true });
       }, this.cfg.startup_timeout_ms);
       let started = false;
       proc.stderr!.on("data", () => undefined); // 模型日志丢弃（不含业务内容）
@@ -106,7 +106,7 @@ export class PaddleWorker {
         const timer = setTimeout(() => {
           this.pending.delete(id);
           reject(new OaError("EXTRACTION_INCOMPLETE", "PaddleOCR 识别超时", { timeout_ms: this.cfg.request_timeout_ms }));
-          this.stop(); // 卡住的进程直接重启，避免后续请求排队
+          void this.stop({ force: true }); // 卡住的进程直接结束重启，避免后续请求排队
         }, this.cfg.request_timeout_ms);
         if (!this.proc?.stdin) {
           clearTimeout(timer);
@@ -122,14 +122,43 @@ export class PaddleWorker {
     return next;
   }
 
-  stop(): void {
-    try {
-      this.proc?.stdin?.end();
-      this.proc?.kill("SIGTERM");
-    } catch {
-      /* ignore */
-    }
+  /**
+   * 结束识别进程。正常关闭：先关 stdin 让它读到 EOF 自行退出，超时再 SIGTERM、SIGKILL
+   * （直接 SIGTERM 会落入 Paddle/glog 的信号处理器，打印调用栈时段错误，系统记为崩溃）。
+   * force：进程卡住或启动超时，不等待，直接 SIGKILL。返回的 Promise 在进程退出（或放弃等待）后完成。
+   */
+  stop(opts: { force?: boolean; grace_ms?: number } = {}): Promise<void> {
+    const proc = this.proc;
     this.proc = undefined;
     this.ready = undefined;
+    if (!proc || proc.exitCode !== null || proc.signalCode !== null) return Promise.resolve();
+    const grace = opts.grace_ms ?? 3000;
+    return new Promise<void>((resolve) => {
+      const timers: NodeJS.Timeout[] = [];
+      const done = () => {
+        timers.forEach(clearTimeout);
+        resolve();
+      };
+      proc.once("exit", done);
+      const kill = (sig: NodeJS.Signals) => {
+        try {
+          proc.kill(sig);
+        } catch {
+          /* ignore */
+        }
+      };
+      if (opts.force) {
+        kill("SIGKILL");
+      } else {
+        try {
+          proc.stdin?.end();
+        } catch {
+          /* ignore */
+        }
+        timers.push(setTimeout(() => kill("SIGTERM"), grace));
+        timers.push(setTimeout(() => kill("SIGKILL"), grace * 2));
+      }
+      timers.push(setTimeout(done, grace * 3)); // 兜底：无论如何不让关闭流程挂住
+    });
   }
 }

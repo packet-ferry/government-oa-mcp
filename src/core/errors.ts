@@ -17,6 +17,11 @@ export const ERROR_CODES = [
   "INVALID_ARGUMENT",
   "HELPER_UNAVAILABLE",
   "LIMIT_EXCEEDED",
+  "POLICY_DENIED",
+  "ASR_UNAVAILABLE",
+  "AUDIO_INVALID",
+  "SYNC_UNCERTAIN",
+  "CLOUD_AUTH_REQUIRED",
   "INTERNAL",
 ] as const;
 
@@ -39,6 +44,11 @@ const DEFAULTS: Record<ErrorCode, { retryable: boolean; needs_user_action: boole
   INVALID_ARGUMENT: { retryable: false, needs_user_action: false },
   HELPER_UNAVAILABLE: { retryable: false, needs_user_action: true },
   LIMIT_EXCEEDED: { retryable: false, needs_user_action: false },
+  POLICY_DENIED: { retryable: false, needs_user_action: true },
+  ASR_UNAVAILABLE: { retryable: true, needs_user_action: true },
+  AUDIO_INVALID: { retryable: false, needs_user_action: true },
+  SYNC_UNCERTAIN: { retryable: false, needs_user_action: true },
+  CLOUD_AUTH_REQUIRED: { retryable: false, needs_user_action: true },
   INTERNAL: { retryable: false, needs_user_action: false },
 };
 

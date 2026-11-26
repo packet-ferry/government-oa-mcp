@@ -17,6 +17,7 @@ export interface DeviceRow {
   revoked_at: number | null;
   push_token: string | null;
   push_env: string | null;
+  restricted_access?: number;
 }
 
 const PAIRING_TTL_MS = 5 * 60_000;
@@ -89,6 +90,7 @@ export function requestMessage(method: string, pathWithQuery: string, ts: string
 export class Devices {
   constructor(private readonly app: App) {
     app.store.db.exec(DEVICE_SCHEMA);
+    if(!(app.store.db.prepare("PRAGMA table_info(devices)").all() as {name:string}[]).some(c=>c.name==="restricted_access")) app.store.db.exec("ALTER TABLE devices ADD COLUMN restricted_access INTEGER NOT NULL DEFAULT 0");
   }
 
   private get db() {

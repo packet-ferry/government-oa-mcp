@@ -1,3 +1,4 @@
+import { migrate } from "./migrations.js";
 // 共享 SQLite（WAL）：跨进程租约、页所有权、缓存/manifest、提交状态。
 import { chmodSync, existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
@@ -272,6 +273,7 @@ export class Store {
     this.db.exec("PRAGMA foreign_keys = ON;");
     this.retryBusy(() => this.db.exec(SCHEMA));
     this.retryBusy(() => this.addColumns("web_cards", { archive_json: "TEXT", archive_status: "TEXT NOT NULL DEFAULT 'none'" }));
+    this.retryBusy(() => migrate(this.db));
     if (fresh) chmodSync(file, 0o600);
     this.db.prepare("INSERT OR IGNORE INTO meta(key, value) VALUES ('schema_version', ?)").run(String(SCHEMA_VERSION));
   }

@@ -261,6 +261,7 @@
       });
       $(".error", el).textContent = c.error || "";
       if (window.OAMemory) window.OAMemory.renderArchive(el, c);
+      window.OAAssistant?.oaCardPublication($(".body", el), c);
       box.appendChild(el);
     }
     renderApproveBar();
@@ -312,7 +313,12 @@
         r = reply.result;
       } else r = await api("/api/approve", { body: { card_ids: ids } });
       selected.clear();
-      toast(r.rejected.length ? `已开始提交；${r.rejected.length} 件未能冻结：${r.rejected.map((x) => x.reason).join("；")}` : "已开始提交，结果会自动更新");
+      if (r.rejected.length) {
+        const reasons = r.rejected.map(x => x.reason).join("；");
+        toast(`${r.preview_id ? "部分已开始提交" : "未开始提交"}；${r.rejected.length} 件未能冻结：${reasons}`, !r.preview_id);
+      } else {
+        toast("已开始提交，结果会自动更新");
+      }
       await loadBatch(batchId);
     } catch (e) {
       toast(e.message, true);

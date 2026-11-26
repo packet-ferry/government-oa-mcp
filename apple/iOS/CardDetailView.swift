@@ -1,4 +1,4 @@
-// 卡片详情：摘要、关系、证据、读取情况、归档草稿（只读）、拟办意见（可改）、追问、核验结果。
+// 卡片详情：摘要、关系、证据、读取情况、归档草稿（可核对修改）、拟办意见（可改）、追问、核验结果。
 import SwiftUI
 
 struct CardDetailView: View {
@@ -35,17 +35,8 @@ struct CardDetailView: View {
                         ForEach(k.needs_human_check, id: \.self) { n in Label(n, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(Theme.warn) }
                     }
                 }
-                if let a = c.archive, c.archive_status != "excluded" {
-                    Section("归档（提交成功后入库）") {
-                        Text(a.handling.map { ["policy": "政策文件", "task": "督办事项", "meeting": "会议活动", "info": "信息通报"][$0] ?? $0 }.joined(separator: "、") + (a.domains.isEmpty ? "" : " · " + a.domains.joined(separator: "、"))).font(.footnote)
-                        ForEach(Array(a.tasks.enumerated()), id: \.offset) { _, t in
-                            VStack(alignment: .leading) {
-                                Text(t.item).font(.subheadline)
-                                Text("\(t.units.joined(separator: "、").isEmpty ? "责任单位未定" : t.units.joined(separator: "、")) · 截止 \(t.deadline ?? t.deadline_text ?? "未定")\(t.direction == "up" ? " · 向上报送" : "")").font(.caption).foregroundStyle((t.uncertain ?? false) ? Theme.warn : .secondary)
-                            }
-                        }
-                        if c.uncertainTasks { Text("有需核对的事项：请在 Mac 工作台核对后再批准").font(.caption).foregroundStyle(Theme.warn) }
-                    }
+                if c.archive != nil {
+                    ArchiveSection(card: c)
                 }
                 Section("拟办意见") {
                     TextEditor(text: $opinion).font(Theme.opinion(18)).frame(minHeight: 110).disabled(!(c.status == "ready" || c.status == "submit_failed"))

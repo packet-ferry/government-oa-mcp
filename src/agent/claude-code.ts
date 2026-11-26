@@ -80,6 +80,7 @@ export class ClaudeCodeReviewer {
 
   /** 运行 claude -p，挂载按 env 锁定范围的只读 MCP。 */
   async runScoped(scopeEnv: Record<string, string>, allowed: string[], prompt: string, system: string, schema: object, signal?: AbortSignal): Promise<CliResult> {
+    if(this.app.config.security.enabled) throw new OaError("POLICY_DENIED", "内部上下文禁止启动云端 CLI");
     const cc = this.app.config.llm.claude_code;
     const dir = this.tmpDir();
     const id = randomUUID();

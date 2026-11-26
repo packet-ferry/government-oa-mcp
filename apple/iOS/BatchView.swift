@@ -90,7 +90,7 @@ struct BatchView: View {
         let ids = cards.filter { selected.contains($0.card_id) && $0.approvable }.map(\.card_id)
         guard !ids.isEmpty else { return }
         if let bad = cards.first(where: { ids.contains($0.card_id) && $0.uncertainTasks }) {
-            model.error = "《\(bad.title)》有需核对的督办事项，请先在 Mac 工作台核对归档信息"
+            model.error = "《\(bad.title)》有需核对的督办事项：请打开该件，在“督办事项”中核对并保存后再批准"
             return
         }
         approving = true

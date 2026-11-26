@@ -25,7 +25,8 @@ struct Pairing: Codable, Sendable {
 final class APIClient: @unchecked Sendable {
     static let shared = APIClient()
     private let session: URLSession = {
-        let c = URLSessionConfiguration.default
+        let c = URLSessionConfiguration.ephemeral
+        c.urlCache = nil
         c.timeoutIntervalForRequest = 60
         c.requestCachePolicy = .reloadIgnoringLocalCacheData
         return URLSession(configuration: c)
@@ -57,6 +58,7 @@ final class APIClient: @unchecked Sendable {
 
     func unpair() {
         pairing = nil
+        ProtectedCache.clear()
         DeviceKeys.delete()
     }
 
@@ -91,6 +93,7 @@ final class APIClient: @unchecked Sendable {
         do { (data, resp) = try await session.data(for: req) } catch { throw APIError.network(error.localizedDescription) }
         let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
         guard status == 200 else {
+            if status == 403 { ProtectedCache.clear() }
             let e = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
             let err = e?["error"] as? [String: Any]
             let msg = err?["message"] as? String ?? (String(data: data, encoding: .utf8).map { String($0.prefix(200)) } ?? "请求失败（\(status)）")
@@ -110,6 +113,10 @@ final class APIClient: @unchecked Sendable {
     func retry(_ batchId: String) async throws -> RetryCount { try await post("/batches/\(batchId)/retry", timeout: 120) }
     func saveOpinion(_ cardId: String, _ text: String) async throws -> CardRow { try await post("/cards/\(cardId)/opinion", ["opinion": text]) }
     func ask(_ cardId: String, _ q: String) async throws -> AskAnswer { try await post("/cards/\(cardId)/ask", ["question": q], timeout: 600) }
+    func updateArchive(_ cardId: String, archive: Archive, excluded: Bool) async throws -> CardRow {
+        let obj = try JSONSerialization.jsonObject(with: JSONEncoder().encode(archive))
+        return try await post("/cards/\(cardId)/archive", ["archive": obj, "excluded": excluded])
+    }
     func recheck(_ cardId: String) async throws -> CardRow { try await post("/cards/\(cardId)/recheck", timeout: 120) }
     func tasks(status: String) async throws -> TaskList { try await get("/tasks?status=\(status)") }
     func updateTask(_ id: String, progress: String?, status: String?) async throws -> TaskRow {
