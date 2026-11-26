@@ -32,6 +32,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.majun.gongwen.mac
         PRODUCT_NAME: 公文批阅
+        PRODUCT_MODULE_NAME: GongwenMac
         CODE_SIGN_STYLE: Automatic
         ENABLE_HARDENED_RUNTIME: YES
         GENERATE_INFOPLIST_FILE: NO
@@ -59,7 +60,57 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.majun.gongwen
         PRODUCT_NAME: 公文批阅
+        PRODUCT_MODULE_NAME: GongwenIOS
         CODE_SIGN_STYLE: Automatic
         TARGETED_DEVICE_FAMILY: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         GENERATE_INFOPLIST_FILE: NO
+  GongwenIOSTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [Tests/Unit]
+    dependencies:
+      - target: GongwenIOS
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.majun.gongwen.tests
+        PRODUCT_NAME: GongwenIOSTests
+        PRODUCT_MODULE_NAME: GongwenIOSTests
+        GENERATE_INFOPLIST_FILE: YES
+        CODE_SIGN_STYLE: Automatic
+        TARGETED_DEVICE_FAMILY: "1"
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/公文批阅.app/公文批阅"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+  GongwenIOSE2ETests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [Tests/E2E]
+    dependencies:
+      - target: GongwenIOS
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.majun.gongwen.e2etests
+        PRODUCT_NAME: GongwenIOSE2ETests
+        PRODUCT_MODULE_NAME: GongwenIOSE2ETests
+        GENERATE_INFOPLIST_FILE: YES
+        CODE_SIGN_STYLE: Automatic
+        TARGETED_DEVICE_FAMILY: "1"
+        TEST_TARGET_NAME: GongwenIOS
+schemes:
+  GongwenMac:
+    build:
+      targets:
+        GongwenMac: all
+  GongwenIOS:
+    build:
+      targets:
+        GongwenIOS: all
+        GongwenIOSTests: [test]
+        GongwenIOSE2ETests: [test]
+    test:
+      config: Debug
+      targets:
+        - name: GongwenIOSTests
+          parallelizable: false
+        - name: GongwenIOSE2ETests
+          parallelizable: false

@@ -8,30 +8,58 @@
 
 /* Begin PBXBuildFile section */
 		0331CF3DC9E091EAC5676A69 /* MeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFA8A8B3B676B2FFF2B36894 /* MeView.swift */; };
+		0FC92BA7B798D4C1ED26FBBE /* ProtectedCacheTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 40C109B9D12FF4EE9E5F8C86 /* ProtectedCacheTests.swift */; };
 		17ACF674225F52FA37827E68 /* AppState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 655D65C52D4A6AC29C2E7A55 /* AppState.swift */; };
 		1914F94D7CB770BE176077E1 /* GongwenApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3C04318C66D6760E121B9ED /* GongwenApp.swift */; };
 		1CC1C18E8F8D3D2D94A69A51 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 029E6C553B56248620AA6473 /* Assets.xcassets */; };
 		238803BFEB069B64D690BC38 /* ArchiveEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 268D3CD7E65BE083C191BD6A /* ArchiveEditorView.swift */; };
+		28E5BC88DE5FB38905506C3B /* TasksWeeklySettingsModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 625F1C6CEE039EDDF54AFBEF /* TasksWeeklySettingsModels.swift */; };
 		2CAF5CD088E89FA13B7F9EB9 /* PairingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2215582D50E8DBCE5FC62BE /* PairingView.swift */; };
 		2D158D0397A1B308DA2174D3 /* ProtectedCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C9C8327E52B079D50703BC8 /* ProtectedCache.swift */; };
+		31A3F4AC20C60E95AA3E04BA /* DTODecodingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F9BF5E4F1E88836D7A55614 /* DTODecodingTests.swift */; };
 		33F1C9CA91583C4A7FC6EDDD /* BatchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9DB6D4507BB6AE0215517DC9 /* BatchView.swift */; };
 		3F216C83A85DB2BA3C92D88E /* DeviceKeys.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC34A6072F19AED879D4E79A /* DeviceKeys.swift */; };
 		4B53199009AA9B4538A58991 /* DeviceKeys.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC34A6072F19AED879D4E79A /* DeviceKeys.swift */; };
 		4C868C5D7804AA2911F7A664 /* APIClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED348DAB458591ECDE135A42 /* APIClient.swift */; };
+		51D72EA3A92F63E73327B7F7 /* DeviceKeysBiometricTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4AB19086594425640A55142 /* DeviceKeysBiometricTests.swift */; };
 		577AC6BEBDF4F0826761BA81 /* LoginView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 424A9DB99499186C89C6DEE7 /* LoginView.swift */; };
 		5DB317E54FE6E7689839FB5F /* APIClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED348DAB458591ECDE135A42 /* APIClient.swift */; };
 		5F3668149A6A8C88D13F6580 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B8F4496B377C060DB31C1F3 /* AppModel.swift */; };
 		715759A9620682B9723E57B5 /* WorkbenchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5AB3CC8B1745052851D1F6D /* WorkbenchView.swift */; };
 		7358B181D0C5511F51D4FAE2 /* CardDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F76B3BBE3F97B6B42EDAD495 /* CardDetailView.swift */; };
 		762FAAEFA24E2C50EA56D84B /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5765102FDB6DDA01E8E510D3 /* Theme.swift */; };
+		7B2B2518D59537D874982B9B /* AssistantModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D430DA15853273592995EE5 /* AssistantModels.swift */; };
+		7EE0F10091B21049490F77C6 /* APIClientTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3B3AD44D93BC1B5416C88D24 /* APIClientTests.swift */; };
 		9AC059EDFADF913A2DCCC095 /* ProtectedCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C9C8327E52B079D50703BC8 /* ProtectedCache.swift */; };
+		B0DC585E35338BC63252DA1A /* AssistantModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D430DA15853273592995EE5 /* AssistantModels.swift */; };
+		B229ACE261BBEF35B0F6DC71 /* ReviewModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6FAD02E7BBA853EA2E98FB0 /* ReviewModels.swift */; };
 		BA75E9A387AF7E5011ACEDCC /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33FE6308842EA0F6AB87B636 /* Models.swift */; };
+		BBDF699E6A3D0F2438C07A39 /* TasksWeeklySettingsModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 625F1C6CEE039EDDF54AFBEF /* TasksWeeklySettingsModels.swift */; };
 		C72EC101A0086DE5CA06ACC1 /* LocalService.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC1278D2AAEA40E7618545BC /* LocalService.swift */; };
+		C87311E20D7C6E43179C50B6 /* E2EPlaceholderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A03490BC9C38C3ECDDD2555E /* E2EPlaceholderTests.swift */; };
 		CBCF77464F0AF0949153A461 /* GongwenMacApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5CAB5F65FE9F61E9FB3F343C /* GongwenMacApp.swift */; };
 		D606F035B415E1405A032696 /* TasksView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 800244123D07D6679FA26F0F /* TasksView.swift */; };
 		F60626367D35BDA559C4D221 /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33FE6308842EA0F6AB87B636 /* Models.swift */; };
+		F6760D39F4B1B2819230CBDB /* ReviewModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6FAD02E7BBA853EA2E98FB0 /* ReviewModels.swift */; };
 		FC7816D4794473B5BC54AB67 /* ContentInboxView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E09D57495A88BB019F9C71A6 /* ContentInboxView.swift */; };
 /* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		0117390CAC49E626706745CF /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 1AD5221BA86412A49AD0CB2D /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = F3C8EC0E8B69D4A3D7CF3232;
+			remoteInfo = GongwenIOS;
+		};
+		390A74CAE2090923EB16C243 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 1AD5221BA86412A49AD0CB2D /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = F3C8EC0E8B69D4A3D7CF3232;
+			remoteInfo = GongwenIOS;
+		};
+/* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
 		029E6C553B56248620AA6473 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
@@ -39,20 +67,30 @@
 		1616D8C1502CE21981F2F5B1 /* GongwenMac.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = GongwenMac.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		268D3CD7E65BE083C191BD6A /* ArchiveEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArchiveEditorView.swift; sourceTree = "<group>"; };
 		33FE6308842EA0F6AB87B636 /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
+		3B3AD44D93BC1B5416C88D24 /* APIClientTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = APIClientTests.swift; sourceTree = "<group>"; };
+		40C109B9D12FF4EE9E5F8C86 /* ProtectedCacheTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProtectedCacheTests.swift; sourceTree = "<group>"; };
 		424A9DB99499186C89C6DEE7 /* LoginView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoginView.swift; sourceTree = "<group>"; };
 		5765102FDB6DDA01E8E510D3 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
 		5B8F4496B377C060DB31C1F3 /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
 		5CAB5F65FE9F61E9FB3F343C /* GongwenMacApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GongwenMacApp.swift; sourceTree = "<group>"; };
+		5D430DA15853273592995EE5 /* AssistantModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssistantModels.swift; sourceTree = "<group>"; };
+		5F9BF5E4F1E88836D7A55614 /* DTODecodingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DTODecodingTests.swift; sourceTree = "<group>"; };
+		625F1C6CEE039EDDF54AFBEF /* TasksWeeklySettingsModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TasksWeeklySettingsModels.swift; sourceTree = "<group>"; };
 		655D65C52D4A6AC29C2E7A55 /* AppState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppState.swift; sourceTree = "<group>"; };
 		7D2BBFF979D590F238045DC9 /* GongwenMac.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = GongwenMac.entitlements; sourceTree = "<group>"; };
 		800244123D07D6679FA26F0F /* TasksView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TasksView.swift; sourceTree = "<group>"; };
 		934046D67F8C0F1CFD469779 /* GongwenIOS.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = GongwenIOS.entitlements; sourceTree = "<group>"; };
 		9A8D3717865164222054277D /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		9DB6D4507BB6AE0215517DC9 /* BatchView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BatchView.swift; sourceTree = "<group>"; };
+		A03490BC9C38C3ECDDD2555E /* E2EPlaceholderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = E2EPlaceholderTests.swift; sourceTree = "<group>"; };
+		A6FAD02E7BBA853EA2E98FB0 /* ReviewModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewModels.swift; sourceTree = "<group>"; };
 		B3F495608373706BF82D75DE /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		B411CD3DC21DB436BC770B07 /* GongwenIOS.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = GongwenIOS.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		BC34A6072F19AED879D4E79A /* DeviceKeys.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceKeys.swift; sourceTree = "<group>"; };
+		BEC2070D86783FE4EECF88CF /* GongwenIOSTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = GongwenIOSTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		C2215582D50E8DBCE5FC62BE /* PairingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairingView.swift; sourceTree = "<group>"; };
+		C4AB19086594425640A55142 /* DeviceKeysBiometricTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceKeysBiometricTests.swift; sourceTree = "<group>"; };
+		CA27333B2B14C00D088F5B71 /* GongwenIOSE2ETests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = GongwenIOSE2ETests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		D3C04318C66D6760E121B9ED /* GongwenApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GongwenApp.swift; sourceTree = "<group>"; };
 		DC1278D2AAEA40E7618545BC /* LocalService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalService.swift; sourceTree = "<group>"; };
 		E09D57495A88BB019F9C71A6 /* ContentInboxView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentInboxView.swift; sourceTree = "<group>"; };
@@ -63,6 +101,23 @@
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
+		0A3CFF22C61C818AAA455F15 /* E2E */ = {
+			isa = PBXGroup;
+			children = (
+				A03490BC9C38C3ECDDD2555E /* E2EPlaceholderTests.swift */,
+			);
+			path = E2E;
+			sourceTree = "<group>";
+		};
+		3052FA7F049A7B94A8A0AEAA /* Tests */ = {
+			isa = PBXGroup;
+			children = (
+				0A3CFF22C61C818AAA455F15 /* E2E */,
+				9B5E3A341E2C7E7D97540AA5 /* Unit */,
+			);
+			path = Tests;
+			sourceTree = "<group>";
+		};
 		72A042EC46589D939AC9B610 /* iOS */ = {
 			isa = PBXGroup;
 			children = (
@@ -88,6 +143,8 @@
 			isa = PBXGroup;
 			children = (
 				B411CD3DC21DB436BC770B07 /* GongwenIOS.app */,
+				CA27333B2B14C00D088F5B71 /* GongwenIOSE2ETests.xctest */,
+				BEC2070D86783FE4EECF88CF /* GongwenIOSTests.xctest */,
 				1616D8C1502CE21981F2F5B1 /* GongwenMac.app */,
 			);
 			name = Products;
@@ -97,11 +154,25 @@
 			isa = PBXGroup;
 			children = (
 				ED348DAB458591ECDE135A42 /* APIClient.swift */,
+				5D430DA15853273592995EE5 /* AssistantModels.swift */,
 				BC34A6072F19AED879D4E79A /* DeviceKeys.swift */,
 				33FE6308842EA0F6AB87B636 /* Models.swift */,
 				0C9C8327E52B079D50703BC8 /* ProtectedCache.swift */,
+				A6FAD02E7BBA853EA2E98FB0 /* ReviewModels.swift */,
+				625F1C6CEE039EDDF54AFBEF /* TasksWeeklySettingsModels.swift */,
 			);
 			path = Shared;
+			sourceTree = "<group>";
+		};
+		9B5E3A341E2C7E7D97540AA5 /* Unit */ = {
+			isa = PBXGroup;
+			children = (
+				3B3AD44D93BC1B5416C88D24 /* APIClientTests.swift */,
+				C4AB19086594425640A55142 /* DeviceKeysBiometricTests.swift */,
+				5F9BF5E4F1E88836D7A55614 /* DTODecodingTests.swift */,
+				40C109B9D12FF4EE9E5F8C86 /* ProtectedCacheTests.swift */,
+			);
+			path = Unit;
 			sourceTree = "<group>";
 		};
 		E6F658C710F60171283E5C83 = {
@@ -110,6 +181,7 @@
 				72A042EC46589D939AC9B610 /* iOS */,
 				F1B57194390AA4016C8467F1 /* Mac */,
 				8FF5903D10BCEBA601FFF2D9 /* Shared */,
+				3052FA7F049A7B94A8A0AEAA /* Tests */,
 				7A32B995220E9B50EABF2440 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -147,6 +219,24 @@
 			productReference = 1616D8C1502CE21981F2F5B1 /* GongwenMac.app */;
 			productType = "com.apple.product-type.application";
 		};
+		62FF675BB07B969D48B55CA9 /* GongwenIOSTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 3E04D83BDAAF2A5E89F24850 /* Build configuration list for PBXNativeTarget "GongwenIOSTests" */;
+			buildPhases = (
+				D53C6CB4E059CBFC6B3CCC6A /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				E5491CAA0132F955537714AC /* PBXTargetDependency */,
+			);
+			name = GongwenIOSTests;
+			packageProductDependencies = (
+			);
+			productName = GongwenIOSTests;
+			productReference = BEC2070D86783FE4EECF88CF /* GongwenIOSTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
 		F3C8EC0E8B69D4A3D7CF3232 /* GongwenIOS */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 70249EE7E350A512DB3F8650 /* Build configuration list for PBXNativeTarget "GongwenIOS" */;
@@ -165,6 +255,24 @@
 			productReference = B411CD3DC21DB436BC770B07 /* GongwenIOS.app */;
 			productType = "com.apple.product-type.application";
 		};
+		F7C2A419340C2434BAFE9B5D /* GongwenIOSE2ETests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = E39220E9F16C74764EA971AF /* Build configuration list for PBXNativeTarget "GongwenIOSE2ETests" */;
+			buildPhases = (
+				44361844EE8DE50E65EBA672 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				8993E2BE6E4B1F6657832660 /* PBXTargetDependency */,
+			);
+			name = GongwenIOSE2ETests;
+			packageProductDependencies = (
+			);
+			productName = GongwenIOSE2ETests;
+			productReference = CA27333B2B14C00D088F5B71 /* GongwenIOSE2ETests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -178,9 +286,18 @@
 						DevelopmentTeam = 557B8N6V3H;
 						ProvisioningStyle = Automatic;
 					};
+					62FF675BB07B969D48B55CA9 = {
+						DevelopmentTeam = 557B8N6V3H;
+						ProvisioningStyle = Automatic;
+					};
 					F3C8EC0E8B69D4A3D7CF3232 = {
 						DevelopmentTeam = 557B8N6V3H;
 						ProvisioningStyle = Automatic;
+					};
+					F7C2A419340C2434BAFE9B5D = {
+						DevelopmentTeam = 557B8N6V3H;
+						ProvisioningStyle = Automatic;
+						TestTargetID = F3C8EC0E8B69D4A3D7CF3232;
 					};
 				};
 			};
@@ -200,6 +317,8 @@
 			targets = (
 				43E59D0441E61482E3DB0662 /* GongwenMac */,
 				F3C8EC0E8B69D4A3D7CF3232 /* GongwenIOS */,
+				62FF675BB07B969D48B55CA9 /* GongwenIOSTests */,
+				F7C2A419340C2434BAFE9B5D /* GongwenIOSE2ETests */,
 			);
 		};
 /* End PBXProject section */
@@ -216,18 +335,40 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
+		44361844EE8DE50E65EBA672 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C87311E20D7C6E43179C50B6 /* E2EPlaceholderTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		55071245349A8F63E6A0D61B /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
 				5DB317E54FE6E7689839FB5F /* APIClient.swift in Sources */,
 				17ACF674225F52FA37827E68 /* AppState.swift in Sources */,
+				7B2B2518D59537D874982B9B /* AssistantModels.swift in Sources */,
 				4B53199009AA9B4538A58991 /* DeviceKeys.swift in Sources */,
 				CBCF77464F0AF0949153A461 /* GongwenMacApp.swift in Sources */,
 				C72EC101A0086DE5CA06ACC1 /* LocalService.swift in Sources */,
 				F60626367D35BDA559C4D221 /* Models.swift in Sources */,
 				2D158D0397A1B308DA2174D3 /* ProtectedCache.swift in Sources */,
+				F6760D39F4B1B2819230CBDB /* ReviewModels.swift in Sources */,
+				28E5BC88DE5FB38905506C3B /* TasksWeeklySettingsModels.swift in Sources */,
 				715759A9620682B9723E57B5 /* WorkbenchView.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D53C6CB4E059CBFC6B3CCC6A /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				7EE0F10091B21049490F77C6 /* APIClientTests.swift in Sources */,
+				31A3F4AC20C60E95AA3E04BA /* DTODecodingTests.swift in Sources */,
+				51D72EA3A92F63E73327B7F7 /* DeviceKeysBiometricTests.swift in Sources */,
+				0FC92BA7B798D4C1ED26FBBE /* ProtectedCacheTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -238,6 +379,7 @@
 				4C868C5D7804AA2911F7A664 /* APIClient.swift in Sources */,
 				5F3668149A6A8C88D13F6580 /* AppModel.swift in Sources */,
 				238803BFEB069B64D690BC38 /* ArchiveEditorView.swift in Sources */,
+				B0DC585E35338BC63252DA1A /* AssistantModels.swift in Sources */,
 				33F1C9CA91583C4A7FC6EDDD /* BatchView.swift in Sources */,
 				7358B181D0C5511F51D4FAE2 /* CardDetailView.swift in Sources */,
 				FC7816D4794473B5BC54AB67 /* ContentInboxView.swift in Sources */,
@@ -248,14 +390,69 @@
 				BA75E9A387AF7E5011ACEDCC /* Models.swift in Sources */,
 				2CAF5CD088E89FA13B7F9EB9 /* PairingView.swift in Sources */,
 				9AC059EDFADF913A2DCCC095 /* ProtectedCache.swift in Sources */,
+				B229ACE261BBEF35B0F6DC71 /* ReviewModels.swift in Sources */,
 				D606F035B415E1405A032696 /* TasksView.swift in Sources */,
+				BBDF699E6A3D0F2438C07A39 /* TasksWeeklySettingsModels.swift in Sources */,
 				762FAAEFA24E2C50EA56D84B /* Theme.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
 
+/* Begin PBXTargetDependency section */
+		8993E2BE6E4B1F6657832660 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = F3C8EC0E8B69D4A3D7CF3232 /* GongwenIOS */;
+			targetProxy = 390A74CAE2090923EB16C243 /* PBXContainerItemProxy */;
+		};
+		E5491CAA0132F955537714AC /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = F3C8EC0E8B69D4A3D7CF3232 /* GongwenIOS */;
+			targetProxy = 0117390CAC49E626706745CF /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
 /* Begin XCBuildConfiguration section */
+		10EA47FD5E2685886EA14895 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.majun.gongwen.tests;
+				PRODUCT_MODULE_NAME = GongwenIOSTests;
+				PRODUCT_NAME = GongwenIOSTests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/公文批阅.app/公文批阅";
+			};
+			name = Debug;
+		};
+		2589C62EFA54C1BFB78F5DBD /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.majun.gongwen.e2etests;
+				PRODUCT_MODULE_NAME = GongwenIOSE2ETests;
+				PRODUCT_NAME = GongwenIOSE2ETests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_TARGET_NAME = GongwenIOS;
+			};
+			name = Debug;
+		};
 		3977A2D3E593A0B8B955698E /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -270,9 +467,30 @@
 					"@executable_path/Frameworks",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.majun.gongwen;
+				PRODUCT_MODULE_NAME = GongwenIOS;
 				PRODUCT_NAME = "公文批阅";
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+		59DE5D4530BB280D3D39C56A /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.majun.gongwen.tests;
+				PRODUCT_MODULE_NAME = GongwenIOSTests;
+				PRODUCT_NAME = GongwenIOSTests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/公文批阅.app/公文批阅";
 			};
 			name = Release;
 		};
@@ -357,6 +575,7 @@
 					"@executable_path/../Frameworks",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.majun.gongwen.mac;
+				PRODUCT_MODULE_NAME = GongwenMac;
 				PRODUCT_NAME = "公文批阅";
 				SDKROOT = macosx;
 			};
@@ -435,6 +654,7 @@
 					"@executable_path/Frameworks",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.majun.gongwen;
+				PRODUCT_MODULE_NAME = GongwenIOS;
 				PRODUCT_NAME = "公文批阅";
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = 1;
@@ -456,8 +676,29 @@
 					"@executable_path/../Frameworks",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.majun.gongwen.mac;
+				PRODUCT_MODULE_NAME = GongwenMac;
 				PRODUCT_NAME = "公文批阅";
 				SDKROOT = macosx;
+			};
+			name = Release;
+		};
+		EC7DEE0F6E4843B0B58EAFE2 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.majun.gongwen.e2etests;
+				PRODUCT_MODULE_NAME = GongwenIOSE2ETests;
+				PRODUCT_NAME = GongwenIOSE2ETests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_TARGET_NAME = GongwenIOS;
 			};
 			name = Release;
 		};
@@ -473,11 +714,29 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;
 		};
+		3E04D83BDAAF2A5E89F24850 /* Build configuration list for PBXNativeTarget "GongwenIOSTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				10EA47FD5E2685886EA14895 /* Debug */,
+				59DE5D4530BB280D3D39C56A /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
 		70249EE7E350A512DB3F8650 /* Build configuration list for PBXNativeTarget "GongwenIOS" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				C10810D5BC438C210E0EC440 /* Debug */,
 				3977A2D3E593A0B8B955698E /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		E39220E9F16C74764EA971AF /* Build configuration list for PBXNativeTarget "GongwenIOSE2ETests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				2589C62EFA54C1BFB78F5DBD /* Debug */,
+				EC7DEE0F6E4843B0B58EAFE2 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;

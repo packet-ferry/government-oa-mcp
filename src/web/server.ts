@@ -297,9 +297,11 @@ export class WebServer {
     const method = req.method ?? "GET";
     if (method !== "GET" && method !== "POST") return this.json(res, 405, { error: { code: "INVALID_ARGUMENT", message: "方法不允许" } });
     const v1Limit =
-      p === "/api/v1/assistant/releases/prepare-oa-card" || p === "/api/v1/assistant/releases/prepare"
-        ? RELEASE_BODY_LIMIT
-        : undefined;
+      p === "/api/v1/assistant/audio/gemini" || p === "/api/v1/assistant/audio/local"
+        ? GEMINI_AUDIO_BODY_LIMIT
+        : p === "/api/v1/assistant/releases/prepare-oa-card" || p === "/api/v1/assistant/releases/prepare"
+          ? RELEASE_BODY_LIMIT
+          : undefined;
     const raw = method === "POST" ? await rawBody(req, v1Limit) : Buffer.alloc(0);
     const b = parseJson(raw);
     // 配对登记：凭一次性配对码，不需要设备签名
@@ -309,29 +311,32 @@ export class WebServer {
     }
     const h = (k: string) => (req.headers[k] as string | undefined) ?? undefined;
     const device = this.wb.devices.authenticate({ device: h("x-oa-device"), ts: h("x-oa-timestamp"), nonce: h("x-oa-nonce"), sig: h("x-oa-signature") }, method, `${p}${url.search}`, raw);
-    if(this.app.config.security.enabled && !this.app.config.security.trusted_device_ids.includes(device.device_id) && !device.restricted_access) return this.json(res,403,{error:{code:"POLICY_DENIED",message:"请在本机配置中授权此设备读取内部内容"}});
-    if(p.startsWith("/api/v1/assistant/")) return this.json(res,200,await assistantRequest(this.app,method,p.replace("/api/v1/","/"),b,user));
+    if (this.app.config.security.enabled && !this.app.config.security.trusted_device_ids.includes(device.device_id) && !device.restricted_access)
+      return this.json(res, 403, { error: { code: "POLICY_DENIED", message: "请在本机配置中授权此设备读取内部内容" } });
+    if (method === "GET") {
+      if (p === "/api/v1/me") return this.json(res, 200, { user, device: { device_id: device.device_id, name: device.name, platform: device.platform }, model: this.wb.reviewerLabel(), running_batch: this.wb.runningBatch(), reminders: await this.app.googleTasks.reminders() });
+      if (p === "/api/v1/tasks/google/setup") return this.json(res, 200, { ...await this.googleTasksSetup.status(), active: Boolean(this.app.googleTasks.listId) });
+      if (p === "/api/v1/assistant/google/setup") return this.json(res, 200, { ...await this.googleSetup.status(), sync_enabled: this.app.config.cloud.enabled });
+      return this.get(p.replace("/api/v1/", "/api/"), url, user, req, res);
+    }
     if (p === "/api/v1/tasks/google/setup") throw new OaError("POLICY_DENIED", "请在 Mac 工作台配置 Google Tasks");
-    if (p === "/api/v1/me") return this.json(res, 200, { user, device: { device_id: device.device_id, name: device.name, platform: device.platform }, model: this.wb.reviewerLabel(), running_batch: this.wb.runningBatch(), reminders: await this.app.googleTasks.reminders() });
-    if (method === "POST") {
-      if (p === "/api/v1/approve/challenge") {
-        const ids = Array.isArray(b["card_ids"]) ? (b["card_ids"] as unknown[]).map(String).slice(0, 50) : [];
-        return this.json(res, 200, await this.wb.approveChallenge(ids, device.device_id));
-      }
-      if (p === "/api/v1/approve/confirm") return this.json(res, 200, this.wb.approveConfirm(device.device_id, String(b["challenge_id"] ?? ""), String(b["signature"] ?? ""), user));
-      if (p === "/api/v1/push/token") {
-        this.wb.devices.setPushToken(device.device_id, String(b["token"] ?? ""), String(b["env"] ?? ""));
-        return this.json(res, 200, { ok: true });
-      }
-      if (p === "/api/v1/approve" || p.startsWith("/api/v1/settings") || p.startsWith("/api/v1/devices")) {
-        return this.json(res, 403, { error: { code: "CONFIRMATION_REQUIRED", message: "该操作不能从 App 直接调用" } });
-      }
-      return this.post(p.replace("/api/v1/", "/api/"), b, user, res);
+    if (p === "/api/v1/assistant/google/setup") throw new OaError("POLICY_DENIED", "请在 Mac 工作台配置 Google Docs");
+    if (p === "/api/v1/approve/challenge") {
+      const ids = Array.isArray(b["card_ids"]) ? (b["card_ids"] as unknown[]).map(String).slice(0, 50) : [];
+      return this.json(res, 200, await this.wb.approveChallenge(ids, device.device_id));
     }
-    if (p.startsWith("/api/v1/settings") || p.startsWith("/api/v1/devices")) {
-      return this.json(res, 403, { error: { code: "CONFIRMATION_REQUIRED", message: "该接口不对 App 开放" } });
+    if (p === "/api/v1/approve/confirm") return this.json(res, 200, this.wb.approveConfirm(device.device_id, String(b["challenge_id"] ?? ""), String(b["signature"] ?? ""), user));
+    if (p === "/api/v1/push/token") {
+      this.wb.devices.setPushToken(device.device_id, String(b["token"] ?? ""), String(b["env"] ?? ""));
+      return this.json(res, 200, { ok: true });
     }
-    return this.get(p.replace("/api/v1/", "/api/"), url, user, req, res);
+    if (p === "/api/v1/approve") {
+      return this.json(res, 403, { error: { code: "CONFIRMATION_REQUIRED", message: "该操作不能从 App 直接调用" } });
+    }
+    if ((p.startsWith("/api/v1/settings") || p.startsWith("/api/v1/devices")) && this.app.config.security.enabled && !this.app.config.security.trusted_device_ids.includes(device.device_id)) {
+      return this.json(res, 403, { error: { code: "POLICY_DENIED", message: "仅可信设备可修改工作台设置或管理设备" } });
+    }
+    return this.post(p.replace("/api/v1/", "/api/"), b, user, res);
   }
 
   private async get(p: string, url: URL, user: string, req: http.IncomingMessage, res: http.ServerResponse, kind: "tailscale" | "local-native" | "local-web" = "tailscale"): Promise<void> {

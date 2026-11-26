@@ -752,8 +752,9 @@ describe("原生客户端：设备配对、签名请求、Face ID 签名批准",
     // 推送 token
     expect((await dev.call("/api/v1/push/token", { body: { token: "ab".repeat(32), env: "development" } })).status).toBe(200);
     expect(((await call("/api/devices")).data.devices as any[]).find((d) => d.device_id === dev.id).push).toBe(true);
-    // App 不能管理设备或改设置
-    expect((await dev.call("/api/v1/settings")).status).toBe(403);
+    // 已配对设备可读取设置，但不能触发桌面 Google OAuth 流程或直接批准
+    expect((await dev.call("/api/v1/settings")).status).toBe(200);
+    expect((await dev.call("/api/v1/tasks/google/setup", { body: {} })).status).toBe(403);
     // 吊销
     expect((await call(`/api/devices/${dev.id}/revoke`, { body: {}, csrf })).status).toBe(200);
     expect((await dev.call("/api/v1/me")).status).toBe(403);

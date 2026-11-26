@@ -7,16 +7,74 @@ import Foundation
 import LocalAuthentication
 import Security
 
-enum DeviceKeyError: LocalizedError {
+enum DeviceKeyError: LocalizedError, Sendable {
     case create(String)
     case sign(String)
     case missing
+
     var errorDescription: String? {
         switch self {
         case .create(let m): return "无法生成设备密钥：\(m)"
         case .sign(let m): return m
         case .missing: return "设备密钥不存在，请重新配对"
         }
+    }
+}
+
+final class BiometricContextHandle: @unchecked Sendable {
+    let context: LAContext
+    init(_ context: LAContext) {
+        self.context = context
+    }
+}
+
+protocol BiometricAuthProviding: Sendable {
+    func authenticate(reason: String, biometricsOnly: Bool) async throws -> BiometricContextHandle?
+}
+
+struct LAContextBiometricAuthProvider: BiometricAuthProviding {
+    func authenticate(reason: String, biometricsOnly: Bool) async throws -> BiometricContextHandle? {
+        let ctx = LAContext()
+        ctx.localizedReason = reason
+        ctx.localizedCancelTitle = "取消"
+        do {
+            _ = try await ctx.evaluatePolicy(
+                biometricsOnly ? .deviceOwnerAuthenticationWithBiometrics : .deviceOwnerAuthentication,
+                localizedReason: reason
+            )
+            return BiometricContextHandle(ctx)
+        } catch {
+            throw DeviceKeyError.sign("未通过身份验证，已取消批准")
+        }
+    }
+}
+
+protocol DeviceKeysProviding: Sendable {
+    var exists: Bool { get }
+    func generate() throws -> (request: String, approval: String)
+    func delete()
+    func signRequest(_ message: Data) throws -> String
+    func signApproval(_ message: Data, reason: String, biometric: any BiometricAuthProviding) async throws -> String
+}
+
+struct LiveDeviceKeysProvider: DeviceKeysProviding {
+    var exists: Bool { DeviceKeys.exists }
+
+    func generate() throws -> (request: String, approval: String) {
+        try DeviceKeys.generate()
+    }
+
+    func delete() {
+        DeviceKeys.delete()
+    }
+
+    func signRequest(_ message: Data) throws -> String {
+        try DeviceKeys.signRequest(message)
+    }
+
+    func signApproval(_ message: Data, reason: String, biometric: any BiometricAuthProviding) async throws -> String {
+        let handle = try await biometric.authenticate(reason: reason, biometricsOnly: DeviceKeys.useSecureEnclave)
+        return try DeviceKeys.sign(try DeviceKeys.load(DeviceKeys.approvalTag, context: handle?.context), message)
     }
 }
 
@@ -66,15 +124,24 @@ enum DeviceKeys {
     }
 
     private static func publicKey(_ priv: SecKey) throws -> String {
-        guard let pub = SecKeyCopyPublicKey(priv), let data = SecKeyCopyExternalRepresentation(pub, nil) as Data? else { throw DeviceKeyError.create("导出公钥失败") }
+        guard let pub = SecKeyCopyPublicKey(priv), let data = SecKeyCopyExternalRepresentation(pub, nil) as Data? else {
+            throw DeviceKeyError.create("导出公钥失败")
+        }
         return data.base64EncodedString()
     }
 
-    private static func load(_ tag: String, context: LAContext? = nil) throws -> SecKey {
-        var q: [CFString: Any] = [kSecClass: kSecClassKey, kSecAttrApplicationTag: Data(tag.utf8), kSecAttrKeyType: kSecAttrKeyTypeECSECPrimeRandom, kSecReturnRef: true]
+    fileprivate static func load(_ tag: String, context: LAContext? = nil) throws -> SecKey {
+        var q: [CFString: Any] = [
+            kSecClass: kSecClassKey,
+            kSecAttrApplicationTag: Data(tag.utf8),
+            kSecAttrKeyType: kSecAttrKeyTypeECSECPrimeRandom,
+            kSecReturnRef: true,
+        ]
         if let context { q[kSecUseAuthenticationContext] = context }
         var item: CFTypeRef?
-        guard SecItemCopyMatching(q as CFDictionary, &item) == errSecSuccess, let item else { throw DeviceKeyError.missing }
+        guard SecItemCopyMatching(q as CFDictionary, &item) == errSecSuccess, let item else {
+            throw DeviceKeyError.missing
+        }
         return item as! SecKey
     }
 
@@ -87,19 +154,10 @@ enum DeviceKeys {
 
     /// 用批准密钥签名：系统弹出 Face ID（reason 为提示文字）
     static func signApproval(_ message: Data, reason: String) async throws -> String {
-        let ctx = LAContext()
-        ctx.localizedReason = reason
-        ctx.localizedCancelTitle = "取消"
-        // 先显式验证，便于给出清楚的取消/失败提示；随后同一上下文签名不再重复弹出
-        do {
-            _ = try await ctx.evaluatePolicy(useSecureEnclave ? .deviceOwnerAuthenticationWithBiometrics : .deviceOwnerAuthentication, localizedReason: reason)
-        } catch {
-            throw DeviceKeyError.sign("未通过身份验证，已取消批准")
-        }
-        return try sign(try load(approvalTag, context: ctx), message)
+        try await LiveDeviceKeysProvider().signApproval(message, reason: reason, biometric: LAContextBiometricAuthProvider())
     }
 
-    private static func sign(_ key: SecKey, _ message: Data) throws -> String {
+    fileprivate static func sign(_ key: SecKey, _ message: Data) throws -> String {
         var err: Unmanaged<CFError>?
         guard let sig = SecKeyCreateSignature(key, .ecdsaSignatureMessageX962SHA256, message as CFData, &err) as Data? else {
             throw DeviceKeyError.sign("签名失败：\(err?.takeRetainedValue().localizedDescription ?? "未知错误")")
