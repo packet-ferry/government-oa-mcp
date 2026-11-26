@@ -275,3 +275,55 @@
   .stepper { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .vol-grid { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* OA 卡片发布到 Google Docs：正文与附件识别清单 */
+.oa-pub-extract {
+  margin: 10px 0 14px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+}
+.oa-pub-extract-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.oa-pub-parts {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 10px;
+}
+.oa-pub-part-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: var(--surface);
+  border: 1px solid var(--line-subtle);
+  cursor: pointer;
+}
+.oa-pub-part-row input[type="checkbox"] {
+  margin-top: 3px;
+  flex-shrink: 0;
+}
+.oa-pub-part-info {
+  min-width: 0;
+  flex: 1;
+}
+.oa-pub-part-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.oa-pub-part-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--fg);
+  word-break: break-word;
+}

@@ -1,4 +1,5 @@
 import { GEMINI_AUDIO_BODY_LIMIT, transcribeGemini } from "../audio/gemini.js";
+import { RELEASE_BODY_LIMIT } from "../content/oa-publish.js";
 import { GoogleSetup } from "./google-setup.js";
 import { assistantRequest } from "./assistant.js";
 // 批阅工作台 Web 服务：只绑定 127.0.0.1，经 `tailscale serve` 以 HTTPS 提供给 tailnet。
@@ -269,7 +270,12 @@ export class WebServer {
     if (p.startsWith("/api/v1/")) return this.v1(p, url, user, req, res);
     if (req.method === "GET") return this.get(p, url, user, req, res, who.kind);
     if (req.method !== "POST") return this.json(res, 405, { error: { code: "INVALID_ARGUMENT", message: "方法不允许" } });
-    const limit = (p === "/api/assistant/audio/gemini" || p === "/api/assistant/audio/local") ? GEMINI_AUDIO_BODY_LIMIT : undefined;
+    const limit =
+      p === "/api/assistant/audio/gemini" || p === "/api/assistant/audio/local"
+        ? GEMINI_AUDIO_BODY_LIMIT
+        : p === "/api/assistant/releases/prepare-oa-card" || p === "/api/assistant/releases/prepare"
+          ? RELEASE_BODY_LIMIT
+          : undefined;
     if (who.kind === "local-native") return this.post(p, await body(req, limit), user, res, who.kind);
     // 写操作：Origin + CSRF
     const token = String(req.headers["x-csrf-token"] ?? "");
@@ -290,7 +296,11 @@ export class WebServer {
   private async v1(p: string, url: URL, user: string, req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     const method = req.method ?? "GET";
     if (method !== "GET" && method !== "POST") return this.json(res, 405, { error: { code: "INVALID_ARGUMENT", message: "方法不允许" } });
-    const raw = method === "POST" ? await rawBody(req) : Buffer.alloc(0);
+    const v1Limit =
+      p === "/api/v1/assistant/releases/prepare-oa-card" || p === "/api/v1/assistant/releases/prepare"
+        ? RELEASE_BODY_LIMIT
+        : undefined;
+    const raw = method === "POST" ? await rawBody(req, v1Limit) : Buffer.alloc(0);
     const b = parseJson(raw);
     // 配对登记：凭一次性配对码，不需要设备签名
     if (p === "/api/v1/devices/register" && method === "POST") {

@@ -2,6 +2,11 @@ import { defaultReleaseCollection, RELEASE_COLLECTIONS } from "../cloud/collecti
 import { analyzeRecording, stageRecordingTasks } from "../agent/recording-review.js";
 import { randomUUID } from "node:crypto";
 import { importMinute } from "../content/feishu-minutes.js";
+import {
+  extractOaCardForRelease,
+  MAX_OA_RELEASE_TEXT_CHARS,
+  type OaCardForRelease,
+} from "../content/oa-publish.js";
 import { z } from "zod";
 import type { App } from "../app.js";
 import { localUser } from "../security/context.js";
@@ -256,11 +261,22 @@ export async function assistantRequest(
       ).run(randomUUID(), id, hash, result, id, hash);
       return { ok: true };
     }
+    if (p === "/assistant/releases/extract-oa-card") {
+      if (!app.releases) throw new OaError("CONFIG_INVALID", "云发布未启用");
+      const card = app.store.db.prepare(
+        "SELECT card_id,request_id,title,status,archive_status,card_json,received_at,final_opinion FROM web_cards WHERE card_id=?",
+      ).get(str(b.card_id)) as OaCardForRelease | undefined;
+      if (!card?.card_json || !["ready", "submit_failed", "submitted"].includes(String(card.status)))
+        throw new OaError("INVALID_ARGUMENT", "请先完成该件公文的批阅");
+      if (card.archive_status === "excluded" || app.config.security.processing_mode !== "non_sensitive")
+        throw new OaError("POLICY_DENIED", "这份公文不允许从批阅卡片发布");
+      return extractOaCardForRelease(app, card);
+    }
     if (p === "/assistant/releases/prepare-oa-card") {
       if (!app.releases) throw new OaError("CONFIG_INVALID", "云发布未启用");
       const card = app.store.db.prepare(
-        "SELECT card_id,request_id,title,status,archive_status,card_json,received_at FROM web_cards WHERE card_id=?",
-      ).get(str(b.card_id));
+        "SELECT card_id,request_id,title,status,archive_status,card_json,received_at,final_opinion FROM web_cards WHERE card_id=?",
+      ).get(str(b.card_id)) as OaCardForRelease | undefined;
       if (!card?.card_json || !["ready", "submit_failed", "submitted"].includes(String(card.status)))
         throw new OaError("INVALID_ARGUMENT", "请先完成该件公文的批阅");
       if (card.archive_status === "excluded" || app.config.security.processing_mode !== "non_sensitive")
@@ -268,18 +284,29 @@ export async function assistantRequest(
       const payload = z.object({
         ...TranscriptPublication.shape,
         collection: z.enum(["政策与办事依据", "OA 公文与办理记录"]),
-        text: z.string().trim().min(1).max(50_000),
+        text: z.string().trim().min(1).max(MAX_OA_RELEASE_TEXT_CHARS),
       }).strict().safeParse(b.payload);
       if (!payload.success) throw new OaError("INVALID_ARGUMENT", "请核对集合、标题和发布正文");
-      const snapshot = JSON.parse(String(card.card_json));
-      const source = app.content.upsertSource({
-        kind: "oa", namespace: "oa-reviewed-card", external_id: String(card.card_id),
-        title: String(card.title), data_class: "internal",
-      });
-      const versionId = app.content.saveVersion(source.source_id, [{
-        unitId: "review-summary", text: String(snapshot.summary),
-      }], { requestId: card.request_id, receivedAt: card.received_at, cardStatus: card.status },
-      "review-summary", "internal");
+
+      let versionId: string | undefined;
+      if (typeof b.version_id === "string" && b.version_id.trim()) {
+        const candidate = str(b.version_id.trim());
+        const existing = app.store.db.prepare(
+          "SELECT v.version_id FROM content_versions v JOIN content_sources s USING(source_id) WHERE v.version_id=? AND s.kind='oa' AND s.namespace='oa-reviewed-card' AND s.external_id=?",
+        ).get(candidate, String(card.card_id)) as { version_id: string } | undefined;
+        if (existing) versionId = existing.version_id;
+      }
+      if (!versionId) {
+        const snapshot = JSON.parse(String(card.card_json));
+        const source = app.content.upsertSource({
+          kind: "oa", namespace: "oa-reviewed-card", external_id: String(card.card_id),
+          title: String(card.title), data_class: "internal",
+        });
+        versionId = app.content.saveVersion(source.source_id, [{
+          unitId: "review-summary", text: String(snapshot.summary),
+        }], { requestId: card.request_id, receivedAt: card.received_at, cardStatus: card.status },
+        "review-summary", "internal");
+      }
       return app.releases.prepareRelease(versionId, payload.data, ctx);
     }
     if (p === "/assistant/releases/prepare-transcript") {
