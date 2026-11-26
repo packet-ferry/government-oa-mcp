@@ -1397,6 +1397,7 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
                 switch status {
                 case "all": statusMatch = true
                 case "open": statusMatch = (row.status == "open" || row.status == "doing")
+                case "closed": statusMatch = (row.status == "done" || row.status == "cancelled")
                 default: statusMatch = (row.status == status)
                 }
                 let dirMatch = direction == nil || direction!.isEmpty || row.direction == direction
