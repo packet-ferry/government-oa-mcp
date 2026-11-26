@@ -66,15 +66,62 @@ export class Settings {
     return path.join(this.app.config.data_dir, "secrets", "llm-keys.json");
   }
 
+  private savedKeyNames(): string[] {
+    try {
+      const raw = JSON.parse(readFileSync(this.secretsFile(), "utf8")) as Record<string, unknown>;
+      return Object.entries(raw)
+        .filter(([k, v]) => ENV_NAME.test(k) && typeof v === "string" && v.length > 0)
+        .map(([k]) => k);
+    } catch {
+      return [];
+    }
+  }
+
   view(): Record<string, unknown> {
     const c = this.app.config;
-    const envs = [...new Set([c.llm.api_key_env, "ANTHROPIC_API_KEY", "DEEPSEEK_API_KEY", "DASHSCOPE_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY"])];
+    const envs = [...new Set([c.llm.api_key_env, "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "DEEPSEEK_API_KEY", "DASHSCOPE_API_KEY", "OPENAI_API_KEY", ...this.savedKeyNames()])].filter((e) => ENV_NAME.test(e));
     return {
       llm: { ...c.llm, base_url: c.llm.base_url ?? "" },
       keys: Object.fromEntries(envs.map((e) => [e, process.env[e] ? "env" : readSecret(e) ? "saved" : "none"])),
       context: c.context,
       ocr: { paddle: { enabled: c.ocr.paddle.enabled, max_pages_per_attachment: c.ocr.paddle.max_pages_per_attachment, available: this.app.paddle.available() } },
       readonly: { allowed_logins: c.web.allowed_logins, allowed_origins: c.web.allowed_origins, oa_base_url: c.oa.base_url, cdp_endpoint: c.cdp.endpoint, data_dir: c.data_dir, config_file: configPath() },
+      system: {
+        security: {
+          enabled: c.security.enabled,
+          processing_mode: c.security.processing_mode,
+          trusted_devices_count: c.security.trusted_device_ids.length,
+          public_sources_count: c.security.public_sources.length,
+        },
+        internal_llm: {
+          configured: Boolean(c.internal_llm.base_url && c.internal_llm.model),
+          base_url: c.internal_llm.base_url,
+          model: c.internal_llm.model,
+        },
+        audio: {
+          enabled: c.audio.enabled,
+          inboxes: Object.keys(c.audio.inboxes),
+          ffprobe_exists: existsSync(c.audio.ffprobe),
+        },
+        asr: {
+          python_configured: Boolean(c.asr.python),
+          python_exists: Boolean(c.asr.python && existsSync(c.asr.python)),
+          models_exists: Boolean(c.asr.models_dir && existsSync(c.asr.models_dir)),
+        },
+        cloud: {
+          enabled: c.cloud.enabled,
+          collection: c.cloud.collection,
+        },
+        scheduler: { enabled: c.scheduler.enabled },
+        reminders: {
+          enabled: c.reminders.enabled,
+          daily_at: c.reminders.daily_at,
+          advance_days: c.reminders.advance_days,
+          meeting_minutes: c.reminders.meeting_minutes,
+        },
+        push: { enabled: c.push.enabled, daily_at: c.push.daily_at },
+        backup: { keep: c.backup.keep },
+      },
       status: { claude_cli_exists: existsSync(c.llm.claude_code.cli_path), agy_cli_exists: existsSync(c.llm.antigravity.cli_path), reviewer: this.wb.reviewerLabel() },
     };
   }

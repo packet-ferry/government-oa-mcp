@@ -381,8 +381,9 @@ describe("网页设置", () => {
     const v = await call("/api/settings");
     expect(v.status).toBe(200);
     expect(v.data.readonly.allowed_logins).toEqual([USER]);
+    expect(v.data.system.security.enabled).toBe(false);
     const k = await call("/api/settings/key", { body: { env: "TEST_WEB_KEY", key: "sk-test-very-secret-123" }, csrf });
-    expect(k.data.keys["TEST_WEB_KEY"] ?? "saved").toBe("saved");
+    expect(k.data.keys["TEST_WEB_KEY"]).toBe("saved");
     expect(JSON.stringify(k.data)).not.toContain("very-secret");
     const sf = path.join(config.data_dir, "secrets", "llm-keys.json");
     expect(statSync(sf).mode & 0o777).toBe(0o600);
@@ -395,6 +396,45 @@ describe("网页设置", () => {
     expect((await call("/api/settings", { body: { web: { allowed_logins: ["evil@x.com"] } }, csrf })).status).toBe(400);
     expect((await call("/api/settings", { body: { llm: { api_key_env: "bad name" } }, csrf })).status).toBe(400);
     expect(app.config.web.allowed_logins).toEqual([USER]);
+  });
+
+  it("浏览器端统一设置页无报错，支持跨页跳转且保存密钥不覆盖未保存表单", async () => {
+    const { chromium } = await import("playwright-core");
+    const browser = await chromium.connectOverCDP(chrome.endpoint);
+    const ctx = await browser.newContext({ extraHTTPHeaders: { "tailscale-user-login": USER } });
+    const page = await ctx.newPage();
+    const errors: string[] = [];
+    page.on("pageerror", (e) => errors.push(String(e)));
+    try {
+      await page.goto(base, { waitUntil: "domcontentloaded" });
+      await page.waitForSelector(".tab[data-view='settings']");
+
+      // 从督办页跳转到统一设置页的 Google 集成
+      await page.click(".tab[data-view='tasks']");
+      await page.waitForSelector("#tasks-open-google");
+      await page.click("#tasks-open-google");
+      await page.waitForSelector("body.v-settings");
+      await page.waitForFunction(() => document.querySelectorAll("#s-keys-list .key-row").length >= 5);
+      expect(await page.locator("#s-system-grid .kv-item").count()).toBeGreaterThanOrEqual(6);
+      expect(await page.locator("#s-readonly-grid .kv-item").count()).toBe(6);
+
+      // 修改处理背景后不点保存，先单独保存一个 API Key，未保存的职务输入不应被冲掉
+      await page.fill("#s-role", "临时未保存职务");
+      await page.fill("#s-key-edit-env", "GEMINI_API_KEY");
+      await page.fill("#s-key", "test-gemini-key-only");
+      await page.click("#s-key-save");
+      await page.waitForFunction(() => /已保存到本机/.test(document.querySelector("#s-key-status")?.textContent || ""));
+      expect(await page.inputValue("#s-role")).toBe("临时未保存职务");
+
+      // 从工作助理页跳转到统一设置页
+      await page.click(".tab[data-view='assistant']");
+      await page.waitForSelector("#view-assistant");
+      await page.getByRole("button", { name: "前往配置 Google Docs" }).click();
+      await page.waitForSelector("body.v-settings");
+      expect(errors).toEqual([]);
+    } finally {
+      await ctx.close();
+    }
   });
 });
 

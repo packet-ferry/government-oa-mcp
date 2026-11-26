@@ -131,7 +131,7 @@ export class Devices {
   }
 
   list(): DeviceRow[] {
-    return this.db.prepare("SELECT device_id, name, platform, created_by, created_at, last_seen_at, revoked_at, push_token, push_env FROM devices ORDER BY created_at DESC").all() as unknown as DeviceRow[];
+    return this.db.prepare("SELECT device_id, name, platform, created_by, created_at, last_seen_at, revoked_at, push_token, push_env, restricted_access FROM devices ORDER BY created_at DESC").all() as unknown as DeviceRow[];
   }
 
   get(deviceId: string): (DeviceRow & { request_key: string; approval_key: string }) | undefined {

@@ -21,80 +21,10 @@
   <button type="button" class="tab" data-view="kb">知识库</button>
   <button type="button" class="tab" data-view="weekly">周报</button>
   <button type="button" class="tab" data-view="assistant">工作助理</button>
+  <button type="button" class="tab" data-view="settings">设置</button>
 </nav>
 <section id="reminder-bar" class="reminder hidden"></section>
 <section id="status-bar" class="status hidden"></section>
-
-<section id="settings-panel" class="panel hidden">
-  <div class="row settings-head"><h2>设置</h2><button type="button" id="settings-close" class="ghost">关闭</button></div>
-  <form id="settings-form">
-    <h3>批阅模型</h3>
-    <label class="field">模型来源
-      <select id="s-provider">
-        <option value="claude-code">Claude Code（使用本机 Claude 订阅）</option>
-        <option value="anthropic">Claude API（Anthropic Key）</option>
-        <option value="openai-compatible">OpenAI 兼容 API（Gemini、DeepSeek、通义等）</option>
-        <option value="antigravity">Antigravity CLI（实验，使用本机 Google 账号额度）</option>
-      </select>
-    </label>
-    <div class="grp cc">
-      <label class="field">Claude Code 路径 <input id="s-cc-path"></label>
-      <label class="field">模型（留空用默认） <input id="s-cc-model" placeholder="如 claude-sonnet-5-5"></label>
-      <label class="field">单件超时（秒） <input id="s-cc-timeout" type="number" min="60" max="1800"></label>
-      <label class="check"><input id="s-cc-sub" type="checkbox"> 只用订阅（去掉 API Key 环境变量）</label>
-      <p id="s-cc-status" class="small muted"></p>
-    </div>
-    <div class="grp agy">
-      <p class="small warn">实验选项：agy 自带命令、文件等工具无法关闭，服务以插件钩子拒绝除公文只读工具外的一切调用，并启用沙盒、运行后删除会话记录；隔离程度弱于 Claude Code。建议只用于非敏感公文。</p>
-      <label class="field">agy 路径 <input id="s-agy-path"></label>
-      <label class="field">模型（留空用默认；可选值见 Mac 终端 <code>agy models</code>） <input id="s-agy-model" placeholder="如 gemini-3.8-flash-medium、claude-sonnet-4-6"></label>
-      <label class="field">单件超时（秒） <input id="s-agy-timeout" type="number" min="60" max="1800"></label>
-      <p id="s-agy-status" class="small muted"></p>
-    </div>
-    <div class="grp api">
-      <label class="field oc">常用服务（选择后自动填入接口地址和 Key 名称）
-        <select id="s-preset">
-          <option value="">— 自定义 —</option>
-          <option value="gemini">Google Gemini</option>
-          <option value="deepseek">DeepSeek</option>
-          <option value="dashscope">通义千问（阿里云百炼）</option>
-        </select>
-      </label>
-      <label class="field">模型名称 <input id="s-model" placeholder="如 claude-sonnet-5-5 / deepseek-chat"></label>
-      <label class="field oc">接口地址 <input id="s-base" placeholder="如 https://api.deepseek.com"></label>
-      <label class="field">Key 名称（名称，不是 Key 本身；选常用服务会自动填） <input id="s-keyenv" placeholder="如 GEMINI_API_KEY" autocomplete="off"></label>
-      <div class="row wrap"><input id="s-key" type="password" autocomplete="off" placeholder="粘贴 API Key（只保存在本机，不会显示）"><button type="button" id="s-key-save" class="ghost">保存 Key</button><button type="button" id="s-key-clear" class="ghost">清除</button></div>
-      <p id="s-key-status" class="small muted"></p>
-    </div>
-    <div class="row wrap">
-      <label class="field inline">每件最多步数 <input id="s-steps" type="number" min="3" max="40"></label>
-      <label class="field inline">每件读取上限（字） <input id="s-total" type="number" min="10000" max="300000" step="1000"></label>
-    </div>
-    <div class="row wrap"><button type="button" id="s-test" class="ghost">测试模型连接</button><span id="s-test-msg" class="small"></span></div>
-
-    <h3>处理背景</h3>
-    <label class="field">我的职务 <input id="s-role"></label>
-    <label class="field">分管单位（用顿号或逗号分隔） <input id="s-units"></label>
-    <label class="field">业务领域（归档分类用，顿号分隔） <input id="s-domains"></label>
-    <label class="field">无具体任务时的默认意见 <input id="s-default"></label>
-    <label class="field">拟办规则（每行一条） <textarea id="s-rules" rows="7"></textarea></label>
-    <div class="row wrap"><button type="button" id="s-style-learn" class="ghost">从我的修改记录总结批示习惯</button><span id="s-style-msg" class="small muted"></span></div>
-    <div id="s-style-out" class="style-out hidden"></div>
-
-    <h3>手写识别</h3>
-    <label class="check"><input id="s-paddle" type="checkbox"> 疑似手写页用 PaddleOCR 复识别</label>
-    <label class="field inline">每个附件最多复识别页数 <input id="s-paddle-max" type="number" min="0" max="200"></label>
-    <p id="s-paddle-status" class="small muted"></p>
-
-    <h3>只读信息</h3>
-    <pre id="s-readonly" class="small"></pre>
-    <div class="row"><button type="submit">保存设置</button><span id="s-save-msg" class="small"></span></div>
-  </form>
-  <h3>移动设备（iPhone App、Mac 客户端）</h3>
-  <div class="row wrap"><button type="button" id="d-pair" class="ghost">配对新设备</button><button type="button" id="d-test" class="ghost">发送测试推送</button><span id="d-msg" class="small muted"></span></div>
-  <div id="d-qr" class="qr hidden"></div>
-  <div id="d-list" class="small"></div>
-</section>
 
 <section id="login-panel" class="panel hidden">
   <h2>登录 OA</h2>
@@ -141,17 +71,12 @@
     <select id="t-dir"><option value="">全部方向</option><option value="down">交办分管单位</option><option value="up">向上报送</option></select>
     <select id="t-unit"><option value="">全部单位</option></select>
   </div>
-  <div class="row wrap small cal-row">
-    <span class="muted">手机日历：</span>
-    <a class="btn-link" href="/api/calendar.ics">下载日历文件</a>
-    <button type="button" id="cal-copy" class="ghost">复制订阅地址</button>
-    <span id="cal-msg" class="muted"></span>
-  </div>
-  <div class="row wrap small">
+  <div class="row wrap small tasks-toolbar">
     <button type="button" id="tasks-refresh" class="ghost">刷新督办</button>
-    <button type="button" id="tasks-google-connect" class="ghost">连接 Google Tasks</button>
-    <a id="tasks-google-authorize" target="_blank" rel="noopener noreferrer" hidden>打开 Google 授权页面</a>
-    <span id="tasks-google-status" class="muted" role="status"></span>
+    <span id="tasks-source-badge" class="badge"></span>
+    <span class="grow"></span>
+    <button type="button" id="tasks-open-google" class="ghost small-btn">Google Tasks 设置</button>
+    <button type="button" id="tasks-open-cal" class="ghost small-btn">手机日历订阅</button>
   </div>
   <div id="task-list"></div>
   <h3>会议活动</h3>
@@ -198,6 +123,219 @@
   <div id="w-summary" class="kb-answer hidden"></div>
   <div id="w-stats" class="w-stats"></div>
   <div id="w-body"></div>
+</section>
+
+<section id="view-settings" class="view-settings settings-page">
+  <div class="settings-top">
+    <div class="grow">
+      <h2>系统设置</h2>
+      <p class="small muted">集中管理批阅模型、API 密钥、处理背景、识别与转写、Google 集成、移动设备与日历订阅。</p>
+    </div>
+    <button type="button" id="s-refresh" class="ghost">刷新状态</button>
+  </div>
+
+  <div class="settings-shell">
+    <nav class="settings-nav" aria-label="设置分区">
+      <button type="button" class="settings-nav-btn active" data-target="sec-model">批阅模型与密钥</button>
+      <button type="button" class="settings-nav-btn" data-target="sec-context">处理背景与习惯</button>
+      <button type="button" class="settings-nav-btn" data-target="sec-ocr">识别与转写</button>
+      <button type="button" class="settings-nav-btn" data-target="sec-google">Google 集成</button>
+      <button type="button" class="settings-nav-btn" data-target="sec-devices">设备、推送与日历</button>
+      <button type="button" class="settings-nav-btn" data-target="sec-system">系统与运行状态</button>
+    </nav>
+
+    <div class="settings-main">
+      <form id="settings-form">
+        <section id="sec-model" class="panel settings-card">
+          <div class="settings-card-head">
+            <h3>批阅模型与 API 密钥</h3>
+            <span class="settings-pill">需点保存生效</span>
+          </div>
+          <label class="field">模型来源
+            <select id="s-provider">
+              <option value="claude-code">Claude Code（使用本机 Claude 订阅）</option>
+              <option value="anthropic">Claude API（Anthropic Key）</option>
+              <option value="openai-compatible">OpenAI 兼容 API（Gemini、DeepSeek、通义等）</option>
+              <option value="antigravity">Antigravity CLI（实验，使用本机 Google 账号额度）</option>
+            </select>
+          </label>
+          <div class="grp cc">
+            <label class="field">Claude Code 路径 <input id="s-cc-path"></label>
+            <label class="field">模型（留空用默认） <input id="s-cc-model" placeholder="如 claude-sonnet-5-5"></label>
+            <label class="field">单件超时（秒） <input id="s-cc-timeout" type="number" min="60" max="1800"></label>
+            <label class="check"><input id="s-cc-sub" type="checkbox"> 只用订阅（去掉 API Key 环境变量）</label>
+            <p id="s-cc-status" class="small muted"></p>
+          </div>
+          <div class="grp agy">
+            <p class="small warn">实验选项：agy 自带命令、文件等工具无法关闭，服务以插件钩子拒绝除公文只读工具外的一切调用，并启用沙盒、运行后删除会话记录；隔离程度弱于 Claude Code。建议只用于非敏感公文。</p>
+            <label class="field">agy 路径 <input id="s-agy-path"></label>
+            <label class="field">模型（留空用默认；可选值见 Mac 终端 <code>agy models</code>） <input id="s-agy-model" placeholder="如 gemini-3.8-flash-medium、claude-sonnet-4-6"></label>
+            <label class="field">单件超时（秒） <input id="s-agy-timeout" type="number" min="60" max="1800"></label>
+            <p id="s-agy-status" class="small muted"></p>
+          </div>
+          <div class="grp api">
+            <label class="field oc">常用服务（选择后自动填入接口地址和 Key 名称）
+              <select id="s-preset">
+                <option value="">— 自定义 —</option>
+                <option value="gemini">Google Gemini</option>
+                <option value="deepseek">DeepSeek</option>
+                <option value="dashscope">通义千问（阿里云百炼）</option>
+              </select>
+            </label>
+            <label class="field">模型名称 <input id="s-model" placeholder="如 claude-sonnet-5-5 / deepseek-chat"></label>
+            <label class="field oc">接口地址 <input id="s-base" placeholder="如 https://api.deepseek.com"></label>
+            <label class="field">批阅使用的 Key 名称（环境变量名，不是 Key 本身） <input id="s-keyenv" placeholder="如 GEMINI_API_KEY" autocomplete="off"></label>
+          </div>
+          <div class="row wrap">
+            <label class="field inline">每件最多步数 <input id="s-steps" type="number" min="3" max="40"></label>
+            <label class="field inline">每件读取上限（字） <input id="s-total" type="number" min="10000" max="300000" step="1000"></label>
+          </div>
+          <div class="row wrap"><button type="button" id="s-test" class="ghost">测试模型连接</button><span id="s-test-msg" class="small"></span></div>
+
+          <div id="sec-keys" class="settings-subcard">
+            <div class="settings-card-head">
+              <h4>API 密钥管理</h4>
+              <span class="settings-pill instant">即时生效 · 只写不读</span>
+            </div>
+            <p class="small muted">统一管理本机保存的 API 密钥（权限 0600，从不回显），涵盖 Claude API、DeepSeek、通义千问以及 Gemini 批阅与云端录音转写。</p>
+            <div id="s-keys-list" class="keys-list"></div>
+            <div class="row wrap key-editor">
+              <input id="s-key-edit-env" placeholder="Key 名称，如 GEMINI_API_KEY" autocomplete="off">
+              <input id="s-key" type="password" autocomplete="off" placeholder="粘贴 API Key（只保存在本机，不会显示）">
+              <button type="button" id="s-key-save" class="ghost">保存 Key</button>
+              <button type="button" id="s-key-clear" class="ghost">清除</button>
+            </div>
+            <p id="s-key-status" class="small muted"></p>
+          </div>
+        </section>
+
+        <section id="sec-context" class="panel settings-card">
+          <div class="settings-card-head">
+            <h3>处理背景与批示习惯</h3>
+            <span class="settings-pill">需点保存生效</span>
+          </div>
+          <label class="field">我的职务 <input id="s-role"></label>
+          <label class="field">分管单位（用顿号或逗号分隔） <input id="s-units"></label>
+          <label class="field">业务领域（归档分类用，顿号分隔） <input id="s-domains"></label>
+          <label class="field">无具体任务时的默认意见 <input id="s-default"></label>
+          <label class="field">拟办规则（每行一条） <textarea id="s-rules" rows="7"></textarea></label>
+          <div class="row wrap"><button type="button" id="s-style-learn" class="ghost">从我的修改记录总结批示习惯</button><span id="s-style-msg" class="small muted"></span></div>
+          <div id="s-style-out" class="style-out hidden"></div>
+        </section>
+
+        <section id="sec-ocr" class="panel settings-card">
+          <div class="settings-card-head">
+            <h3>识别与转写</h3>
+            <span class="settings-pill">需点保存生效</span>
+          </div>
+          <h4>手写复识别（PaddleOCR）</h4>
+          <label class="check"><input id="s-paddle" type="checkbox"> 疑似手写页用 PaddleOCR 复识别</label>
+          <label class="field inline">每个附件最多复识别页数 <input id="s-paddle-max" type="number" min="0" max="200"></label>
+          <p id="s-paddle-status" class="small muted"></p>
+          <div class="settings-subcard">
+            <div class="settings-card-head">
+              <h4>本地语音转写与录音收件箱</h4>
+              <span class="settings-pill readonly">只读状态</span>
+            </div>
+            <div id="s-asr-summary" class="kv-grid small"></div>
+          </div>
+        </section>
+
+        <div class="settings-save-bar">
+          <div class="grow">
+            <div id="s-dirty-hint" class="small muted">修改“批阅模型”“处理背景”或“手写识别”后，点击右侧按钮保存生效。</div>
+            <div id="s-save-msg" class="small"></div>
+          </div>
+          <button type="submit" id="s-save-btn">保存设置</button>
+        </div>
+      </form>
+
+      <section id="sec-google" class="panel settings-card">
+        <div class="settings-card-head">
+          <h3>Google 集成（Docs 与 Tasks）</h3>
+          <span class="settings-pill instant">即时生效</span>
+        </div>
+        <p class="small muted">Google Docs 知识库同步与 Google Tasks 政务督办共用同一桌面应用 OAuth 客户端，凭据独立保存在本机。请在运行工作台服务的 Mac 上完成授权。</p>
+        <div class="settings-two-col">
+          <div class="settings-subcard">
+            <div class="settings-card-head">
+              <h4>1. Google Docs（知识库与云端分卷）</h4>
+              <span id="g-docs-badge" class="badge"></span>
+            </div>
+            <label class="field">Google 桌面应用 OAuth 凭据（JSON）
+              <input id="g-docs-file" type="file" accept=".json,application/json">
+            </label>
+            <div class="row wrap">
+              <button type="button" id="g-docs-prepare" class="ghost">准备授权</button>
+              <button type="button" id="g-docs-check" class="ghost">检查授权状态</button>
+              <a id="g-docs-link" class="btn-link" target="_blank" rel="noopener noreferrer" hidden>打开 Google 授权页面</a>
+            </div>
+            <p id="g-docs-status" class="small muted" role="status">请在运行工作台服务的 Mac 上完成授权。</p>
+          </div>
+
+          <div class="settings-subcard">
+            <div class="settings-card-head">
+              <h4>2. Google Tasks（政务督办清单）</h4>
+              <span id="g-tasks-badge" class="badge"></span>
+            </div>
+            <p class="small muted">复用左侧已配置的 Google 桌面应用 OAuth 客户端，使用日常待办账号单独授权。</p>
+            <div class="row wrap">
+              <button type="button" id="g-tasks-connect" class="ghost">连接 Google Tasks</button>
+              <button type="button" id="g-tasks-refresh" class="ghost">检查授权状态</button>
+              <a id="g-tasks-link" class="btn-link" target="_blank" rel="noopener noreferrer" hidden>打开 Google 授权页面</a>
+            </div>
+            <p id="g-tasks-status" class="small muted" role="status"></p>
+          </div>
+        </div>
+      </section>
+
+      <section id="sec-devices" class="panel settings-card">
+        <div class="settings-card-head">
+          <h3>移动设备、推送与日历</h3>
+          <span class="settings-pill instant">即时生效</span>
+        </div>
+
+        <div class="settings-subcard">
+          <div class="settings-card-head">
+            <h4>移动设备（iPhone App、Mac 客户端）</h4>
+            <span id="d-push-badge" class="badge"></span>
+          </div>
+          <div class="row wrap">
+            <button type="button" id="d-pair" class="ghost">配对新设备</button>
+            <button type="button" id="d-test" class="ghost">发送测试推送</button>
+            <span id="d-msg" class="small muted"></span>
+          </div>
+          <div id="d-qr" class="qr hidden"></div>
+          <div id="d-list" class="small"></div>
+        </div>
+
+        <div id="sec-calendar" class="settings-subcard">
+          <div class="settings-card-head">
+            <h4>手机日历订阅（督办截止日与会议）</h4>
+            <span class="settings-pill readonly">Tailscale 订阅</span>
+          </div>
+          <p class="small muted">包含未办结督办事项的截止日与会议活动，前一天 9:00 提醒；手机订阅时需连接 Tailscale。</p>
+          <div class="row wrap small">
+            <a class="btn-link" href="/api/calendar.ics">下载日历文件 (.ics)</a>
+            <button type="button" id="cal-copy" class="ghost">复制订阅地址</button>
+          </div>
+          <p id="cal-msg" class="small muted"></p>
+        </div>
+      </section>
+
+      <section id="sec-system" class="panel settings-card">
+        <div class="settings-card-head">
+          <h3>系统与运行状态</h3>
+          <span class="settings-pill readonly">只读</span>
+        </div>
+        <p class="small muted">安全边界、模块开关、OA/CDP 地址与文件路径仅作只读展示，需在 Mac 本机修改配置文件后生效。</p>
+        <h4>安全与模块状态</h4>
+        <div id="s-system-grid" class="kv-grid small"></div>
+        <h4>网络与文件路径</h4>
+        <div id="s-readonly-grid" class="kv-grid small"></div>
+      </section>
+    </div>
+  </div>
 </section>
 
 <template id="card-tpl">

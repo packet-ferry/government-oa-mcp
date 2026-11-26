@@ -249,7 +249,7 @@ export class WebServer {
     if (p === "/api/assistant/google/setup" && req.method === "GET")
       return this.json(res, 200, { ...await this.googleSetup.status(), sync_enabled: this.app.config.cloud.enabled });
     if (p.startsWith("/api/v1/")) return this.v1(p, url, user, req, res);
-    if (req.method === "GET") return this.get(p, url, user, req, res);
+    if (req.method === "GET") return this.get(p, url, user, req, res, who.kind);
     if (req.method !== "POST") return this.json(res, 405, { error: { code: "INVALID_ARGUMENT", message: "方法不允许" } });
     const limit = (p === "/api/assistant/audio/gemini" || p === "/api/assistant/audio/local") ? GEMINI_AUDIO_BODY_LIMIT : undefined;
     if (who.kind === "local-native") return this.post(p, await body(req, limit), user, res, who.kind);
@@ -306,7 +306,7 @@ export class WebServer {
     return this.get(p.replace("/api/v1/", "/api/"), url, user, req, res);
   }
 
-  private async get(p: string, url: URL, user: string, req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+  private async get(p: string, url: URL, user: string, req: http.IncomingMessage, res: http.ServerResponse, kind: "tailscale" | "local-native" | "local-web" = "tailscale"): Promise<void> {
     if(p.startsWith("/api/assistant/")) return this.json(res,200,await assistantRequest(this.app,"GET",p.replace("/api/","/"),{},user));
     if (p === "/api/session") {
       let t = this.csrf.get(user);
@@ -314,7 +314,7 @@ export class WebServer {
         t = randomBytes(24).toString("base64url");
         this.csrf.set(user, t);
       }
-      return this.json(res, 200, { user, csrf: t, model: this.wb.reviewerLabel(), running_batch: this.wb.runningBatch(), login: this.login, login_needed: this.loginNeeded });
+      return this.json(res, 200, { user, csrf: t, local: kind === "local-native" || kind === "local-web", model: this.wb.reviewerLabel(), running_batch: this.wb.runningBatch(), login: this.login, login_needed: this.loginNeeded });
     }
     if (p === "/api/events") {
       res.writeHead(200, { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-store", Connection: "keep-alive", "X-Accel-Buffering": "no" });

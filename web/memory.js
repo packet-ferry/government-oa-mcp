@@ -332,6 +332,7 @@
         if (!chosen.length) return;
         const ta = $("#s-rules");
         ta.value = [ta.value.trim(), ...chosen].filter(Boolean).join("\n");
+        ta.dispatchEvent(new Event("input", { bubbles: true }));
         msg.textContent = `已加入 ${chosen.length} 条，请检查后点“保存设置”。`;
         out.classList.add("hidden");
       });
@@ -436,12 +437,35 @@
     const box = $("#d-list");
     try {
       const r = await OA.api("/api/devices");
+      const secEnabled = Boolean(OA.settings && OA.settings()?.system?.security?.enabled);
+      const isLocal = Boolean(OA.session && OA.session()?.local);
       box.textContent = "";
       if (!r.devices.length) box.appendChild(el("p", { class: "muted", text: "还没有配对的设备。" }));
       for (const d of r.devices) {
-        const row = el("div", { class: "row wrap device" }, el("b", { text: d.name }), el("span", { class: "muted", text: `${d.platform === "ios" ? "iPhone" : "Mac"} · 配对于 ${new Date(d.created_at).toLocaleString("zh-CN")}${d.last_seen_at ? ` · 最近使用 ${new Date(d.last_seen_at).toLocaleString("zh-CN")}` : ""}${d.push ? " · 已开推送" : ""}` }));
+        const row = el(
+          "div",
+          { class: "row wrap device" },
+          el("b", { text: d.name }),
+          el("span", {
+            class: "muted",
+            text: `${d.platform === "ios" ? "iPhone" : "Mac"} · 配对于 ${new Date(d.created_at).toLocaleString("zh-CN")}${d.last_seen_at ? ` · 最近使用 ${new Date(d.last_seen_at).toLocaleString("zh-CN")}` : ""}${d.push ? " · 已开推送" : ""}${secEnabled ? (d.restricted_access ? " · 已授权内部访问" : " · 未授权内部访问") : ""}`,
+          }),
+        );
         if (d.revoked_at) row.appendChild(el("span", { class: "bad", text: "已吊销" }));
         else {
+          if (secEnabled && isLocal) {
+            const allowed = Boolean(d.restricted_access);
+            const perm = el("button", { type: "button", class: "ghost small-btn", text: allowed ? "取消内部访问" : "授权内部访问" });
+            perm.addEventListener("click", async () => {
+              try {
+                await OA.api("/api/assistant/devices/permit", { body: { device_id: d.device_id, allowed: !allowed } });
+                loadDevices();
+              } catch (e) {
+                OA.toast(e.message, true);
+              }
+            });
+            row.appendChild(perm);
+          }
           const rv = el("button", { type: "button", class: "ghost small-btn", text: "吊销" });
           rv.addEventListener("click", async () => {
             if (!confirm(`吊销“${d.name}”？吊销后该设备不能再访问或批准。`)) return;
@@ -506,6 +530,7 @@
     if (v === "tasks") loadTasks();
     if (v === "kb") loadKb();
     if (v === "weekly") loadWeekly(week);
+    if (v === "settings" && window.OA && window.OA.loadSettings) void window.OA.loadSettings();
   }
 
   async function refreshReminders() {
@@ -525,36 +550,17 @@
   }
 
   // ---------- 督办 ----------
-  async function googleTasksSetup(start = false) {
-    const button = $("#tasks-google-connect");
-    const link = $("#tasks-google-authorize");
-    const status = $("#tasks-google-status");
-    button.disabled = true;
-    try {
-      const result = await OA.api("/api/tasks/google/setup", start ? { body: {} } : undefined);
-      link.hidden = !result.url;
-      if (result.url) link.href = result.url;
-      else link.removeAttribute("href");
-      button.textContent = result.pending || result.url ? "刷新授权状态" : "连接 Google Tasks";
-      button.dataset.pending = String(Boolean(result.pending || result.url));
-      status.textContent = result.url ? "请在运行工作台的 Mac 上打开授权页面，完成后刷新授权状态。"
-        : result.active ? "已连接 Google Tasks · 政务督办"
-        : result.authorized ? "Google Tasks 已授权，等待迁移。"
-        : "Google Tasks 尚未授权。";
-    } catch (err) {
-      status.textContent = err.message;
-    } finally {
-      button.disabled = false;
-    }
-  }
-
   async function loadTasks() {
-    void googleTasksSetup();
     const qs = new URLSearchParams({ status: $("#t-status").value });
     if ($("#t-dir").value) qs.set("direction", $("#t-dir").value);
     if ($("#t-unit").value) qs.set("unit", $("#t-unit").value);
     try {
       const r = await OA.api(`/api/tasks?${qs}`);
+      const badge = $("#tasks-source-badge");
+      if (badge) {
+        badge.textContent = r.source === "google" ? "数据源：Google Tasks · 政务督办" : "数据源：本机台账";
+        badge.className = `badge ${r.source === "google" ? "submitted" : ""}`;
+      }
       if (!units.length) {
         units = r.units;
         for (const u of units) $("#t-unit").appendChild(el("option", { value: u, text: u }));
@@ -716,7 +722,8 @@
   document.addEventListener("DOMContentLoaded", () => {
     document.querySelectorAll(".tab").forEach((b) => b.addEventListener("click", () => show(b.dataset.view)));
     $("#tasks-refresh").addEventListener("click", loadTasks);
-    $("#tasks-google-connect").addEventListener("click", () => googleTasksSetup($("#tasks-google-connect").dataset.pending !== "true"));
+    $("#tasks-open-google").addEventListener("click", () => OA.openSettings("sec-google"));
+    $("#tasks-open-cal").addEventListener("click", () => OA.openSettings("sec-calendar"));
     $("#reminder-bar").addEventListener("click", () => show("tasks"));
     for (const id of ["#t-status", "#t-dir", "#t-unit"]) $(id).addEventListener("change", loadTasks);
     $("#kb-search-form").addEventListener("submit", (e) => {
@@ -729,7 +736,6 @@
     $("#s-style-learn").addEventListener("click", learnStyle);
     $("#d-pair").addEventListener("click", pairDevice);
     $("#d-test").addEventListener("click", testPush);
-    $("#btn-settings").addEventListener("click", () => setTimeout(loadDevices, 300));
     $("#w-prev").addEventListener("click", () => loadWeekly(shift(week, -7)));
     $("#w-next").addEventListener("click", () => loadWeekly(shift(week, 7)));
     $("#w-gen").addEventListener("click", genWeekly);
@@ -757,5 +763,5 @@
     setInterval(refreshReminders, 300_000);
   });
 
-  window.OAMemory = { renderArchive, refreshReminders };
+  window.OAMemory = { renderArchive, refreshReminders, show, loadDevices };
 })();

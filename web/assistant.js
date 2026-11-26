@@ -28,7 +28,7 @@
   const audioSection = section("录音导入", "输入已配置的收件箱名称，处理目录中的录音。此功能需先完成 ASR 配置。");
   const contentSection = section("内容与草稿", "读取内容、核对提取结果，确认后入库。", true);
   const reminderSection = section("本地提醒", "查看当前提醒及处理状态。");
-  const volumeSection = section("云端分卷", "查看已同步的 Google Docs 文档。此功能需先完成 Google 授权。");
+  const volumeSection = section("云端分卷", "查看已同步的 Google Docs 文档；授权配置已统一移至「设置 → Google 集成」。");
   function button(label, fn) {
     const b = document.createElement("button");
     b.type = "button";
@@ -53,12 +53,15 @@
   const audioRow = document.createElement("div");
   audioRow.className = "assistant-actions";
   audioSection.append(audioRow);
+  const audioSettings = button("查看 ASR 与收件箱状态", () => window.OA.openSettings("sec-ocr"));
+  audioSettings.className = "ghost";
   audioRow.append(
     inbox,
     button("处理录音目录", async () => {
       const r = await api("audio/process", { inbox_id: inbox.value });
       status.textContent = "已排队：" + r.job_id;
     }),
+    audioSettings,
   );
   const localBox = document.createElement("details");
   localBox.open = true;
@@ -208,19 +211,14 @@
       send.disabled = false;
     }
   });
-  const keyInput = document.createElement("input");
-  keyInput.type = "password";
-  keyInput.autocomplete = "off";
-  keyInput.placeholder = "Gemini API Key";
-  keyInput.setAttribute("aria-label", "Gemini API Key");
-  const saveKey = button("保存 Gemini Key", async () => {
-    const key = keyInput.value.trim();
-    if (!key) throw new Error("请输入 Gemini API Key");
-    await window.OA.api("/api/settings/key", { body: { env: "GEMINI_API_KEY", key } });
-    keyInput.value = "";
-    status.textContent = "Gemini API Key 已保存到本机。";
-  });
-  geminiBox.append(geminiTitle, geminiHelp, keyInput, saveKey, geminiFile, startField, send, geminiStatus, transcript);
+  const geminiKeyRow = document.createElement("div");
+  geminiKeyRow.className = "inline-link-row small muted";
+  const geminiKeyNote = document.createElement("span");
+  geminiKeyNote.textContent = "Gemini API Key 已统一收归「设置 → API 密钥管理」。";
+  const geminiKeyLink = button("前往配置密钥", () => window.OA.openSettings("sec-keys"));
+  geminiKeyLink.className = "ghost small-btn";
+  geminiKeyRow.append(geminiKeyNote, geminiKeyLink);
+  geminiBox.append(geminiTitle, geminiHelp, geminiKeyRow, geminiFile, startField, send, geminiStatus, transcript);
   audioSection.append(geminiBox);
   const minuteBox = document.createElement("details");
   const minuteTitle = document.createElement("summary");
@@ -270,44 +268,12 @@
     }),
     reminderList,
   );
-  const googleFile = document.createElement("input");
-  googleFile.type = "file";
-  googleFile.accept = ".json,application/json";
-  const googleLabel = document.createElement("label");
-  googleLabel.textContent = "Google 桌面应用 OAuth 凭据";
-  googleLabel.append(googleFile);
-  const googleStatus = document.createElement("p");
-  googleStatus.setAttribute("role", "status");
-  googleStatus.textContent = "请在运行工作台服务的 Mac 上完成授权。";
-  const googleLink = document.createElement("a");
-  googleLink.target = "_blank";
-  googleLink.rel = "noopener noreferrer";
-  googleLink.hidden = true;
-  googleLink.textContent = "打开 Google 授权页面";
-  const googleSetup = document.createElement("details");
-  const googleHeading = document.createElement("summary");
-  googleHeading.textContent = "配置 Google Docs";
-  googleSetup.append(googleHeading, googleLabel, button("准备授权", async () => {
-    const file = googleFile.files[0];
-    if (!file || file.size > 16384) throw new Error("请选择有效的 OAuth JSON 文件");
-    const result = await api("google/setup", { client: JSON.parse(await file.text()) });
-    googleFile.value = "";
-    googleLink.href = result.url;
-    googleLink.hidden = false;
-    googleStatus.textContent = "请打开授权页并确认，然后回来检查状态。";
-  }), button("检查授权状态", async () => {
-    const result = await api("google/setup");
-    googleLink.hidden = !result.url;
-    if (result.url) googleLink.href = result.url;
-    else googleLink.removeAttribute("href");
-    googleStatus.textContent = (result.pending ? "请点击「打开 Google 授权页面」继续。" :
-      result.authorized ? "本机已保存授权凭据。" :
-      "尚未保存授权凭据。点击「准备授权」开始。") +
-      (result.sync_enabled ? "工作台同步已启用。" : "同步服务尚未配置启用。");
-  }), googleLink, googleStatus);
-  volumeSection.append(googleSetup);
+  const googleSettingsBtn = button("前往配置 Google Docs", () => window.OA.openSettings("sec-google"));
+  googleSettingsBtn.className = "ghost";
+  const volumeActions = document.createElement("div");
+  volumeActions.className = "inline-link-row";
   const volumes = document.createElement("div");
-  volumeSection.append(
+  volumeActions.append(
     button("查看云端分卷", async () => {
       const r = await api("volumes");
       volumes.replaceChildren();
@@ -343,8 +309,9 @@
         volumes.append(group);
       }
     }),
-    volumes,
+    googleSettingsBtn,
   );
+  volumeSection.append(volumeActions, volumes);
   function field(parent,label,value,onChange,type="text") {
     const wrap=document.createElement("label");wrap.className="assistant-field";wrap.textContent=label;
     const input=document.createElement(type==="textarea"?"textarea":"input");if(type!=="textarea")input.type=type;input.value=value||"";input.setAttribute("aria-label",label);input.oninput=()=>onChange(input.value);wrap.append(input);parent.append(wrap);return input;

@@ -4,6 +4,7 @@
   const $ = (s, el = document) => el.querySelector(s);
   const STATUS = { queued: "排队中", reviewing: "批阅中…", ready: "待批准", failed: "批阅失败", submitting: "提交中…", submitted: "已提交并核验", submit_failed: "未提交", unknown: "结果待核验", skipped: "已跳过" };
   let csrf = "";
+  let sessionInfo = { user: "", local: false };
   let batchId = null;
   let cards = [];
   const selected = new Set();
@@ -46,6 +47,7 @@
   async function init() {
     const s = await api("/api/session");
     csrf = s.csrf;
+    sessionInfo = s;
     $("#user").textContent = s.user;
     $("#model").textContent = `模型 ${s.model}`;
     if (s.login && s.login.state !== "logged_in") renderLogin(s.login);
@@ -443,23 +445,93 @@
     };
   }
 
-  // ---------- 设置 ----------
-  const KEYSTATE = { env: "已通过环境变量设置", saved: "已保存在本机", none: "未设置" };
+  // ---------- 统一设置页 ----------
+  const KEYSTATE = { env: "环境变量", saved: "本机已保存", none: "未设置" };
+  const KEYDESC = {
+    ANTHROPIC_API_KEY: "Claude API 批阅",
+    GEMINI_API_KEY: "Google Gemini 批阅 / 录音云端转写",
+    DEEPSEEK_API_KEY: "DeepSeek API 批阅",
+    DASHSCOPE_API_KEY: "通义千问（阿里云百炼）",
+    OPENAI_API_KEY: "OpenAI 兼容接口",
+  };
   let settingsData = null;
+
+  function setDirty(dirty) {
+    const h = $("#s-dirty-hint");
+    if (!h) return;
+    h.textContent = dirty ? "有未保存的配置更改，请点击右侧“保存设置”。" : "修改“批阅模型”“处理背景”或“手写识别”后，点击右侧按钮保存生效。";
+    h.className = dirty ? "small warn" : "small muted";
+  }
 
   function setVis() {
     const pv = $("#s-provider").value;
-    document.querySelectorAll("#settings-panel .grp.cc").forEach((e) => e.classList.toggle("hidden", pv !== "claude-code"));
-    document.querySelectorAll("#settings-panel .grp.api").forEach((e) => e.classList.toggle("hidden", pv === "claude-code" || pv === "antigravity"));
-    document.querySelectorAll("#settings-panel .grp.agy").forEach((e) => e.classList.toggle("hidden", pv !== "antigravity"));
-    document.querySelectorAll("#settings-panel .oc").forEach((e) => e.classList.toggle("hidden", pv !== "openai-compatible"));
+    document.querySelectorAll("#view-settings .grp.cc").forEach((e) => e.classList.toggle("hidden", pv !== "claude-code"));
+    document.querySelectorAll("#view-settings .grp.api").forEach((e) => e.classList.toggle("hidden", pv === "claude-code" || pv === "antigravity"));
+    document.querySelectorAll("#view-settings .grp.agy").forEach((e) => e.classList.toggle("hidden", pv !== "antigravity"));
+    document.querySelectorAll("#view-settings .oc").forEach((e) => e.classList.toggle("hidden", pv !== "openai-compatible"));
   }
 
   function keyStatus() {
     if (!settingsData) return;
-    const env = $("#s-keyenv").value.trim();
-    const st = settingsData.keys[env] || "none";
+    const env = $("#s-key-edit-env").value.trim().toUpperCase();
+    const st = (env && settingsData.keys[env]) || "none";
+    $("#s-key-status").className = "small muted";
     $("#s-key-status").textContent = `${env || "（未填 Key 名称）"}：${KEYSTATE[st] || st}`;
+  }
+
+  function renderKeysList(keys) {
+    const box = $("#s-keys-list");
+    box.textContent = "";
+    for (const [env, st] of Object.entries(keys || {})) {
+      const row = document.createElement("div");
+      row.className = "key-row";
+      const code = document.createElement("code");
+      code.textContent = env;
+      const desc = document.createElement("span");
+      desc.className = "key-desc";
+      desc.textContent = KEYDESC[env] || "自定义 API Key";
+      const badge = document.createElement("span");
+      badge.className = `badge ${st === "none" ? "" : "submitted"}`;
+      badge.textContent = KEYSTATE[st] || st;
+      const editBtn = document.createElement("button");
+      editBtn.type = "button";
+      editBtn.className = "ghost small-btn";
+      editBtn.textContent = st === "none" ? "填写" : "更新";
+      editBtn.addEventListener("click", () => {
+        $("#s-key-edit-env").value = env;
+        keyStatus();
+        $("#s-key").focus();
+      });
+      row.append(code, desc, badge, editBtn);
+      if (st === "saved") {
+        const clrBtn = document.createElement("button");
+        clrBtn.type = "button";
+        clrBtn.className = "ghost small-btn";
+        clrBtn.textContent = "清除";
+        clrBtn.addEventListener("click", () => {
+          $("#s-key-edit-env").value = env;
+          void saveKey(true);
+        });
+        row.append(clrBtn);
+      }
+      box.appendChild(row);
+    }
+  }
+
+  function renderKvGrid(box, rows) {
+    box.textContent = "";
+    for (const [label, val, cls] of rows) {
+      const item = document.createElement("div");
+      item.className = "kv-item";
+      const k = document.createElement("div");
+      k.className = "kv-label";
+      k.textContent = label;
+      const v = document.createElement("div");
+      v.className = `kv-val${cls ? ` ${cls}` : ""}`;
+      v.textContent = val;
+      item.append(k, v);
+      box.appendChild(item);
+    }
   }
 
   function fillSettings(v) {
@@ -478,6 +550,7 @@
     $("#s-model").value = l.model;
     $("#s-base").value = l.base_url || "";
     $("#s-keyenv").value = l.api_key_env;
+    if (!$("#s-key-edit-env").value.trim()) $("#s-key-edit-env").value = l.api_key_env || "GEMINI_API_KEY";
     $("#s-preset").value = /generativelanguage\.googleapis/.test(l.base_url || "") ? "gemini" : /deepseek/.test(l.base_url || "") ? "deepseek" : /dashscope/.test(l.base_url || "") ? "dashscope" : "";
     $("#s-steps").value = l.max_steps;
     $("#s-total").value = l.total_chars;
@@ -489,22 +562,165 @@
     $("#s-paddle").checked = v.ocr.paddle.enabled;
     $("#s-paddle-max").value = v.ocr.paddle.max_pages_per_attachment;
     $("#s-paddle-status").textContent = v.ocr.paddle.available.ok ? "PaddleOCR 已部署" : `PaddleOCR 不可用：${v.ocr.paddle.available.reason}`;
+    renderKeysList(v.keys);
+
+    const sys = v.system;
+    if (sys) {
+      renderKvGrid($("#s-asr-summary"), [
+        ["Fun-ASR-Nano 环境", sys.asr.python_exists ? "Python 已就绪" : sys.asr.python_configured ? "Python 路径不存在" : "未配置", sys.asr.python_exists ? "ok" : "muted"],
+        ["离线 ASR 模型目录", sys.asr.models_exists ? "已找到模型目录" : "未找到模型目录", sys.asr.models_exists ? "ok" : "muted"],
+        ["ffprobe 音频探测", sys.audio.ffprobe_exists ? "已就绪" : "未找到 ffprobe", sys.audio.ffprobe_exists ? "ok" : "muted"],
+        ["自动录音扫描", sys.audio.enabled ? "已启用" : "未启用", sys.audio.enabled ? "ok" : "muted"],
+        ["已配置录音收件箱", sys.audio.inboxes.length ? sys.audio.inboxes.join("、") : "（未配置）", ""],
+      ]);
+      const secText = sys.security.enabled
+        ? `已启用（${sys.security.processing_mode === "non_sensitive" ? "非涉密试用模式" : "严格安全模式"}）`
+        : `未启用（${sys.security.processing_mode === "non_sensitive" ? "非涉密模式" : "兼容模式"}）`;
+      const intText = sys.internal_llm.configured ? `${sys.internal_llm.model} · ${sys.internal_llm.base_url}` : "未配置";
+      renderKvGrid($("#s-system-grid"), [
+        ["安全隔离策略", secText, sys.security.enabled ? "ok" : "muted"],
+        ["内网模型（internal_llm）", intText, sys.internal_llm.configured ? "ok" : "muted"],
+        ["Google Docs 云同步", sys.cloud.enabled ? `已启用（默认集合：${sys.cloud.collection}）` : "未启用", sys.cloud.enabled ? "ok" : "muted"],
+        ["后台调度器", sys.scheduler.enabled ? "已启用" : "未启用", sys.scheduler.enabled ? "ok" : "muted"],
+        ["本地提醒", sys.reminders.enabled ? `已启用（每日 ${sys.reminders.daily_at}，提前 ${sys.reminders.advance_days} 天）` : "未启用", sys.reminders.enabled ? "ok" : "muted"],
+        ["APNs 推送", sys.push.enabled ? `已启用（每日 ${sys.push.daily_at}）` : "未启用", sys.push.enabled ? "ok" : "muted"],
+        ["自动备份", `每日备份，保留最近 ${sys.backup.keep} 份`, ""],
+        ["可信设备 / 公开来源白名单", `${sys.security.trusted_devices_count} 台设备 / ${sys.security.public_sources_count} 个公开源`, ""],
+      ]);
+      const pb = $("#d-push-badge");
+      if (pb) {
+        pb.textContent = sys.push.enabled ? "APNs 已启用" : "APNs 未启用";
+        pb.className = `badge ${sys.push.enabled ? "submitted" : ""}`;
+      }
+    }
+
     const ro = v.readonly;
-    $("#s-readonly").textContent = `访问白名单：${ro.allowed_logins.join("、") || "（未配置）"}\n允许来源：${ro.allowed_origins.join("、") || "（未配置）"}\nOA 地址：${ro.oa_base_url}\nCDP：${ro.cdp_endpoint}\n数据目录：${ro.data_dir}\n配置文件：${ro.config_file}\n（以上需在 Mac 上修改配置文件）`;
+    renderKvGrid($("#s-readonly-grid"), [
+      ["访问白名单（Tailscale）", ro.allowed_logins.join("、") || "（未配置）", ""],
+      ["允许来源（Origin）", ro.allowed_origins.join("、") || "（未配置）", ""],
+      ["OA 地址", ro.oa_base_url, ""],
+      ["CDP 调试地址", ro.cdp_endpoint, ""],
+      ["数据目录", ro.data_dir, ""],
+      ["配置文件", ro.config_file, ""],
+    ]);
     $("#model").textContent = `模型 ${v.status.reviewer}`;
     setVis();
     keyStatus();
+    setDirty(false);
   }
 
-  async function openSettings() {
-    $("#settings-panel").classList.remove("hidden");
+  async function checkGoogleDocs() {
+    const status = $("#g-docs-status");
+    const link = $("#g-docs-link");
+    const badge = $("#g-docs-badge");
+    try {
+      const result = await api("/api/assistant/google/setup");
+      link.hidden = !result.url;
+      if (result.url) link.href = result.url;
+      else link.removeAttribute("href");
+      badge.textContent = result.pending ? "等待授权" : result.authorized ? (result.sync_enabled ? "已授权 · 同步已启" : "已授权") : "未授权";
+      badge.className = `badge ${result.authorized ? "submitted" : result.pending ? "unknown" : ""}`;
+      status.textContent =
+        (result.pending ? "请点击「打开 Google 授权页面」继续。" : result.authorized ? "本机已保存 Google Docs 授权凭据。" : "尚未保存授权凭据，请选择 OAuth JSON 后点击「准备授权」。") +
+        (result.sync_enabled ? " 工作台同步已启用。" : " 同步服务尚未配置启用。");
+    } catch (e) {
+      badge.textContent = "状态不可用";
+      badge.className = "badge";
+      status.textContent = e.message;
+    }
+  }
+
+  async function prepareGoogleDocs() {
+    const file = $("#g-docs-file").files[0];
+    const status = $("#g-docs-status");
+    const link = $("#g-docs-link");
+    if (!file || file.size > 16384) {
+      status.textContent = "请选择有效的 Google 桌面应用 OAuth JSON 文件。";
+      return;
+    }
+    $("#g-docs-prepare").disabled = true;
+    try {
+      const result = await api("/api/assistant/google/setup", { body: { client: JSON.parse(await file.text()) } });
+      $("#g-docs-file").value = "";
+      link.href = result.url;
+      link.hidden = false;
+      $("#g-docs-badge").textContent = "等待授权";
+      $("#g-docs-badge").className = "badge unknown";
+      status.textContent = "请打开授权页并确认，完成后点击「检查授权状态」。";
+    } catch (e) {
+      status.textContent = e.message;
+    } finally {
+      $("#g-docs-prepare").disabled = false;
+    }
+  }
+
+  async function checkGoogleTasks(start = false) {
+    const btn = $("#g-tasks-connect");
+    const link = $("#g-tasks-link");
+    const status = $("#g-tasks-status");
+    const badge = $("#g-tasks-badge");
+    btn.disabled = true;
+    try {
+      const result = await api("/api/tasks/google/setup", start ? { body: {} } : undefined);
+      link.hidden = !result.url;
+      if (result.url) link.href = result.url;
+      else link.removeAttribute("href");
+      btn.textContent = result.pending || result.url ? "刷新授权状态" : "连接 Google Tasks";
+      btn.dataset.pending = String(Boolean(result.pending || result.url));
+      badge.textContent = result.active ? "已连接 · 政务督办" : result.pending || result.url ? "等待授权" : result.authorized ? "已授权待迁移" : "未授权";
+      badge.className = `badge ${result.active || result.authorized ? "submitted" : result.pending || result.url ? "unknown" : ""}`;
+      status.textContent = result.url
+        ? "请在运行工作台的 Mac 上打开授权页面，完成后点击「刷新授权状态」。"
+        : result.active
+          ? "已连接 Google Tasks「政务督办」清单。"
+          : result.authorized
+            ? "Google Tasks 已授权，等待管理员完成存量迁移并启用。"
+            : "Google Tasks 尚未授权。";
+    } catch (e) {
+      badge.textContent = "状态不可用";
+      badge.className = "badge";
+      status.textContent = e.message;
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  async function loadSettings() {
     $("#s-save-msg").textContent = "";
     $("#s-test-msg").textContent = "";
-    try {
-      fillSettings(await api("/api/settings"));
-      $("#settings-panel").scrollIntoView({ behavior: "smooth" });
-    } catch (e) {
-      $("#s-save-msg").textContent = e.message;
+    const tasks = [
+      api("/api/settings").then(fillSettings).catch((e) => {
+        $("#s-save-msg").className = "small bad";
+        $("#s-save-msg").textContent = e.message;
+      }),
+      checkGoogleDocs(),
+      checkGoogleTasks(false),
+    ];
+    await Promise.all(tasks);
+    if (window.OAMemory && window.OAMemory.loadDevices) await window.OAMemory.loadDevices();
+  }
+
+  function highlightSettingsNav(targetId) {
+    const navTarget = targetId === "sec-keys" ? "sec-model" : targetId === "sec-calendar" ? "sec-devices" : targetId;
+    document.querySelectorAll(".settings-nav-btn").forEach((b) => b.classList.toggle("active", b.dataset.target === navTarget));
+  }
+
+  async function openSettings(targetId) {
+    if (window.OAMemory && window.OAMemory.show) window.OAMemory.show("settings");
+    else {
+      document.body.className = "v-settings";
+      await loadSettings();
+    }
+    if (targetId) {
+      highlightSettingsNav(targetId);
+      const sec = document.getElementById(targetId);
+      if (sec) {
+        sec.scrollIntoView({ behavior: "smooth", block: "start" });
+        sec.classList.add("flash");
+        setTimeout(() => sec.classList.remove("flash"), 1200);
+      }
+    } else {
+      highlightSettingsNav("sec-model");
     }
   }
 
@@ -533,8 +749,7 @@
   }
 
   // “Key 名称”是环境变量名（如 GEMINI_API_KEY），不是 Key 本身；误粘贴 Key 时清空并提示，绝不提交
-  function keyEnvOk(msgEl) {
-    const el = $("#s-keyenv");
+  function keyEnvOk(el, msgEl) {
     const v = el.value.trim().toUpperCase();
     if (/^[A-Z][A-Z0-9_]{2,40}$/.test(v)) {
       el.value = v;
@@ -544,7 +759,7 @@
     if (looksLikeKey) el.value = "";
     msgEl.className = "small bad";
     msgEl.textContent = looksLikeKey
-      ? "“Key 名称”里像是粘贴了 API Key 本身，已清空。这里应填名称（如 GEMINI_API_KEY）；Key 本身请粘贴到下面的输入框，再点“保存 Key”。"
+      ? "“Key 名称”里像是粘贴了 API Key 本身，已清空。这里应填名称（如 GEMINI_API_KEY）；Key 本身请粘贴到密码输入框，再点“保存 Key”。"
       : "“Key 名称”应为大写字母、数字、下划线组成的名称，如 GEMINI_API_KEY。";
     return false;
   }
@@ -552,7 +767,7 @@
   async function saveSettings(e) {
     e.preventDefault();
     const m = $("#s-save-msg");
-    if (!keyEnvOk(m)) return;
+    if (!keyEnvOk($("#s-keyenv"), m)) return;
     m.className = "small";
     m.textContent = "保存中…";
     try {
@@ -566,15 +781,25 @@
   }
 
   async function saveKey(clear) {
-    if (!keyEnvOk($("#s-key-status"))) return;
-    const env = $("#s-keyenv").value.trim();
+    const envEl = $("#s-key-edit-env");
+    if (!keyEnvOk(envEl, $("#s-key-status"))) return;
+    const env = envEl.value.trim();
     const key = clear ? "" : $("#s-key").value.trim();
-    if (!clear && !key) return;
+    if (!clear && !key) {
+      $("#s-key-status").className = "small bad";
+      $("#s-key-status").textContent = "请先粘贴要保存的 API Key。";
+      return;
+    }
     if (clear && !confirm(`清除本机保存的 ${env}？`)) return;
     try {
-      fillSettings(await api("/api/settings/key", { body: { env, key } }));
+      const r = await api("/api/settings/key", { body: { env, key } });
+      settingsData = settingsData ? { ...settingsData, keys: r.keys } : r;
+      renderKeysList(r.keys);
       $("#s-key").value = "";
+      $("#s-key-status").className = "small ok";
+      $("#s-key-status").textContent = clear ? `已清除本机保存的 ${env}。` : `${env} 已保存到本机（权限 0600，不回显）。`;
     } catch (err) {
+      $("#s-key-status").className = "small bad";
       $("#s-key-status").textContent = err.message;
     }
   }
@@ -593,8 +818,27 @@
     }
   }
 
-  $("#btn-settings").addEventListener("click", openSettings);
-  $("#settings-close").addEventListener("click", () => $("#settings-panel").classList.add("hidden"));
+  $("#btn-settings").addEventListener("click", () => openSettings());
+  $("#s-refresh").addEventListener("click", async () => {
+    await loadSettings();
+    toast("设置状态已刷新");
+  });
+  document.querySelectorAll(".settings-nav-btn").forEach((b) =>
+    b.addEventListener("click", () => {
+      const id = b.dataset.target;
+      highlightSettingsNav(id);
+      const sec = document.getElementById(id);
+      if (sec) sec.scrollIntoView({ behavior: "smooth", block: "start" });
+    }),
+  );
+  $("#settings-form").addEventListener("input", (e) => {
+    if (e.target && (e.target.id === "s-key" || e.target.id === "s-key-edit-env")) return;
+    setDirty(true);
+  });
+  $("#settings-form").addEventListener("change", (e) => {
+    if (e.target && (e.target.id === "s-key" || e.target.id === "s-key-edit-env")) return;
+    setDirty(true);
+  });
   $("#s-provider").addEventListener("change", setVis);
   const PRESETS = {
     gemini: { base: "https://generativelanguage.googleapis.com/v1beta/openai/", env: "GEMINI_API_KEY", hint: "在 Google AI Studio 查看可用模型名，如 gemini-…-pro" },
@@ -606,15 +850,27 @@
     if (!p) return;
     $("#s-base").value = p.base;
     $("#s-keyenv").value = p.env;
+    $("#s-key-edit-env").value = p.env;
     $("#s-model").value = "";
     $("#s-model").placeholder = p.hint;
     keyStatus();
   });
-  $("#s-keyenv").addEventListener("input", keyStatus);
+  $("#s-keyenv").addEventListener("input", () => {
+    const v = $("#s-keyenv").value.trim();
+    if (/^[A-Za-z][A-Za-z0-9_]{2,40}$/.test(v)) {
+      $("#s-key-edit-env").value = v.toUpperCase();
+      keyStatus();
+    }
+  });
+  $("#s-key-edit-env").addEventListener("input", keyStatus);
   $("#settings-form").addEventListener("submit", saveSettings);
   $("#s-key-save").addEventListener("click", () => saveKey(false));
   $("#s-key-clear").addEventListener("click", () => saveKey(true));
   $("#s-test").addEventListener("click", testModel);
+  $("#g-docs-prepare").addEventListener("click", prepareGoogleDocs);
+  $("#g-docs-check").addEventListener("click", checkGoogleDocs);
+  $("#g-tasks-connect").addEventListener("click", () => checkGoogleTasks($("#g-tasks-connect").dataset.pending !== "true"));
+  $("#g-tasks-refresh").addEventListener("click", () => checkGoogleTasks(false));
 
   // ---------- 绑定 ----------
   $("#btn-status").addEventListener("click", checkStatus);
@@ -661,6 +917,15 @@
   $("#batch-select").addEventListener("change", (e) => loadBatch(e.target.value));
   $("#btn-approve").addEventListener("click", approve);
 
-  window.OA = { api, toast, $, reloadBatch: () => (batchId ? loadBatch(batchId) : Promise.resolve()) };
+  window.OA = {
+    api,
+    toast,
+    $,
+    reloadBatch: () => (batchId ? loadBatch(batchId) : Promise.resolve()),
+    openSettings,
+    loadSettings,
+    session: () => sessionInfo,
+    settings: () => settingsData,
+  };
   init().catch((e) => toast(e.message, true));
 })();
