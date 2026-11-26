@@ -889,6 +889,9 @@
     });
     leftBtns.append(saveBtn, quickBtn);
 
+    const rightBtns = document.createElement("div");
+    rightBtns.className = "composer-actions";
+
     const chkWrap = document.createElement("label");
     chkWrap.id = "r-detail-approve-wrap";
     chkWrap.className = `composer-check${selected.has(c.card_id) ? " checked" : ""}`;
@@ -905,7 +908,16 @@
     });
     chkWrap.append(chk, document.createTextNode("加入待批准提交"));
 
-    cFoot.append(leftBtns, chkWrap);
+    const submitOneBtn = document.createElement("button");
+    submitOneBtn.id = "r-detail-submit";
+    submitOneBtn.type = "button";
+    submitOneBtn.className = "small-btn";
+    submitOneBtn.textContent = c.status === "submitting" ? "正在提交…" : c.status === "submitted" ? "已提交" : "批准并提交本件";
+    submitOneBtn.disabled = !editable || submitting;
+    submitOneBtn.addEventListener("click", () => void approveSingle(c));
+
+    rightBtns.append(chkWrap, submitOneBtn);
+    cFoot.append(leftBtns, rightBtns);
     composer.append(cTop, ta, cFoot);
     head.append(composer);
     box.append(head);
@@ -947,7 +959,8 @@
   }
 
   // ---------- 正式结构化审批确认弹窗 ----------
-  async function confirmApprovalModal(latestCards) {
+  async function confirmApprovalModal(latestCards, opts = {}) {
+    const single = Boolean(opts.single);
     return new Promise((resolve) => {
       let current = [...latestCards];
       let settled = false;
@@ -967,7 +980,9 @@
         if (blocked.length) {
           const warn = document.createElement("div");
           warn.className = "review-alert";
-          warn.textContent = `⚠️ 有 ${blocked.length} 件包含“需核对”或缺责任单位的督办事项，请先在「归档与督办」核对或从本批移出。`;
+          warn.textContent = single
+            ? "⚠️ 本件包含“需核对”或缺责任单位的督办事项，请先在「归档与督办」核对后再提交。"
+            : `⚠️ 有 ${blocked.length} 件包含“需核对”或缺责任单位的督办事项，请先在「归档与督办」核对或从本批移出。`;
           body.append(warn);
         }
 
@@ -980,20 +995,23 @@
           h.className = "approve-modal-head";
           const t = document.createElement("div");
           t.className = "approve-modal-title";
-          t.textContent = `${idx + 1}. ${c.title}`;
-          const rm = document.createElement("button");
-          rm.type = "button";
-          rm.className = "ghost small-btn";
-          rm.textContent = "移出本批";
-          rm.addEventListener("click", () => {
-            selected.delete(c.card_id);
-            current = current.filter((x) => x.card_id !== c.card_id);
-            render();
-            window.OAUI.closeModal();
-            if (current.length) show();
-            else done(null);
-          });
-          h.append(t, rm);
+          t.textContent = single ? c.title : `${idx + 1}. ${c.title}`;
+          h.append(t);
+          if (!single) {
+            const rm = document.createElement("button");
+            rm.type = "button";
+            rm.className = "ghost small-btn";
+            rm.textContent = "移出本批";
+            rm.addEventListener("click", () => {
+              selected.delete(c.card_id);
+              current = current.filter((x) => x.card_id !== c.card_id);
+              render();
+              window.OAUI.closeModal();
+              if (current.length) show();
+              else done(null);
+            });
+            h.append(rm);
+          }
 
           const op = document.createElement("div");
           op.className = "approve-modal-opinion";
@@ -1031,7 +1049,7 @@
         const ok = document.createElement("button");
         ok.type = "button";
         ok.disabled = blocked.length > 0;
-        ok.textContent = `确认批准并提交（${current.length} 件）`;
+        ok.textContent = single ? "确认批准并提交本件" : `确认批准并提交（${current.length} 件）`;
         ok.addEventListener("click", () => {
           done(current.map((c) => c.card_id));
           window.OAUI.closeModal();
@@ -1039,8 +1057,10 @@
         foot.append(cancel, ok);
 
         window.OAUI.modal({
-          title: `批准并提交 OA 确认单（${current.length} 件）`,
-          subtitle: "请逐件核对拟办意见与归档去向，确认后串行提交并按签字日志核验",
+          title: single ? "批准并提交本件 OA 确认单" : `批准并提交 OA 确认单（${current.length} 件）`,
+          subtitle: single
+            ? "请核对本件拟办意见与归档去向，确认后提交并按签字日志核验"
+            : "请逐件核对拟办意见与归档去向，确认后串行提交并按签字日志核验",
           bodyEl: body,
           footerEl: foot,
           wide: true,
@@ -1052,30 +1072,45 @@
     });
   }
 
-  async function approveSelected() {
-    const items = cards.filter((c) => selected.has(c.card_id));
+  let submitting = false;
+
+  async function approveCards(targetIds, opts = {}) {
+    if (submitting) return;
+    const single = Boolean(opts.single);
+    const idSet = new Set(targetIds || []);
+    const items = cards.filter((c) => idSet.has(c.card_id) && isActionable(c));
     if (!items.length) return;
-    // 先保存所有有未保存改动的意见
-    for (const c of items) {
-      if (opinionDrafts.has(c.card_id)) {
-        const draft = opinionDrafts.get(c.card_id);
-        if (draft.trim() !== (c.final_opinion || "").trim()) {
-          await saveCardOpinion(c, draft);
+
+    submitting = true;
+    const batchBtn = $("#btn-approve");
+    const singleBtn = $("#r-detail-submit");
+    if (batchBtn) batchBtn.disabled = true;
+    if (singleBtn) singleBtn.disabled = true;
+
+    try {
+      // 先保存所有有未保存改动的意见
+      for (const c of items) {
+        if (opinionDrafts.has(c.card_id)) {
+          const draft = opinionDrafts.get(c.card_id);
+          if (draft.trim() !== (c.final_opinion || "").trim()) {
+            await saveCardOpinion(c, draft);
+          }
         }
       }
-    }
-    const latest = (await window.OA.api(`/api/batches/${batchId}`)).cards.filter((c) => selected.has(c.card_id));
-    const bridge = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.oaApprove;
-    let ids;
-    if (bridge) {
-      ids = latest.map((c) => c.card_id);
-    } else {
-      ids = await confirmApprovalModal(latest);
-      if (!ids || !ids.length) return;
-    }
+      const latest = (await window.OA.api(`/api/batches/${batchId}`)).cards.filter((c) => idSet.has(c.card_id) && isActionable(c));
+      if (!latest.length) {
+        window.OA.toast("当前公文已提交或不可提交", true);
+        return;
+      }
+      const bridge = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.oaApprove;
+      let ids;
+      if (bridge) {
+        ids = latest.map((c) => c.card_id);
+      } else {
+        ids = await confirmApprovalModal(latest, { single });
+        if (!ids || !ids.length) return;
+      }
 
-    $("#btn-approve").disabled = true;
-    try {
       let r;
       if (bridge) {
         const chosen = latest.filter((c) => ids.includes(c.card_id));
@@ -1089,19 +1124,33 @@
       } else {
         r = await window.OA.api("/api/approve", { body: { card_ids: ids } });
       }
-      selected.clear();
+      for (const id of ids) selected.delete(id);
       if (r.rejected && r.rejected.length) {
         const reasons = r.rejected.map((x) => x.reason).join("；");
         window.OA.toast(`${r.preview_id ? "部分已开始提交" : "未开始提交"}；${r.rejected.length} 件未能冻结：${reasons}`, !r.preview_id);
       } else {
-        window.OA.toast("已开始提交，结果会自动更新");
+        window.OA.toast(single ? "已开始提交本件，结果会自动更新" : "已开始提交，结果会自动更新");
       }
       await window.OA.reloadBatch();
     } catch (e) {
       window.OA.toast(e.message, true);
     } finally {
-      $("#btn-approve").disabled = false;
+      submitting = false;
+      const bBtn = $("#btn-approve");
+      const sBtn = $("#r-detail-submit");
+      if (bBtn) bBtn.disabled = false;
+      const cur = cards.find((c) => c.card_id === activeCardId);
+      if (sBtn) sBtn.disabled = !(cur && isActionable(cur));
     }
+  }
+
+  async function approveSingle(c) {
+    if (!c || !isActionable(c)) return;
+    await approveCards([c.card_id], { single: true });
+  }
+
+  async function approveSelected() {
+    await approveCards([...selected], { single: false });
   }
 
   function render(opts = {}) {
@@ -1238,6 +1287,7 @@
     setBatch,
     clearSelection,
     getCards: () => cards,
+    approveSingle,
     approveSelected,
   };
 })();

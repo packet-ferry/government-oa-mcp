@@ -367,6 +367,12 @@
   padding-top: 10px;
   border-top: 1px solid var(--line-subtle);
 }
+.composer-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
 .composer-check {
   display: inline-flex;
   align-items: center;
