@@ -37,13 +37,23 @@ struct AssistantLockView<Content: View>: View {
             }
         }
         .onChange(of: phase) { _, value in
-            if AppModel.shouldLockOnScenePhase(
-                value,
-                isBiometricAuthenticating: model.isBiometricAuthenticating || authenticating,
-                skipBiometricLock: model.skipBiometricLock
-            ) {
-                unlocked = false
-            }
+            lockIfNeeded(for: value, isBiometricAuthenticating: model.isBiometricAuthenticating || authenticating)
+        }
+        .onChange(of: model.isBiometricAuthenticating) { _, value in
+            lockIfNeeded(for: phase, isBiometricAuthenticating: value || authenticating)
+        }
+        .onChange(of: authenticating) { _, value in
+            lockIfNeeded(for: phase, isBiometricAuthenticating: model.isBiometricAuthenticating || value)
+        }
+    }
+
+    private func lockIfNeeded(for scenePhase: ScenePhase, isBiometricAuthenticating: Bool) {
+        if AppModel.shouldLockOnScenePhase(
+            scenePhase,
+            isBiometricAuthenticating: isBiometricAuthenticating,
+            skipBiometricLock: model.skipBiometricLock
+        ) {
+            unlocked = false
         }
     }
 

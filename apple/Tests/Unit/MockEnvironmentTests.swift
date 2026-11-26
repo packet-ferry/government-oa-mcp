@@ -151,6 +151,15 @@ final class MockEnvironmentTests: XCTestCase {
         XCTAssertEqual(MockScenario.parse(arguments: ["-MockKBDocMissingBody"]), [.kbDocMissingBody])
         XCTAssertEqual(MockScenario.parse(arguments: ["-MockFullVolumeNoDocID"]), [.fullVolumeNoDocId])
 
+        // Lowercase -mock* flags and dangling -MockScenario edge cases
+        XCTAssertEqual(
+            MockScenario.parse(arguments: ["-mockrequireoalogin", "-mocksparsecarddto", "-mockkbdocmissingbody", "-mockfullvolumenodocid"]),
+            [.requireOALogin, .sparseCardDTO, .kbDocMissingBody, .fullVolumeNoDocId]
+        )
+        XCTAssertEqual(MockScenario.parse(arguments: ["-MockScenario", "-InitialTheme", "sage"]), [])
+        XCTAssertEqual(MockScenario.parse(arguments: ["-MockScenario", "-MockNetworkError"]), [.networkError])
+        XCTAssertEqual(MockScenario.parse(arguments: ["-MockScenario"]), [])
+
         // 1. require_oa_login
         let loginModel = MockEnvironment.makeAppModel(
             arguments: ["-UITestMockMode", "-MockScenario", "require_oa_login"],
@@ -209,7 +218,10 @@ final class MockEnvironmentTests: XCTestCase {
             cacheDirectory: cacheDir
         )
         defer { expModel.stop() }
+        let expiredPath = cacheDir.appendingPathComponent("expired_probe").path
+        XCTAssertTrue(FileManager.default.fileExists(atPath: expiredPath))
         XCTAssertNil(expModel.cache.load(name: "expired_probe"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: expiredPath))
 
         // 5. empty_reminders
         let emptyRemModel = MockEnvironment.makeAppModel(

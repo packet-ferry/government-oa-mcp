@@ -14,6 +14,7 @@ final class PushDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCen
         let isTest = env["XCTestConfigurationFilePath"] != nil
             || args.contains("-UITestMockMode")
             || args.contains("-MockUnpaired")
+            || !MockScenario.parse(arguments: args).isEmpty
         if !isTest {
             UNUserNotificationCenter.current().delegate = self
         }

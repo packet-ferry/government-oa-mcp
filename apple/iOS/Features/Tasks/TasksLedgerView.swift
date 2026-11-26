@@ -64,7 +64,8 @@ struct TasksLedgerView: View {
                 }
                 .padding(16)
             }
-            .task {
+            .task(id: model.tab) {
+                guard model.tab == .tasks else { return }
                 if model.tasks.isEmpty {
                     await model.loadTasks("open")
                 }

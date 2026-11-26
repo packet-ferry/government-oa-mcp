@@ -37,8 +37,9 @@ struct MaterialsView: View {
             }
         }
         .accessibilityIdentifier("oa.assistant.view")
-        .task {
-            if let res = try? await model.api.assistantContents() {
+        .task(id: model.tab) {
+            guard model.tab == .assistant else { return }
+            if contentsCount == nil, let res = try? await model.api.assistantContents() {
                 contentsCount = res.contents?.count ?? res.drafts.count
             }
         }

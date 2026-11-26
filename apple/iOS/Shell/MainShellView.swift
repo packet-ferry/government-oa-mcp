@@ -3,6 +3,16 @@ import SwiftUI
 struct MainShellView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.oaTokens) private var tokens
+    @State private var visitedTabs: Set<OATab> = []
+
+    static func compactConnectionLabel(for state: OAConnectionBadgeState) -> String {
+        switch state {
+        case .checking: return "检查中"
+        case .connected: return "OA 已连接"
+        case .loginRequired: return "OA 未登录"
+        case .error: return "连接异常"
+        }
+    }
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -50,7 +60,11 @@ struct MainShellView: View {
         }
         .animation(.oaFadeUp, value: model.showReminderCenter)
         .onAppear {
+            visitedTabs.insert(model.tab)
             model.start()
+        }
+        .onChange(of: model.tab) { _, newTab in
+            visitedTabs.insert(newTab)
         }
         .sheet(isPresented: $model.showLogin) {
             LoginView()
@@ -63,34 +77,37 @@ struct MainShellView: View {
 
     @ViewBuilder
     private func tabContainer<Content: View>(_ tab: OATab, @ViewBuilder content: () -> Content) -> some View {
-        let active = model.tab == tab
-        content()
-            .opacity(active ? 1 : 0)
-            .allowsHitTesting(active)
-            .accessibilityHidden(!active)
-            .zIndex(active ? 1 : 0)
+        if visitedTabs.contains(tab) || model.tab == tab {
+            let active = model.tab == tab
+            content()
+                .opacity(active ? 1 : 0)
+                .allowsHitTesting(active)
+                .accessibilityHidden(!active)
+                .zIndex(active ? 1 : 0)
+        }
     }
 
     // MARK: - Top Bar
 
     private var topBar: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 6) {
-                HStack(spacing: 7) {
+            HStack(spacing: 5) {
+                HStack(spacing: 6) {
                     ZStack {
                         RoundedRectangle(cornerRadius: 10, style: .continuous)
                             .fill(tokens.gradient)
-                            .frame(width: 30, height: 30)
+                            .frame(width: 28, height: 28)
                         Text("阅")
-                            .font(.system(size: 14, weight: .bold))
+                            .font(.system(size: 13.5, weight: .bold))
                             .foregroundStyle(tokens.accentFg)
                     }
 
                     VStack(alignment: .leading, spacing: 1) {
                         Text("公文工作台")
-                            .font(.system(size: 15, weight: .bold))
+                            .font(.system(size: 14.5, weight: .bold))
                             .foregroundStyle(tokens.fg)
                             .lineLimit(1)
+                            .minimumScaleFactor(0.85)
                             .layoutPriority(1)
                             .accessibilityIdentifier("oa.topbar.title")
                         if let user = model.me?.user, !user.isEmpty {
@@ -104,7 +121,7 @@ struct MainShellView: View {
                     .frame(minWidth: 0)
                 }
 
-                Spacer(minLength: 4)
+                Spacer(minLength: 2)
 
                 Button {
                     Task { await model.checkConnectionStatus() }
@@ -116,7 +133,7 @@ struct MainShellView: View {
                             .foregroundStyle(tokens.fg2)
                             .lineLimit(1)
                     }
-                    .padding(.horizontal, 7)
+                    .padding(.horizontal, 6)
                     .padding(.vertical, 5)
                     .background(tokens.surface2)
                     .clipShape(Capsule())
@@ -138,7 +155,7 @@ struct MainShellView: View {
                         Image(systemName: model.totalNotificationCount > 0 ? "bell.badge.fill" : "bell")
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(tokens.fg2)
-                            .frame(width: 32, height: 32)
+                            .frame(width: 31, height: 31)
                             .background(tokens.surface2)
                             .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
                             .overlay(
@@ -165,7 +182,7 @@ struct MainShellView: View {
                 }
                 .layoutPriority(1)
             }
-            .padding(.horizontal, 10)
+            .padding(.horizontal, 8)
             .padding(.vertical, 8)
             .background(tokens.glass)
 
@@ -176,12 +193,7 @@ struct MainShellView: View {
     }
 
     private var compactConnectionLabel: String {
-        switch model.connectionState {
-        case .checking: return "检查中"
-        case .connected: return "已连接"
-        case .loginRequired: return "需登录"
-        case .error: return "连接异常"
-        }
+        Self.compactConnectionLabel(for: model.connectionState)
     }
 
     private var themeSegmentedControl: some View {
@@ -196,7 +208,7 @@ struct MainShellView: View {
                     Text(option.shortLabel)
                         .font(.system(size: 10.5, weight: isSelected ? .semibold : .medium))
                         .foregroundStyle(isSelected ? tokens.accent : tokens.muted)
-                        .padding(.horizontal, 6)
+                        .padding(.horizontal, 5.5)
                         .padding(.vertical, 4)
                         .background(isSelected ? tokens.surface : Color.clear)
                         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))

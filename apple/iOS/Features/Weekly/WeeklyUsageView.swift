@@ -37,8 +37,9 @@ struct WeeklyUsageView: View {
             }
         }
         .accessibilityIdentifier("oa.weekly.view")
-        .task {
-            if let w = try? await model.api.weekly(week: nil) {
+        .task(id: model.tab) {
+            guard model.tab == .weekly else { return }
+            if reviewedCount == nil, let w = try? await model.api.weekly(week: nil) {
                 reviewedCount = w.reviewed
             }
         }

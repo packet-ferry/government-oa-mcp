@@ -17,7 +17,7 @@ struct LoginView: View {
 
     var body: some View {
         NavigationStack {
-            ZStack(alignment: .top) {
+            ZStack(alignment: .bottom) {
                 tokens.bg.ignoresSafeArea()
                 ScrollView {
                     VStack(spacing: 14) {
@@ -86,7 +86,7 @@ struct LoginView: View {
                     OAToastOverlay(toasts: model.toasts) { id in
                         model.triggerToastAction(id)
                     }
-                    .padding(.top, 8)
+                    .padding(.bottom, 12)
                     .zIndex(120)
                 }
             }

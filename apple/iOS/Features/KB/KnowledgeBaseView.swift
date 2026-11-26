@@ -43,7 +43,9 @@ struct KnowledgeBaseView: View {
             }
         }
         .accessibilityIdentifier("oa.kb.view")
-        .task {
+        .task(id: model.tab) {
+            guard model.tab == .kb else { return }
+            guard docsCount == nil || volumesCount == nil else { return }
             async let docs = try? model.api.kbList(status: "active", domain: nil)
             async let vols = try? model.api.assistantVolumes()
             if let d = await docs { docsCount = d.docs.count }

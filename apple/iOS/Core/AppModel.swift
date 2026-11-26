@@ -330,7 +330,20 @@ final class AppModel: ObservableObject {
         durationMs: Int? = nil,
         onAction: (@MainActor @Sendable () -> Void)? = nil
     ) {
+        let existingId: UUID?
+        if let existingIndex = toasts.firstIndex(where: {
+            $0.message == message && $0.tone == tone && $0.actionLabel == actionLabel
+        }) {
+            let id = toasts[existingIndex].id
+            toastDismissTasks.removeValue(forKey: id)?.cancel()
+            toasts.remove(at: existingIndex)
+            existingId = id
+        } else {
+            existingId = nil
+        }
+
         let item = OAToastItem(
+            id: existingId ?? UUID(),
             message: message,
             tone: tone,
             actionLabel: actionLabel,

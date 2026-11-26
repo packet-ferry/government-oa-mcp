@@ -101,6 +101,69 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(model.toasts.isEmpty)
     }
 
+    func testShowToastDeduplicatesIdenticalActiveToastsAndRefreshesTimer() async {
+        let (suiteName, defaults, cacheDir, model) = makeFixture()
+        defer {
+            model.stop()
+            try? FileManager.default.removeItem(at: cacheDir)
+            defaults.removePersistentDomain(forName: suiteName)
+        }
+
+        model.showToast("无法连接到工作台", tone: .bad, durationMs: 50)
+        XCTAssertEqual(model.toasts.count, 1)
+
+        // Identical (message, tone, actionLabel) deduplicates and refreshes timer to 220ms
+        model.showToast("无法连接到工作台", tone: .bad, durationMs: 220)
+        XCTAssertEqual(model.toasts.count, 1)
+
+        // Different tone is NOT deduplicated
+        model.showToast("无法连接到工作台", tone: .warn, durationMs: 220)
+        XCTAssertEqual(model.toasts.count, 2)
+
+        // Different actionLabel is NOT deduplicated
+        model.showToast("无法连接到工作台", tone: .bad, actionLabel: "重试", durationMs: 220)
+        XCTAssertEqual(model.toasts.count, 3)
+
+        // After 90ms (past original 50ms), the refreshed .bad toast must still be active
+        try? await Task.sleep(for: .milliseconds(90))
+        XCTAssertEqual(model.toasts.count, 3)
+
+        // After full refreshed duration, all expire
+        try? await Task.sleep(for: .milliseconds(220))
+        XCTAssertTrue(model.toasts.isEmpty)
+    }
+
+    func testMainShellCompactConnectionLabelsAndBackgroundAuthTransition() {
+        XCTAssertEqual(MainShellView.compactConnectionLabel(for: .checking), "检查中")
+        XCTAssertEqual(MainShellView.compactConnectionLabel(for: .connected(accountName: "张局长")), "OA 已连接")
+        XCTAssertEqual(MainShellView.compactConnectionLabel(for: .connected(accountName: nil)), "OA 已连接")
+        XCTAssertEqual(MainShellView.compactConnectionLabel(for: .loginRequired), "OA 未登录")
+        XCTAssertEqual(MainShellView.compactConnectionLabel(for: .error("timeout")), "连接异常")
+
+        // Background while authenticating stays unlocked, then locks as soon as authenticating becomes false
+        XCTAssertFalse(
+            AppModel.shouldLockOnScenePhase(
+                .background,
+                isBiometricAuthenticating: true,
+                skipBiometricLock: false
+            )
+        )
+        XCTAssertTrue(
+            AppModel.shouldLockOnScenePhase(
+                .background,
+                isBiometricAuthenticating: false,
+                skipBiometricLock: false
+            )
+        )
+        XCTAssertFalse(
+            AppModel.shouldLockOnScenePhase(
+                .background,
+                isBiometricAuthenticating: false,
+                skipBiometricLock: true
+            )
+        )
+    }
+
     func testConfirmAsyncResolvesPreemptsAndUnpairCancelsPending() async {
         let (suiteName, defaults, cacheDir, model) = makeFixture()
         defer {

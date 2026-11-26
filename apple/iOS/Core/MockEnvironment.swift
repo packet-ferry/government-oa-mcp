@@ -109,7 +109,7 @@ enum MockScenario: String, CaseIterable, Sendable {
         var idx = 0
         while idx < arguments.count {
             let arg = arguments[idx]
-            if arg == "-MockScenario", idx + 1 < arguments.count {
+            if arg == "-MockScenario", idx + 1 < arguments.count, !arguments[idx + 1].hasPrefix("-") {
                 let raw = arguments[idx + 1]
                 if let match = MockScenario(rawValue: raw) ?? flagLookup[raw.lowercased()] {
                     parsed.insert(match)
@@ -117,7 +117,7 @@ enum MockScenario: String, CaseIterable, Sendable {
                 idx += 2
                 continue
             }
-            if arg.hasPrefix("-Mock"), let match = flagLookup[arg.lowercased()] {
+            if arg.lowercased().hasPrefix("-mock"), let match = flagLookup[arg.lowercased()] {
                 parsed.insert(match)
             }
             idx += 1
