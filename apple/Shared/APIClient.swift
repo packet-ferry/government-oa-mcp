@@ -231,6 +231,7 @@ final class APIClient: APIClientProtocol, @unchecked Sendable {
         var comps = URLComponents()
         comps.path = base
         comps.queryItems = items
+        comps.percentEncodedQuery = comps.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         return comps.string ?? base
     }
 

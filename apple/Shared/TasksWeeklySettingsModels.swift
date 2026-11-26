@@ -63,7 +63,7 @@ struct TaskUpdateResponse: Codable, Sendable {
             return
         }
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        self.ok = try container.decodeIfPresent(Bool.self, forKey: .ok)
+        self.ok = try container.decode(Bool.self, forKey: .ok)
         self.task = nil
     }
 

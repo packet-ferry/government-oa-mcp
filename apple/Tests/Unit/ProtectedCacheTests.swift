@@ -44,6 +44,16 @@ final class ProtectedCacheTests: XCTestCase {
         XCTAssertNil(store.load(name: "draft_abc-123"))
         XCTAssertFalse(FileManager.default.fileExists(atPath: fileURL.path))
 
+        // Symlinks inside cache directory must be rejected and unlinked
+        let outside = FileManager.default.temporaryDirectory.appendingPathComponent("oa-outside-\(UUID().uuidString)")
+        try Data("outside-secret".utf8).write(to: outside)
+        defer { try? FileManager.default.removeItem(at: outside) }
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        let symlinkURL = tempDir.appendingPathComponent("symlink_entry")
+        try FileManager.default.createSymbolicLink(at: symlinkURL, withDestinationURL: outside)
+        XCTAssertNil(store.load(name: "symlink_entry"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: symlinkURL.path))
+
         // Clear removes directory
         try store.save(Data("again".utf8), name: "draft_2")
         store.clear()

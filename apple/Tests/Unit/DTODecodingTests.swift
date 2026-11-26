@@ -206,6 +206,8 @@ final class DTODecodingTests: XCTestCase {
         """
         let list = try decoder.decode(TaskList.self, from: Data(taskListJson.utf8))
         XCTAssertEqual(list.source, "google")
+
+        XCTAssertThrowsError(try decoder.decode(TaskUpdateResponse.self, from: Data("{}".utf8)))
     }
 
     func testWeeklyUsageSettingsDevicesAndGoogleSetupDecode() throws {

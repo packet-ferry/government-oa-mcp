@@ -222,4 +222,17 @@ final class APIClientTests: XCTestCase {
         let fetched = try await client.cardEvidenceImage("c1", attachmentId: "101:a1", unit: "p1")
         XCTAssertEqual(fetched, pngBytes)
     }
+
+    func testBuildPathPercentEncodesLiteralPlusAsPercent2B() async throws {
+        try await pairClient()
+        var capturedQuery: String?
+        MockURLProtocol.handler = { req, body in
+            try self.verifyRequestSignature(req, body: body)
+            capturedQuery = req.url?.query
+            let resp = HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (resp, Data(#"{"results":[]}"#.utf8))
+        }
+        _ = try await client.kbSearch(query: "A+B", includeInactive: false)
+        XCTAssertEqual(capturedQuery, "q=A%2BB&inactive=0")
+    }
 }

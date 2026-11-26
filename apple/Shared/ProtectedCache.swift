@@ -48,9 +48,14 @@ final class ProtectedCacheStore: Sendable {
 
     func load(name: String) -> Data? {
         guard name.range(of: "^[A-Za-z0-9_-]+$", options: .regularExpression) != nil else { return nil }
+        if let dirAttrs = try? FileManager.default.attributesOfItem(atPath: directory.path),
+           (dirAttrs[.type] as? FileAttributeType) == .typeSymbolicLink {
+            return nil
+        }
         let file = directory.appendingPathComponent(name)
         guard
             let attrs = try? FileManager.default.attributesOfItem(atPath: file.path),
+            (attrs[.type] as? FileAttributeType) == .typeRegular,
             let modified = attrs[.modificationDate] as? Date,
             now().timeIntervalSince(modified) < ttl
         else {
