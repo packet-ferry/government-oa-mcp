@@ -524,14 +524,81 @@
 
   // ---------- 页签 ----------
   let view = "review";
+  let kbTab = "local";
   function show(v) {
     view = v;
     document.body.className = `v-${v}`;
     document.querySelectorAll(".tab, .mob-tab").forEach((b) => b.classList.toggle("active", b.dataset.view === v));
     if (v === "tasks") loadTasks();
-    if (v === "kb") loadKb();
+    if (v === "kb") {
+      if (kbTab === "cloud") loadCloudVolumes();
+      else loadKb();
+    }
     if (v === "weekly") loadWeekly(week);
+    if (v === "assistant" && window.OAAssistant && window.OAAssistant.load) void window.OAAssistant.load();
     if (v === "settings" && window.OA && window.OA.loadSettings) void window.OA.loadSettings();
+  }
+
+  function showKbTab(tab) {
+    kbTab = tab;
+    document.querySelectorAll("[data-kb-tab]").forEach((b) => b.classList.toggle("active", b.dataset.kbTab === tab));
+    $("#kb-pane-local")?.classList.toggle("hidden", tab !== "local");
+    $("#kb-pane-cloud")?.classList.toggle("hidden", tab !== "cloud");
+    if (tab === "cloud") void loadCloudVolumes();
+    else void loadKb();
+  }
+
+  async function loadCloudVolumes() {
+    const box = $("#kb-volumes");
+    if (!box) return;
+    box.textContent = "正在加载云端分卷…";
+    try {
+      const r = await OA.api("/api/assistant/volumes");
+      box.textContent = "";
+      const cols = [...new Set([...(r.collections || []), ...(r.volumes || []).map((v) => v.collection)])];
+      for (const name of cols) {
+        const card = el("div", { class: "vol-card" });
+        const matches = (r.volumes || []).filter((v) => v.collection === name);
+        card.append(
+          el(
+            "div",
+            { class: "vol-card-head" },
+            el("h4", { class: "vol-card-title", text: name }),
+            el("span", { class: `badge ${matches.length ? "submitted" : ""}`, text: matches.length ? `${matches.length} 卷` : "待创建" }),
+          ),
+        );
+        if (!matches.length) {
+          card.append(el("p", { class: "small muted", text: "首次发布时自动创建第 1 卷。" }));
+        }
+        for (const v of matches) {
+          const units = Number(v.units || 0);
+          const pct = Math.min(100, Math.round((units / 450000) * 100));
+          const item = el("div", { class: "vol-item" });
+          const head = el("div", { class: "row wrap" }, el("b", { text: `第 ${v.seq} 卷` }), el("span", { class: `badge ${v.status === "active" ? "submitted" : "unknown"}`, text: v.status }));
+          if (v.document_id) {
+            const link = el("a", {
+              class: "btn-link",
+              href: "https://docs.google.com/document/d/" + encodeURIComponent(v.document_id) + "/edit",
+              target: "_blank",
+              rel: "noopener noreferrer",
+              text: "打开 Docs",
+            });
+            head.append(link);
+          }
+          const track = el("div", { class: "vol-bar-track" });
+          const fill = el("div", { class: "vol-bar-fill" });
+          fill.style.width = `${pct}%`;
+          track.append(fill);
+          const stat = el("div", { class: "small muted tnum", text: `容量：${units >= 10000 ? `${(units / 10000).toFixed(1)} 万` : units} / 45 万 UTF-16 单元（${pct}%）` });
+          item.append(head, track, stat);
+          card.append(item);
+        }
+        box.append(card);
+      }
+    } catch (e) {
+      box.textContent = "";
+      box.append(el("p", { class: "small muted", text: e.message }));
+    }
   }
 
   async function refreshReminders() {
@@ -735,6 +802,9 @@
     $("#kb-domain").addEventListener("change", loadKb);
     $("#kb-status").addEventListener("change", loadKb);
     $("#kb-ask-form").addEventListener("submit", ask);
+    document.querySelectorAll("[data-kb-tab]").forEach((b) => b.addEventListener("click", () => showKbTab(b.dataset.kbTab)));
+    $("#kb-vol-refresh")?.addEventListener("click", () => void loadCloudVolumes());
+    $("#kb-vol-settings")?.addEventListener("click", () => OA.openSettings("sec-google"));
     $("#s-style-learn").addEventListener("click", learnStyle);
     $("#d-pair").addEventListener("click", pairDevice);
     $("#d-test").addEventListener("click", testPush);

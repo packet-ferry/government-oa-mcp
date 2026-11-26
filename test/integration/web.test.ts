@@ -462,10 +462,21 @@ describe("网页设置", () => {
       await page.waitForFunction(() => /已保存到本机/.test(document.querySelector("#s-key-status")?.textContent || ""));
       expect(await page.inputValue("#s-role")).toBe("临时未保存职务");
 
-      // 从工作助理页跳转到统一设置页
+      // 从素材与录音页打开统一导入弹窗并跳转到密钥设置
       await page.click(".tab[data-view='assistant']");
-      await page.waitForSelector("#view-assistant");
-      await page.getByRole("button", { name: "前往配置 Google Docs" }).click();
+      await page.waitForSelector("#view-assistant #mat-split");
+      await page.getByRole("button", { name: "＋ 导入录音 / 飞书妙记" }).first().click();
+      await page.waitForSelector("#modal-backdrop:not(.hidden)");
+      await page.click("[data-import-tab='gemini']");
+      await page.getByRole("button", { name: "前往配置密钥" }).click();
+      await page.waitForSelector("body.v-settings");
+
+      // 从知识库云端分卷子页签跳转到 Google Docs 设置
+      await page.click(".tab[data-view='kb']");
+      await page.click("[data-kb-tab='cloud']");
+      await page.waitForSelector("#kb-volumes .vol-card");
+      expect(await page.locator("#kb-volumes .vol-card").count()).toBe(3);
+      await page.click("#kb-vol-settings");
       await page.waitForSelector("body.v-settings");
       expect(errors).toEqual([]);
     } finally {

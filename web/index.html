@@ -7,6 +7,7 @@
 <link rel="stylesheet" href="/styles/tokens.css">
 <link rel="stylesheet" href="/styles/components.css">
 <link rel="stylesheet" href="/styles/review.css">
+<link rel="stylesheet" href="/styles/assistant.css">
 <link rel="stylesheet" href="/app.css">
 </head>
 <body class="v-review">
@@ -34,7 +35,7 @@
     </button>
     <button type="button" class="tab nav-pill" data-view="assistant">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>
-      <span>工作助理</span>
+      <span>素材与录音</span>
     </button>
     <button type="button" class="tab nav-pill" data-view="kb">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>
@@ -144,23 +145,40 @@
   </section>
 
   <section id="view-kb" class="view-kb panel">
-    <div class="row wrap">
-      <h2 class="grow">政策知识库</h2>
-      <a class="btn-link" href="/api/kb/export.md">导出 Markdown</a>
-      <a class="btn-link" href="/api/kb/export.json">导出 JSON</a>
+    <div class="kb-subbar">
+      <div class="seg-group" role="tablist" aria-label="知识库视图">
+        <button type="button" class="seg-tab active" data-kb-tab="local">政策检索与问答</button>
+        <button type="button" class="seg-tab" data-kb-tab="cloud">Google Docs 云端分卷</button>
+      </div>
+      <div class="row wrap" style="margin:0;">
+        <a class="btn-link" href="/api/kb/export.md">导出 Markdown</a>
+        <a class="btn-link" href="/api/kb/export.json">导出 JSON</a>
+      </div>
     </div>
-    <form id="kb-ask-form" class="row wrap">
-      <input id="kb-question" class="grow" placeholder="向知识库提问，如：老旧小区改造的补助标准是多少？" maxlength="500">
-      <button type="submit">提问</button>
-    </form>
-    <div id="kb-answer" class="kb-answer hidden"></div>
-    <form id="kb-search-form" class="row wrap">
-      <input id="kb-q" class="grow" placeholder="检索关键词（留空列出全部）">
-      <select id="kb-domain"><option value="">全部领域</option></select>
-      <select id="kb-status"><option value="active">有效</option><option value="inactive">失效/被替代</option><option value="all">全部</option></select>
-      <button type="submit" class="ghost">检索</button>
-    </form>
-    <div id="kb-list"></div>
+
+    <div id="kb-pane-local">
+      <form id="kb-ask-form" class="row wrap">
+        <input id="kb-question" class="grow" placeholder="向知识库提问，如：老旧小区改造的补助标准是多少？" maxlength="500">
+        <button type="submit">提问</button>
+      </form>
+      <div id="kb-answer" class="kb-answer hidden"></div>
+      <form id="kb-search-form" class="row wrap">
+        <input id="kb-q" class="grow" placeholder="检索关键词（留空列出全部）">
+        <select id="kb-domain"><option value="">全部领域</option></select>
+        <select id="kb-status"><option value="active">有效</option><option value="inactive">失效/被替代</option><option value="all">全部</option></select>
+        <button type="submit" class="ghost">检索</button>
+      </form>
+      <div id="kb-list"></div>
+    </div>
+
+    <div id="kb-pane-cloud" class="hidden">
+      <div class="row wrap">
+        <p class="small muted grow" style="margin:0;">按「OA 公文与办理记录」「政策与办事依据」「会议与录音记录」三集合追加，每卷达到 45 万 UTF-16 单元自动分卷。</p>
+        <button type="button" id="kb-vol-refresh" class="ghost small-btn">刷新分卷</button>
+        <button type="button" id="kb-vol-settings" class="ghost small-btn">前往配置 Google Docs</button>
+      </div>
+      <div id="kb-volumes" class="vol-grid"></div>
+    </div>
   </section>
 
   <section id="view-weekly" class="view-weekly panel">
@@ -443,7 +461,7 @@
   </button>
   <button type="button" class="mob-tab" data-view="assistant">
     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/></svg>
-    <span>助理</span>
+    <span>素材</span>
   </button>
   <button type="button" class="mob-tab" data-view="kb">
     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>

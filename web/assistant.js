@@ -1,421 +1,108 @@
-// Trusted workbench assistant panel. All business text uses textContent/value.
+// 第三阶段：素材与录音工作台（自动加载 + 统一导入弹窗 + 主从视图 + 4 步 Stepper 去套娃）。
+// 所有业务文本一律经 textContent / value 写入，避免注入。
 (() => {
   "use strict";
-  const panel = document.createElement("section");
-  panel.className = "assistant-panel view-assistant";
-  panel.id = "view-assistant";
-  const heading = document.createElement("h2");
-  heading.textContent = "个人工作助理";
-  panel.append(heading);
-  const status = document.createElement("p");
-  status.setAttribute("role", "status");
-  status.className = "assistant-status";
-  panel.append(status);
-  const intro = document.createElement("p");
-  intro.className = "muted assistant-intro";
-  intro.textContent = "管理录音、核对内容草稿，查看本地提醒与云端资料。";
-  heading.after(intro);
-  const grid = document.createElement("div");
-  grid.className = "assistant-grid";
-  panel.append(grid);
-  function section(title, description, wide = false) {
-    const box = document.createElement("section");
-    box.className = "assistant-section" + (wide ? " assistant-wide" : "");
-    const h = document.createElement("h3"); h.textContent = title;
-    const help = document.createElement("p"); help.className = "muted small"; help.textContent = description;
-    box.append(h, help); grid.append(box); return box;
+
+  async function api(p, body) {
+    return window.OA.api("/api/assistant/" + p, body === undefined ? {} : { body });
   }
-  const audioSection = section("录音导入", "输入已配置的收件箱名称，处理目录中的录音。此功能需先完成 ASR 配置。");
-  const contentSection = section("内容与草稿", "读取内容、核对提取结果，确认后入库。", true);
-  const reminderSection = section("本地提醒", "查看当前提醒及处理状态。");
-  const volumeSection = section("云端分卷", "查看已同步的 Google Docs 文档；授权配置已统一移至「设置 → Google 集成」。");
-  function button(label, fn) {
+
+  function button(label, fn, cls = "") {
     const b = document.createElement("button");
     b.type = "button";
+    if (cls) b.className = cls;
     b.textContent = label;
     b.onclick = () =>
       Promise.resolve()
         .then(fn)
         .catch((e) => {
-          status.textContent = e.message;
+          window.OA?.toast(e.message, true);
         });
     return b;
   }
-  async function api(p, body) {
-    return window.OA.api(
-      "/api/assistant/" + p,
-      body === undefined ? {} : { body },
-    );
+
+  function field(parent, label, value, onChange, type = "text") {
+    const wrap = document.createElement("label");
+    wrap.className = "field";
+    wrap.textContent = label;
+    const input = document.createElement(type === "textarea" ? "textarea" : "input");
+    if (type !== "textarea") input.type = type;
+    input.value = value || "";
+    input.setAttribute("aria-label", label);
+    input.oninput = () => onChange(input.value);
+    wrap.append(input);
+    parent.append(wrap);
+    return input;
   }
-  const inbox = document.createElement("input");
-  inbox.placeholder = "已配置的收件箱名称";
-  inbox.setAttribute("aria-label", "收件箱名称");
-  const audioRow = document.createElement("div");
-  audioRow.className = "assistant-actions";
-  audioSection.append(audioRow);
-  const audioSettings = button("查看 ASR 与收件箱状态", () => window.OA.openSettings("sec-ocr"));
-  audioSettings.className = "ghost";
-  audioRow.append(
-    inbox,
-    button("处理录音目录", async () => {
-      const r = await api("audio/process", { inbox_id: inbox.value });
-      status.textContent = "已排队：" + r.job_id;
-    }),
-    audioSettings,
-  );
-  const localBox = document.createElement("details");
-  localBox.open = true;
-  const localTitle = document.createElement("summary");
-  localTitle.textContent = "本地转写";
-  const localFile = document.createElement("input");
-  localFile.type = "file";
-  localFile.accept = ".m4a,.wav,.ogg,audio/mp4,audio/wav,audio/ogg,audio/x-m4a";
-  localFile.setAttribute("aria-label", "选择本地转写录音");
-  const localStatus = document.createElement("p");
-  localStatus.setAttribute("role", "status");
-  localStatus.textContent = "支持 14 MB 以内的 M4A、WAV 或 OGG。由 Fun-ASR-Nano 在这台 Mac 上离线处理。";
-  const localText = document.createElement("textarea");
-  localText.readOnly = true;
-  localText.hidden = true;
-  localText.setAttribute("aria-label", "本地转写结果");
-  let localSaveId = "";
-  const localSave = button("保存到内容库", async () => {
-    if (!localSaveId) return;
-    localSave.disabled = true;
-    localFile.disabled = localSend.disabled = true;
-    try {
-      await api("audio/local/save", { save_id: localSaveId });
-      localSaveId = "";
-      localSave.hidden = true;
-      localStatus.textContent = "已保存到「内容与草稿」，可查看或审核发布。";
-      await load();
-    } catch (error) {
-      localStatus.textContent = (localSaveId ? "保存失败：" : "已保存，但列表刷新失败：") + error.message;
-    } finally {
-      localFile.disabled = localSend.disabled = localSave.disabled = false;
-    }
-  });
-  localSave.hidden = true;
-  localFile.addEventListener("change", () => {
-    localSaveId = "";
-    localSave.hidden = true;
-    localText.value = "";
-    localText.hidden = true;
-    localStatus.textContent = localFile.files.length ? "录音已选中，点击「开始本地转写」。" : "";
-  });
-  const localSend = button("开始本地转写", async () => {
-    const file = localFile.files[0];
-    const format = file?.name.toLowerCase().split(".").pop();
-    if (!file || file.size > 14_000_000 || (format !== "m4a" && format !== "wav" && format !== "ogg")) {
-      localStatus.textContent = "请选择 14 MB 以内的 M4A、WAV 或 OGG 文件。";
-      return;
-    }
-    localFile.disabled = localSend.disabled = true;
-    localSaveId = "";
-    localSave.hidden = true;
-    localStatus.textContent = "正在本地转写。长录音需要一些时间，请保持页面打开。";
-    try {
-      const audio = await new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result).split(",")[1]);
-        reader.onerror = () => reject(new Error("读取录音文件失败"));
-        reader.readAsDataURL(file);
-      });
-      const result = await api("audio/local", { audio, format, name: file.name });
-      localText.value = result.text;
-      localSaveId = result.save_id;
-      localSave.hidden = false;
-      localText.hidden = false;
-      localStatus.textContent = "本地转写完成，结果见下方。";
-    } catch (error) {
-      localStatus.textContent = "本地转写失败：" + error.message;
-    } finally {
-      localFile.disabled = localSend.disabled = false;
-    }
-  });
-  localBox.append(localTitle, localFile, localSend, localStatus, localText, localSave);
-  audioSection.append(localBox);
-  const geminiBox = document.createElement("details");
-  const geminiTitle = document.createElement("summary");
-  geminiTitle.textContent = "Gemini 云端转写";
-  const geminiHelp = document.createElement("p");
-  geminiHelp.textContent = "仅选择允许发送给 Google 的录音。支持 14 MB 以内的 WAV 或 M4A。较长的 M4A 会在本机自动分段，最长约 60 分钟。";
-  const geminiFile = document.createElement("input");
-  geminiFile.type = "file";
-  geminiFile.accept = ".wav,.m4a,audio/wav,audio/mp4,audio/x-m4a";
-  geminiFile.setAttribute("aria-label", "选择 WAV 或 M4A 录音");
-  const transcript = document.createElement("textarea");
-  transcript.readOnly = true;
-  transcript.hidden = true;
-  transcript.setAttribute("aria-label", "Gemini 转写结果");
-  const startField = document.createElement("label");
-  startField.textContent = "M4A 起始段（每段约 6 分钟）";
-  const startInput = document.createElement("input");
-  startInput.type = "number";
-  startInput.min = "1";
-  startInput.max = "10";
-  startInput.value = "1";
-  startField.append(startInput);
-  startField.hidden = true;
-  let nextSegment = 1;
-  let missing = [];
-  const geminiStatus = document.createElement("p");
-  geminiStatus.setAttribute("role", "status");
-  geminiStatus.className = "assistant-status";
-  geminiFile.addEventListener("change", () => {
-    geminiStatus.textContent = geminiFile.files.length ? "录音已选中，点击「发送给 Gemini 转写」开始。" : "";
-    transcript.value = "";
-    transcript.hidden = true;
-    nextSegment = 1;
-    missing = [];
-    startInput.value = "1";
-    startField.hidden = !geminiFile.files[0]?.name.toLowerCase().endsWith(".m4a");
-  });
-  const send = button("发送给 Gemini 转写", async () => {
-    const file = geminiFile.files[0];
-    const format = file?.name.toLowerCase().split(".").pop();
-    if (!file || file.size > 14000000 || (format !== "wav" && format !== "m4a"))
-      return void (geminiStatus.textContent = "请选择 14 MB 以内的 WAV 或 M4A 文件");
-    const startSegment = format === "m4a" ? Number(startInput.value) : 1;
-    const previous = startSegment > 1 && startSegment === nextSegment ? transcript.value : "";
-    const previousMissing = previous ? missing : [];
-    send.disabled = true;
-    startInput.disabled = true;
-    geminiStatus.textContent = "正在转写。为遵守 Gemini 分钟限额，每段发送至少间隔约 1 分钟，请保持页面打开…";
-    geminiFile.disabled = true;
-    try {
-      const audio = await new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result).split(",")[1]);
-        reader.onerror = () => reject(new Error("读取录音文件失败"));
-        reader.readAsDataURL(file);
-      });
-      const result = await api("audio/gemini", { audio, format, startSegment });
-      transcript.value = [previous, result.text].filter(Boolean).join("\n\n");
-      transcript.hidden = !transcript.value;
-      nextSegment = result.nextSegment ?? 1;
-      startInput.value = String(nextSegment);
-      missing = [...previousMissing, ...(result.missingSegments ?? [])];
-      const warnings = [];
-      if (missing.length) warnings.push("未取得文字的段：" + missing.join("、"));
-      if (result.stopped) warnings.push(result.stopped);
-      geminiStatus.textContent = warnings.length ? (transcript.value ? "已保留部分转写。" : "") + warnings.join("。") :
-        "Gemini 转写完成，结果见下方。";
-      if (result.nextSegment && result.stopped?.includes("HTTP 429"))
-        geminiStatus.textContent += "。等配额恢复后，再点击发送即可从该段继续。";
-    } catch (error) {
-      geminiStatus.textContent = "转写失败：" + error.message;
-    } finally {
-      geminiFile.disabled = false;
-      startInput.disabled = false;
-      send.disabled = false;
-    }
-  });
-  const geminiKeyRow = document.createElement("div");
-  geminiKeyRow.className = "inline-link-row small muted";
-  const geminiKeyNote = document.createElement("span");
-  geminiKeyNote.textContent = "Gemini API Key 已统一收归「设置 → API 密钥管理」。";
-  const geminiKeyLink = button("前往配置密钥", () => window.OA.openSettings("sec-keys"));
-  geminiKeyLink.className = "ghost small-btn";
-  geminiKeyRow.append(geminiKeyNote, geminiKeyLink);
-  geminiBox.append(geminiTitle, geminiHelp, geminiKeyRow, geminiFile, startField, send, geminiStatus, transcript);
-  audioSection.append(geminiBox);
-  const minuteBox = document.createElement("details");
-  const minuteTitle = document.createElement("summary");
-  minuteTitle.textContent = "导入飞书妙记";
-  const minuteLink = document.createElement("input");
-  minuteLink.type = "url";
-  minuteLink.placeholder = "粘贴飞书妙记链接";
-  minuteLink.setAttribute("aria-label", "飞书妙记链接");
-  const importButton = button("导入已有逐字稿", async () => {
-    importButton.disabled = true;
-    status.textContent = "正在读取飞书妙记…";
-    try {
-      await api("feishu-minutes/import", { url: minuteLink.value.trim() });
-      minuteLink.value = "";
-      status.textContent = "逐字稿已导入，可在「内容与草稿」查看。";
-      await load();
-    } finally {
-      importButton.disabled = false;
-    }
-  });
-  const minuteActions = document.createElement("div");
-  minuteActions.className = "assistant-actions";
-  minuteActions.append(minuteLink, importButton);
-  minuteBox.append(minuteTitle, minuteActions);
-  audioSection.append(minuteBox);
-  const list = document.createElement("div");
-  list.className = "assistant-results";
-  list.textContent = "点击刷新，查看已导入的内容与待核对草稿。";
-  contentSection.append(button("刷新内容与草稿", load), list);
-  const reminderList = document.createElement("div");
-  reminderSection.append(
-    button("查看本地提醒", async () => {
-      const r = await api("reminders");
-      reminderList.replaceChildren();
-      if (!r.reminders.length) reminderList.textContent = "暂无本地提醒。";
-      for (const row of r.reminders) {
-        const p = document.createElement("p");
-        p.textContent = `${row.kind}：${row.payload_json}`;
-        p.append(
-          button("已查看", async () => {
-            await api("reminders/ack", { event_id: row.event_id });
-            p.remove();
-          }),
-        );
-        reminderList.append(p);
-      }
-    }),
-    reminderList,
-  );
-  const googleSettingsBtn = button("前往配置 Google Docs", () => window.OA.openSettings("sec-google"));
-  googleSettingsBtn.className = "ghost";
-  const volumeActions = document.createElement("div");
-  volumeActions.className = "inline-link-row";
-  const volumes = document.createElement("div");
-  volumeActions.append(
-    button("查看云端分卷", async () => {
-      const r = await api("volumes");
-      volumes.replaceChildren();
-      const collections = new Set([...(r.collections ?? []), ...r.volumes.map(v => v.collection)]);
-      for (const name of collections) {
-        const group = document.createElement("section");
-        const title = document.createElement("h4");
-        title.textContent = name;
-        group.append(title);
-        const matches = r.volumes.filter(v => v.collection === name);
-        if (!matches.length) {
-          const empty = document.createElement("p");
-          empty.className = "small muted";
-          empty.textContent = "首次发布时自动创建第 1 卷。";
-          group.append(empty);
+
+  function displayVersion(v) {
+    return v.title + "\n\n" + (v.chunks || []).map((c) => `[${c.unit_id}] ${c.raw_text}`).join("\n\n");
+  }
+
+  function displayRelease(p) {
+    return `${p.collection ? "集合：" + p.collection + "\n" : ""}标题：${p.title}\n时间：${p.time}\n业务分类：${(p.domains || []).join("、")}\n来源：${p.source}\n关键词：${(p.keywords || []).join("、")}\n\n${p.text}`;
+  }
+
+  async function watchSync(jobId, notice) {
+    for (let attempt = 0; attempt < 30 && notice.isConnected; attempt++) {
+      const result = await api("sync-status/" + jobId);
+      if (result.status === "synced") {
+        notice.textContent = "已同步到 Google Docs。";
+        for (const volume of result.volumes || []) {
+          const link = document.createElement("a");
+          link.href = "https://docs.google.com/document/d/" + encodeURIComponent(volume.document_id) + "/edit";
+          link.target = "_blank";
+          link.rel = "noopener noreferrer";
+          link.textContent = "打开第 " + volume.seq + " 卷";
+          notice.append(" ", link);
         }
-        for (const v of matches) {
-          const p = document.createElement("p");
-          p.textContent = `第 ${v.seq} 卷：${v.status}`;
-          if (v.document_id) {
-            const a = document.createElement("a");
-            a.textContent = "打开 Google Docs";
-            a.href =
-              "https://docs.google.com/document/d/" +
-              encodeURIComponent(v.document_id) +
-              "/edit";
-            a.target = "_blank";
-            a.rel = "noopener";
-            p.append(" ", a);
-          }
-          group.append(p);
-        }
-        volumes.append(group);
+        return;
       }
-    }),
-    googleSettingsBtn,
-  );
-  volumeSection.append(volumeActions, volumes);
-  function field(parent,label,value,onChange,type="text") {
-    const wrap=document.createElement("label");wrap.className="assistant-field";wrap.textContent=label;
-    const input=document.createElement(type==="textarea"?"textarea":"input");if(type!=="textarea")input.type=type;input.value=value||"";input.setAttribute("aria-label",label);input.oninput=()=>onChange(input.value);wrap.append(input);parent.append(wrap);return input;
+      if (["failed", "uncertain"].includes(result.status)) {
+        notice.textContent = "同步需要检查" + (result.error_code ? "（" + result.error_code + "）" : "。");
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+    }
+    notice.textContent = "同步仍在后台进行，可稍后在「知识库 → Google Docs 云端分卷」查看。";
   }
-  function displayVersion(v) {return v.title+"\n"+v.chunks.map(c=>`[${c.unit_id}] ${c.raw_text}`).join("\n\n");}
-  function displayRelease(p) {return `${p.collection ? "集合：" + p.collection + "\n" : ""}标题：${p.title}\n时间：${p.time}\n业务分类：${p.domains.join("、")}\n来源：${p.source}\n关键词：${p.keywords.join("、")}\n\n${p.text}`;}
-  function editDraft(parent,draft) {
-    field(parent,"摘要",draft.summary,v=>draft.summary=v,"textarea");
-    for(const t of draft.tasks){const box=document.createElement("fieldset"),legend=document.createElement("legend");legend.textContent="交办事项";box.append(legend);field(box,"事项",t.item,v=>t.item=v);field(box,"责任单位（顿号分隔）",t.units.join("、"),v=>t.units=v.split(/[、,，]/).map(x=>x.trim()).filter(Boolean));field(box,"完成日期",t.deadline,v=>t.deadline=v||null,"date");const quote=document.createElement("p");quote.textContent="原文依据："+t.quote;box.append(quote);const cb=document.createElement("input");cb.type="checkbox";cb.checked=!t.uncertain;cb.onchange=()=>t.uncertain=!cb.checked;const label=document.createElement("label");label.append(cb,"已核对责任与期限");box.append(label);parent.append(box);}
-    for(const m of draft.meetings){const box=document.createElement("fieldset");field(box,"会议名称",m.title,v=>m.title=v);field(box,"会议日期",m.date,v=>m.date=v||null,"date");field(box,"开始时间（含时区）",m.startAt,v=>m.startAt=v||null);field(box,"结束时间（含时区）",m.endAt,v=>m.endAt=v||null);const quote=document.createElement("p");quote.textContent="原文依据："+m.quote;box.append(quote);const cb=document.createElement("input");cb.type="checkbox";cb.checked=!m.uncertain;cb.onchange=()=>m.uncertain=!cb.checked;const label=document.createElement("label");label.append(cb,"已核对会议安排");box.append(label);parent.append(box);}
-    for(const note of [...draft.needsHumanCheck]){const label=document.createElement("label"),cb=document.createElement("input");cb.type="checkbox";cb.onchange=()=>{draft.needsHumanCheck=cb.checked?draft.needsHumanCheck.filter(x=>x!==note):[...draft.needsHumanCheck,note];};label.append(cb,"已核对："+note);parent.append(label);}
-    return ()=>draft;
-  }
-  function recordingAnalysis(getAnalysis, versionId, publish, onAnalyzed) {
-    const panel = document.createElement("details");
-    const label = document.createElement("summary");
-    label.textContent = "2. 智能分析";
+
+  function releaseApproval(label, releaseId, hash, existingJobId) {
     const notice = document.createElement("p");
+    notice.className = "small muted";
     notice.setAttribute("role", "status");
-    notice.textContent = "点击分析会将这条逐字稿发送给 Antigravity。";
-    const suggestions = document.createElement("details");
-    suggestions.hidden = true;
-    const suggestionsTitle = document.createElement("summary");
-    suggestionsTitle.textContent = "3. 处理建议";
-    const options = document.createElement("div");
-    suggestions.append(suggestionsTitle, options);
-    const analyze = button("发送逐字稿给 Antigravity 分析", async () => {
-      analyze.disabled = true;
-      notice.textContent = "正在分析逐字稿…";
-      options.replaceChildren();
+    async function showProgress(jobId) {
+      notice.textContent = "已加入同步队列，正在等待 Google Docs…";
+      if (!jobId) return;
       try {
-        const result = await getAnalysis();
-        notice.textContent = "分析完成，请选择后续处理。";
-        const tasks = document.createElement("fieldset");
-        const taskLegend = document.createElement("legend");
-        taskLegend.textContent = result.tasks.length ? "建议增加督办" : "未找到可核对的督办事项";
-        const taskReason = document.createElement("p");
-        taskReason.textContent = result.taskReason + (result.omittedTasks ? " 有些建议未找到对应原话，已略过。" : "");
-        tasks.append(taskLegend, taskReason);
-        const choices = result.tasks.map(task => {
-          const row = document.createElement("label");
-          const select = document.createElement("input");
-          select.type = "checkbox";
-          row.append(select, task.item + "｜依据：" + task.quote);
-          tasks.append(row);
-          return { task, select };
-        });
-        if (choices.length) {
-          const stage = button("生成所选督办草稿", async () => {
-            const selected = choices.filter(x => x.select.checked).map(x => x.task);
-            if (!selected.length) {
-              notice.textContent = "请勾选要加入草稿的事项。";
-              return;
-            }
-            stage.disabled = true;
-            try {
-              await api("recordings/task-draft", { version_id: versionId, tasks: selected });
-              notice.textContent = "督办草稿已生成。完成录音处理后，可刷新「内容与草稿」核对并确认。";
-            } catch (error) {
-              notice.textContent = "生成草稿失败：" + error.message;
-            } finally {
-              stage.disabled = false;
-            }
-          });
-          tasks.append(stage);
-        }
-        const minutes = document.createElement("details");
-        const minutesTitle = document.createElement("summary");
-        minutesTitle.textContent = result.minutes.recommended ? "建议形成会议纪要" : "建议不单独形成会议纪要";
-        const minutesReason = document.createElement("p");
-        minutesReason.textContent = result.minutes.reason;
-        minutes.append(minutesTitle, minutesReason);
-        if (result.minutes.draft) {
-          const draft = document.createElement("textarea");
-          draft.value = result.minutes.draft;
-          draft.setAttribute("aria-label", "会议纪要草稿，可编辑和复制");
-          minutes.append(draft);
-        }
-        const kb = document.createElement("section");
-        const kbTitle = document.createElement("h4");
-        kbTitle.textContent = result.knowledge.recommended ? "建议收录到知识库" : "建议不单独收录到知识库";
-        const kbReason = document.createElement("p");
-        kbReason.textContent = result.knowledge.reason;
-        kb.append(kbTitle, kbReason, button("继续到第 4 步：入库到 Google Docs", () => {
-          publish.open = true;
-          publish.querySelector("summary").focus();
-          publish.scrollIntoView({ block: "nearest" });
-        }));
-        options.append(tasks, minutes, kb);
-        onAnalyzed(result);
-        suggestions.hidden = false;
-        suggestions.open = true;
-      } catch (error) {
-        notice.textContent = "分析失败：" + error.message;
-      } finally {
-        analyze.disabled = false;
+        await watchSync(jobId, notice);
+      } catch {
+        notice.textContent = "暂时无法读取同步状态，可稍后在「知识库 → 云端分卷」查看。";
       }
+    }
+    const approve = button(label, async () => {
+      approve.disabled = true;
+      notice.textContent = "正在提交同步任务…";
+      let job;
+      try {
+        job = await api("releases/approve", { release_id: releaseId, hash });
+      } catch (error) {
+        approve.disabled = false;
+        notice.textContent = "提交失败：" + error.message;
+        return;
+      }
+      await showProgress(job?.job_id);
     });
-    panel.append(label, notice, analyze);
-    return { panel, suggestions };
+    if (existingJobId) {
+      approve.hidden = true;
+      queueMicrotask(() => void showProgress(existingJobId));
+    }
+    return [approve, notice];
   }
+
+  // ---------- 供「批阅」页子页签调用的 OA 卡片发布组件 ----------
   function oaCardPublication(parent, card) {
-    if (!card.card || card.archive_status === "excluded" ||
-        !["ready", "submit_failed", "submitted"].includes(card.status)) return;
+    if (!card.card || card.archive_status === "excluded" || !["ready", "submit_failed", "submitted"].includes(card.status)) return;
     const box = document.createElement("details");
     const heading = document.createElement("summary");
     heading.textContent = "整理并发布到 Google Docs";
@@ -424,11 +111,16 @@
     note.textContent = "正文预填批阅摘要。请核对或补充适合同步的内容，政策依据可填写准确条文和文号。";
     const fields = document.createElement("div");
     const preview = document.createElement("div");
-    const state = document.createElement("p");
-    state.setAttribute("role", "status");
+    const stateEl = document.createElement("p");
+    stateEl.className = "small muted";
+    stateEl.setAttribute("role", "status");
     let revision = 0;
-    const changed = () => { revision += 1; preview.replaceChildren(); };
+    const changed = () => {
+      revision += 1;
+      preview.replaceChildren();
+    };
     const collectionLabel = document.createElement("label");
+    collectionLabel.className = "field";
     collectionLabel.textContent = "发布集合";
     const collection = document.createElement("select");
     for (const name of ["政策与办事依据", "OA 公文与办理记录"]) {
@@ -446,293 +138,968 @@
     const domains = field(fields, "业务分类（顿号分隔）", (card.archive?.domains ?? []).join("、"), changed);
     const keywords = field(fields, "关键词（顿号分隔）", "", changed);
     const summary = card.card.summary;
-    const initial = card.status === "submitted" && card.final_opinion
-      ? summary + "\n\n已提交意见：\n" + card.final_opinion : summary;
+    const initial = card.status === "submitted" && card.final_opinion ? summary + "\n\n已提交意见：\n" + card.final_opinion : summary;
     const content = field(fields, "发布正文", initial, changed, "textarea");
-    const items = input => input.value.split(/[、，,]/).map(x => x.trim()).filter(Boolean);
+    const items = (input) => input.value.split(/[、，,]/).map((x) => x.trim()).filter(Boolean);
     const prepare = button("预览发布内容", async () => {
       const stamp = revision;
       prepare.disabled = true;
       preview.replaceChildren();
-      state.textContent = "正在生成发布预览…";
+      stateEl.textContent = "正在生成发布预览…";
       try {
         const reply = await api("releases/prepare-oa-card", {
           card_id: card.card_id,
           payload: {
-            collection: collection.value, title: title.value, time: time.value, source: source.value,
-            domains: items(domains), keywords: items(keywords), text: content.value,
+            collection: collection.value,
+            title: title.value,
+            time: time.value,
+            source: source.value,
+            domains: items(domains),
+            keywords: items(keywords),
+            text: content.value,
           },
         });
         if (stamp !== revision) {
-          state.textContent = "字段已修改，请重新预览。";
+          stateEl.textContent = "字段已修改，请重新预览。";
           return;
         }
         const pre = document.createElement("pre");
+        pre.className = "mat-transcript";
         pre.textContent = displayRelease(reply.payload);
         preview.append(...releaseApproval("确认同步到 Google Docs", reply.release_id, reply.hash), pre);
-        state.textContent = "请核对预览，再确认同步。";
+        stateEl.textContent = "请核对预览，再确认同步。";
       } catch (error) {
-        state.textContent = "无法生成预览：" + error.message;
+        stateEl.textContent = "无法生成预览：" + error.message;
       } finally {
         prepare.disabled = false;
       }
     });
-    box.append(heading, note, fields, prepare, state, preview);
+    box.append(heading, note, fields, prepare, stateEl, preview);
     parent.append(box);
   }
-  function releaseApproval(label, releaseId, hash, existingJobId) {
-    const notice = document.createElement("p");
-    notice.setAttribute("role", "status");
-    async function showProgress(jobId) {
-      notice.textContent = "已加入同步队列，正在等待 Google Docs。";
-      if (!jobId) return;
-      try { await watchSync(jobId, notice); }
-      catch { notice.textContent = "暂时无法读取同步状态，可稍后查看云端分卷。"; }
+
+  // ---------- 草稿编辑器 ----------
+  function editDraft(parent, draft) {
+    field(parent, "摘要", draft.summary, (v) => (draft.summary = v), "textarea");
+    for (const t of draft.tasks || []) {
+      const box = document.createElement("fieldset");
+      const legend = document.createElement("legend");
+      legend.textContent = "交办事项";
+      box.append(legend);
+      field(box, "事项", t.item, (v) => (t.item = v));
+      field(box, "责任单位（顿号分隔）", (t.units || []).join("、"), (v) => (t.units = v.split(/[、,，]/).map((x) => x.trim()).filter(Boolean)));
+      field(box, "完成日期", t.deadline, (v) => (t.deadline = v || null), "date");
+      const quote = document.createElement("p");
+      quote.className = "small muted";
+      quote.textContent = "原文依据：" + (t.quote || "—");
+      box.append(quote);
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.checked = !t.uncertain;
+      cb.onchange = () => (t.uncertain = !cb.checked);
+      const label = document.createElement("label");
+      label.className = "check";
+      label.append(cb, "已核对责任与期限");
+      box.append(label);
+      parent.append(box);
     }
-    const approve = button(label, async () => {
-      approve.disabled = true;
-      notice.textContent = "正在提交同步任务…";
-      let job;
-      try { job = await api("releases/approve", { release_id: releaseId, hash }); }
-      catch (error) {
-        approve.disabled = false;
-        notice.textContent = "提交失败：" + error.message;
-        return;
-      }
-      await showProgress(job?.job_id);
-    });
-    if (existingJobId) {
-      approve.hidden = true;
-      queueMicrotask(() => void showProgress(existingJobId));
+    for (const m of draft.meetings || []) {
+      const box = document.createElement("fieldset");
+      const legend = document.createElement("legend");
+      legend.textContent = "会议安排";
+      box.append(legend);
+      field(box, "会议名称", m.title, (v) => (m.title = v));
+      field(box, "会议日期", m.date, (v) => (m.date = v || null), "date");
+      field(box, "开始时间（含时区）", m.startAt, (v) => (m.startAt = v || null));
+      field(box, "结束时间（含时区）", m.endAt, (v) => (m.endAt = v || null));
+      const quote = document.createElement("p");
+      quote.className = "small muted";
+      quote.textContent = "原文依据：" + (m.quote || "—");
+      box.append(quote);
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.checked = !m.uncertain;
+      cb.onchange = () => (m.uncertain = !cb.checked);
+      const label = document.createElement("label");
+      label.className = "check";
+      label.append(cb, "已核对会议安排");
+      box.append(label);
+      parent.append(box);
     }
-    return [approve, notice];
+    for (const note of [...(draft.needsHumanCheck || [])]) {
+      const label = document.createElement("label");
+      label.className = "check";
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.onchange = () => {
+        draft.needsHumanCheck = cb.checked ? draft.needsHumanCheck.filter((x) => x !== note) : [...draft.needsHumanCheck, note];
+      };
+      label.append(cb, "已核对：" + note);
+      parent.append(label);
+    }
+    return () => draft;
   }
-  async function watchSync(jobId, notice) {
-    for (let attempt = 0; attempt < 30 && notice.isConnected; attempt++) {
-      const result = await api("sync-status/" + jobId);
-      if (result.status === "synced") {
-        notice.textContent = "已同步到 Google Docs。";
-        for (const volume of result.volumes) {
-          const link = document.createElement("a");
-          link.href = "https://docs.google.com/document/d/" + encodeURIComponent(volume.document_id) + "/edit";
-          link.target = "_blank";
-          link.rel = "noopener noreferrer";
-          link.textContent = "打开第 " + volume.seq + " 卷";
-          notice.append(" ", link);
-        }
-        return;
-      }
-      if (["failed", "uncertain"].includes(result.status)) {
-        notice.textContent = "同步需要检查" + (result.error_code ? "（" + result.error_code + "）" : "。");
-        return;
-      }
-      await new Promise(resolve => setTimeout(resolve, 2000));
+
+  // ---------- 状态与主面板 ----------
+  const panel = document.createElement("section");
+  panel.className = "assistant-panel view-assistant";
+  panel.id = "view-assistant";
+
+  let data = { collections: [], contents: [], drafts: [], releases: [] };
+  let filter = "all"; // all | transcript | draft | release
+  let selectedKey = null; // "content:<version_id>" | "draft:<draft_id>" | "release:<release_id>"
+  let activeStep = 1;
+  let mobileDetailOpen = false;
+  let loadedOnce = false;
+
+  const versionCache = new Map();
+  const analysisCache = new Map();
+  const pubFormCache = new Map();
+
+  function allItems() {
+    const out = [];
+    for (const d of data.drafts || []) {
+      out.push({ key: `draft:${d.draft_id}`, type: "draft", badge: "待核对草稿", badgeCls: "unknown", title: `提取草稿 ${d.draft_id}`, sub: `状态：${d.status}`, raw: d });
     }
-    notice.textContent = "同步仍在后台进行，可稍后查看云端分卷。";
+    for (const r of data.releases || []) {
+      out.push({ key: `release:${r.release_id}`, type: "release", badge: "待发布草稿", badgeCls: "ready", title: `发布草稿 ${r.release_id}`, sub: `状态：${r.status}`, raw: r });
+    }
+    for (const c of data.contents || []) {
+      const isTr = c.kind === "audio" || c.kind === "feishu-minutes";
+      out.push({
+        key: `content:${c.version_id}`,
+        type: isTr ? "transcript" : "content",
+        badge: c.kind === "feishu-minutes" ? "飞书妙记" : c.kind === "audio" ? "离线录音" : "归档素材",
+        badgeCls: isTr ? "ready" : "",
+        title: c.title,
+        sub: [c.publication?.time, c.collection, c.data_class].filter(Boolean).join(" · "),
+        raw: c,
+      });
+    }
+    return out;
   }
-  function releaseForm(parent) {const p={title:"",time:"",domains:[],source:"",keywords:[],text:""};field(parent,"公开标题","",v=>p.title=v);field(parent,"公开时间","",v=>p.time=v);field(parent,"业务分类（顿号分隔）","",v=>p.domains=v.split("、").filter(Boolean));field(parent,"公开来源","",v=>p.source=v);field(parent,"关键词（顿号分隔）","",v=>p.keywords=v.split("、").filter(Boolean));field(parent,"脱敏正文","",v=>p.text=v,"textarea");return ()=>p;}
-  async function load() {
-    const r = await api("contents");
-    list.replaceChildren();
-    if (!r.drafts.length && !(r.releases || []).length && !r.contents.length) list.textContent = "暂无内容或草稿。导入录音或归档材料后可在这里查看。";
-    for (const d of r.drafts) {
-      const card = document.createElement("details");
-      const title = document.createElement("summary");
-      title.textContent = `提取草稿 ${d.draft_id} · ${d.status}`;
-      card.append(title);
-      card.append(
-        button("阅读与核对", async () => {
-          const v = await api("drafts/" + d.draft_id);
-          const raw = await api("versions/" + v.version_id);
-          const evidence = document.createElement("pre");
-          evidence.textContent = displayVersion(raw);
-          const edit = document.createElement("div");
-          const currentDraft=editDraft(edit,JSON.parse(v.result_json));
-          let hash = v.draft_hash;
-          card.append(
-            evidence,
-            edit,
-            button("保存核对结果", async () => {
-              const result = await api("drafts/edit", {
-                draft_id: d.draft_id,
-                hash,
-                draft: currentDraft(),
-              });
-              hash = result.hash;
-              status.textContent = "已保存，尚未确认入库";
-            }),
-            button("确认此版本并入库", async () => {
-              await api("drafts/confirm", { draft_id: d.draft_id, hash });
-              status.textContent = "已确认入库";
-              await load();
-            }),
-          );
-        }),
-      );
-      list.append(card);
-    }
-    for (const release of r.releases || []) {
-      const box = document.createElement("details"),
-        summary = document.createElement("summary");
-      summary.textContent = `发布草稿 ${release.release_id} · ${release.status}`;
-      const previewArea = document.createElement("div");
-      box.append(
-        summary,
-        button("读取待发布版本", async () => {
-          const record = await api("releases/" + release.release_id);
-          const pre = document.createElement("pre");
-          pre.textContent = displayRelease(JSON.parse(record.payload_json));
-          previewArea.replaceChildren(pre, ...releaseApproval(
-            "批准此版本并同步", release.release_id, record.content_hash, record.sync_job_id,
-          ));
-        }),
-        previewArea,
-      );
-      list.append(box);
-    }
-    for (const c of r.contents) {
-      const box = document.createElement("details"),
-        title = document.createElement("summary");
-      title.textContent = c.title;
-      const isTranscript = c.kind === "audio" || c.kind === "feishu-minutes";
-      let analysisStep;
-      const bodyArea = document.createElement("div");
-      const read = button(isTranscript ? "1. 读取正文" : "读取正文", async () => {
-          read.disabled = true;
+
+  function filteredItems() {
+    const items = allItems();
+    if (filter === "transcript") return items.filter((x) => x.type === "transcript");
+    if (filter === "draft") return items.filter((x) => x.type === "draft");
+    if (filter === "release") return items.filter((x) => x.type === "release");
+    return items;
+  }
+
+  // ---------- 统一导入弹窗（4 Tab） ----------
+  function openImportModal() {
+    let tab = "local";
+    const body = document.createElement("div");
+
+    function renderImport() {
+      body.textContent = "";
+      const tabs = document.createElement("div");
+      tabs.className = "seg-group mat-import-tabs";
+      for (const [k, label] of [
+        ["local", "本地离线转写"],
+        ["feishu", "飞书妙记"],
+        ["inbox", "扫描目录"],
+        ["gemini", "Gemini 云端转写"],
+      ]) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = `seg-tab${tab === k ? " active" : ""}`;
+        b.dataset.importTab = k;
+        b.textContent = label;
+        b.addEventListener("click", () => {
+          tab = k;
+          renderImport();
+        });
+        tabs.append(b);
+      }
+      const pane = document.createElement("div");
+      pane.className = "mat-import-pane";
+
+      if (tab === "local") {
+        const desc = document.createElement("p");
+        desc.className = "small muted";
+        desc.textContent = "支持 14 MB 以内的 M4A、WAV 或 OGG。由 Fun-ASR-Nano 在这台 Mac 上离线处理。";
+        const fileIn = document.createElement("input");
+        fileIn.type = "file";
+        fileIn.accept = ".m4a,.wav,.ogg,audio/mp4,audio/wav,audio/ogg,audio/x-m4a";
+        fileIn.setAttribute("aria-label", "选择本地转写录音");
+        const st = document.createElement("p");
+        st.className = "small muted";
+        st.setAttribute("role", "status");
+        const out = document.createElement("textarea");
+        out.readOnly = true;
+        out.hidden = true;
+        out.rows = 6;
+        let saveId = "";
+        const saveBtn = button("保存到内容库", async () => {
+          if (!saveId) return;
+          saveBtn.disabled = true;
           try {
-          const v = await api("versions/" + c.version_id);
-          const pre = document.createElement("pre");
-          pre.textContent = displayVersion(v);
-          if (v.kind === "feishu-minutes") {
-            const link = document.createElement("a");
-            link.href = JSON.parse(v.metadata_json).sourceUrl;
-            link.textContent = "打开飞书妙记原文";
-            link.target = "_blank";
-            link.rel = "noopener noreferrer";
-            bodyArea.replaceChildren(link, pre);
-          } else {
-            bodyArea.replaceChildren(pre);
-          }
-          if (analysisStep) {
-            analysisStep.hidden = false;
-            analysisStep.open = true;
-          }
+            await api("audio/local/save", { save_id: saveId });
+            saveId = "";
+            window.OAUI.closeModal();
+            window.OA.toast("已保存到「素材与录音」");
+            await load();
+          } catch (err) {
+            st.textContent = "保存失败：" + err.message;
           } finally {
-            read.disabled = false;
+            saveBtn.disabled = false;
           }
         });
-      box.append(title, read, bodyArea);
-      const publish = document.createElement("details");
-      const label = document.createElement("summary");
-      label.textContent = isTranscript ? "4. 入库到 Google Docs" : "发布到 Google Docs";
-      publish.hidden = isTranscript;
-      publish.append(label);
-      const previewArea = document.createElement("div");
-      let analysis;
-      const getAnalysis = () => analysis ??= api("recordings/analyze", { version_id: c.version_id }).catch(error => {
-        analysis = undefined;
-        throw error;
-      });
-      let prepare;
-      let publicationRevision = 0;
-      const collectionLabel = document.createElement("label");
-      collectionLabel.className = "assistant-field";
-      collectionLabel.textContent = "发布集合";
-      const collection = document.createElement("select");
-      for (const name of r.collections ?? []) {
-        const option = document.createElement("option");
-        option.value = option.textContent = name;
-        collection.append(option);
+        saveBtn.hidden = true;
+        const sendBtn = button("开始本地转写", async () => {
+          const file = fileIn.files[0];
+          const format = file?.name.toLowerCase().split(".").pop();
+          if (!file || file.size > 14_000_000 || !["m4a", "wav", "ogg"].includes(format)) {
+            st.textContent = "请选择 14 MB 以内的 M4A、WAV 或 OGG 文件。";
+            return;
+          }
+          fileIn.disabled = sendBtn.disabled = true;
+          st.textContent = "正在本地转写，请保持窗口打开…";
+          try {
+            const audio = await new Promise((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onload = () => resolve(String(reader.result).split(",")[1]);
+              reader.onerror = () => reject(new Error("读取录音文件失败"));
+              reader.readAsDataURL(file);
+            });
+            const result = await api("audio/local", { audio, format, name: file.name });
+            out.value = result.text;
+            out.hidden = false;
+            saveId = result.save_id;
+            saveBtn.hidden = false;
+            st.textContent = "本地转写完成，确认无误后点击「保存到内容库」。";
+          } catch (err) {
+            st.textContent = "转写失败：" + err.message;
+          } finally {
+            fileIn.disabled = sendBtn.disabled = false;
+          }
+        });
+        pane.append(desc, fileIn, sendBtn, st, out, saveBtn);
+      } else if (tab === "feishu") {
+        const desc = document.createElement("p");
+        desc.className = "small muted";
+        desc.textContent = "粘贴飞书妙记链接，直接导入已有逐字稿进入 4 步工作流。";
+        const linkIn = document.createElement("input");
+        linkIn.type = "url";
+        linkIn.placeholder = "粘贴飞书妙记链接";
+        linkIn.setAttribute("aria-label", "飞书妙记链接");
+        const st = document.createElement("p");
+        st.className = "small muted";
+        const impBtn = button("导入已有逐字稿", async () => {
+          impBtn.disabled = true;
+          st.textContent = "正在读取飞书妙记…";
+          try {
+            await api("feishu-minutes/import", { url: linkIn.value.trim() });
+            window.OAUI.closeModal();
+            window.OA.toast("逐字稿已导入");
+            await load();
+          } catch (err) {
+            st.textContent = err.message;
+          } finally {
+            impBtn.disabled = false;
+          }
+        });
+        pane.append(desc, linkIn, impBtn, st);
+      } else if (tab === "inbox") {
+        const desc = document.createElement("p");
+        desc.className = "small muted";
+        desc.textContent = "输入配置文件中已配置的收件箱名称（如 bean），触发扫描目录中的新录音。";
+        const row = document.createElement("div");
+        row.className = "row wrap";
+        const inboxIn = document.createElement("input");
+        inboxIn.className = "grow";
+        inboxIn.placeholder = "已配置的收件箱名称";
+        const go = button("处理录音目录", async () => {
+          const r = await api("audio/process", { inbox_id: inboxIn.value });
+          window.OAUI.closeModal();
+          window.OA.toast("已排队处理：" + r.job_id);
+        });
+        const checkCfg = button("查看 ASR 与收件箱状态", () => {
+          window.OAUI.closeModal();
+          window.OA.openSettings("sec-ocr");
+        }, "ghost");
+        row.append(inboxIn, go, checkCfg);
+        pane.append(desc, row);
+      } else {
+        const desc = document.createElement("p");
+        desc.className = "small muted";
+        desc.textContent = "仅选择允许发送给 Google 的非涉密录音（14 MB 以内 WAV 或 M4A）。";
+        const keyRow = document.createElement("div");
+        keyRow.className = "inline-link-row small muted";
+        const note = document.createElement("span");
+        note.textContent = "Gemini API Key 已统一收归「设置 → API 密钥管理」。";
+        const keyBtn = button("前往配置密钥", () => {
+          window.OAUI.closeModal();
+          window.OA.openSettings("sec-keys");
+        }, "ghost small-btn");
+        keyRow.append(note, keyBtn);
+
+        const gFile = document.createElement("input");
+        gFile.type = "file";
+        gFile.accept = ".wav,.m4a,audio/wav,audio/mp4,audio/x-m4a";
+        const startLabel = document.createElement("label");
+        startLabel.className = "field";
+        startLabel.textContent = "M4A 起始段（每段约 6 分钟）";
+        const startIn = document.createElement("input");
+        startIn.type = "number";
+        startIn.min = "1";
+        startIn.max = "10";
+        startIn.value = "1";
+        startLabel.append(startIn);
+        startLabel.hidden = true;
+        const st = document.createElement("p");
+        st.className = "small muted";
+        const out = document.createElement("textarea");
+        out.readOnly = true;
+        out.hidden = true;
+        out.rows = 6;
+        let nextSegment = 1;
+        let missing = [];
+        gFile.addEventListener("change", () => {
+          out.value = "";
+          out.hidden = true;
+          nextSegment = 1;
+          missing = [];
+          startIn.value = "1";
+          startLabel.hidden = !gFile.files[0]?.name.toLowerCase().endsWith(".m4a");
+        });
+        const sendBtn = button("发送给 Gemini 转写", async () => {
+          const file = gFile.files[0];
+          const format = file?.name.toLowerCase().split(".").pop();
+          if (!file || file.size > 14_000_000 || !["wav", "m4a"].includes(format)) {
+            st.textContent = "请选择 14 MB 以内的 WAV 或 M4A 文件。";
+            return;
+          }
+          const startSegment = format === "m4a" ? Number(startIn.value) : 1;
+          const previous = startSegment > 1 && startSegment === nextSegment ? out.value : "";
+          const prevMissing = previous ? missing : [];
+          gFile.disabled = startIn.disabled = sendBtn.disabled = true;
+          st.textContent = "正在转写，每段间隔约 1 分钟，请保持窗口打开…";
+          try {
+            const audio = await new Promise((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onload = () => resolve(String(reader.result).split(",")[1]);
+              reader.onerror = () => reject(new Error("读取录音文件失败"));
+              reader.readAsDataURL(file);
+            });
+            const result = await api("audio/gemini", { audio, format, startSegment });
+            out.value = [previous, result.text].filter(Boolean).join("\n\n");
+            out.hidden = !out.value;
+            nextSegment = result.nextSegment ?? 1;
+            startIn.value = String(nextSegment);
+            missing = [...prevMissing, ...(result.missingSegments ?? [])];
+            const warnings = [];
+            if (missing.length) warnings.push("未取得文字的段：" + missing.join("、"));
+            if (result.stopped) warnings.push(result.stopped);
+            st.textContent = warnings.length ? warnings.join("。") : "Gemini 转写完成。";
+          } catch (err) {
+            st.textContent = "转写失败：" + err.message;
+          } finally {
+            gFile.disabled = startIn.disabled = sendBtn.disabled = false;
+          }
+        });
+        pane.append(desc, keyRow, gFile, startLabel, sendBtn, st, out);
       }
-      collection.value = c.collection;
-      collection.onchange = () => {
-        publicationRevision += 1;
+
+      body.append(tabs, pane);
+    }
+
+    renderImport();
+    window.OAUI.modal({
+      title: "导入录音或文字素材",
+      subtitle: "选择离线转写、飞书妙记、目录扫描或非涉密 Gemini 云端转写",
+      bodyEl: body,
+      wide: true,
+    });
+  }
+
+  // ---------- 详情工作区渲染 ----------
+  async function ensureVersion(versionId) {
+    if (versionCache.has(versionId)) return versionCache.get(versionId);
+    const v = await api("versions/" + versionId);
+    versionCache.set(versionId, v);
+    return v;
+  }
+
+  function renderTranscriptDetail(c, detailPane) {
+    const steps = ["1. 核对原文", "2. 智能分析", "3. 督办与纪要", "4. 入库 Google Docs"];
+    if (activeStep < 1 || activeStep > 4) activeStep = 1;
+
+    const head = document.createElement("div");
+    head.className = "mat-detail-head";
+    const back = button("← 返回素材清单", () => {
+      mobileDetailOpen = false;
+      render();
+    }, "ghost small-btn mat-back-btn");
+    const title = document.createElement("h3");
+    title.className = "mat-detail-title";
+    title.textContent = c.title;
+    const meta = document.createElement("div");
+    meta.className = "mat-detail-meta";
+    const badge = document.createElement("span");
+    badge.className = "badge ready";
+    badge.textContent = c.kind === "feishu-minutes" ? "飞书妙记" : "离线录音";
+    meta.append(badge, document.createTextNode([c.publication?.time, c.data_class].filter(Boolean).join(" · ")));
+
+    const stepper = document.createElement("div");
+    stepper.className = "stepper";
+    steps.forEach((label, idx) => {
+      const n = idx + 1;
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = `step-btn${activeStep === n ? " active" : ""}`;
+      b.dataset.step = String(n);
+      b.textContent = label;
+      b.addEventListener("click", () => {
+        activeStep = n;
+        renderDetail();
+      });
+      stepper.append(b);
+    });
+    head.append(back, title, meta, stepper);
+
+    const body = document.createElement("div");
+    body.className = "mat-detail-body";
+    detailPane.append(head, body);
+
+    const defaults = c.publication || { date: "", title: c.title, time: "", source: "录音转写" };
+    if (!pubFormCache.has(c.version_id)) {
+      pubFormCache.set(c.version_id, {
+        collection: c.collection || (data.collections && data.collections[0]) || "会议与录音记录",
+        title: defaults.title,
+        time: defaults.time,
+        domains: "",
+        source: defaults.source,
+        keywords: "",
+      });
+    }
+    const pubForm = pubFormCache.get(c.version_id);
+
+    if (activeStep === 1) {
+      const hint = document.createElement("p");
+      hint.className = "small muted";
+      hint.textContent = "原始逐字稿分段保留作为唯一证据，不以模型自由改写。";
+      const area = document.createElement("div");
+      area.textContent = "正在加载原文…";
+      const foot = document.createElement("div");
+      foot.className = "mat-step-foot";
+      foot.append(document.createElement("span"), button("下一步：智能分析 →", () => {
+        activeStep = 2;
+        renderDetail();
+      }));
+      body.append(hint, area, foot);
+      void ensureVersion(c.version_id).then(
+        (v) => {
+          area.textContent = "";
+          if (v.kind === "feishu-minutes") {
+            try {
+              const url = JSON.parse(v.metadata_json || "{}").sourceUrl;
+              if (url) {
+                const a = document.createElement("a");
+                a.className = "btn-link";
+                a.href = url;
+                a.target = "_blank";
+                a.rel = "noopener noreferrer";
+                a.textContent = "打开飞书妙记原文";
+                area.append(a);
+              }
+            } catch {
+              /* 忽略 */
+            }
+          }
+          const pre = document.createElement("pre");
+          pre.className = "mat-transcript";
+          pre.textContent = displayVersion(v);
+          area.append(pre);
+        },
+        (e) => {
+          area.textContent = "加载原文失败：" + e.message;
+        },
+      );
+    } else if (activeStep === 2) {
+      const cached = analysisCache.get(c.version_id);
+      const box = document.createElement("div");
+      box.className = "mat-card-box";
+      const h = document.createElement("h4");
+      h.textContent = "智能分析逐字稿";
+      const notice = document.createElement("p");
+      notice.className = "small muted";
+      notice.setAttribute("role", "status");
+      notice.textContent = cached
+        ? `已完成分析：识别出 ${cached.tasks.length} 项督办建议，${cached.minutes.recommended ? "建议形成会议纪要" : "无需单独形成纪要"}，${cached.knowledge.recommended ? "建议收录知识库" : "无需单独收录"}。`
+        : "点击下方按钮将逐字稿交由配置的模型分析，生成督办建议、会议纪要与入库元数据。";
+      const runBtn = button(cached ? "重新分析逐字稿" : "开始智能分析", async () => {
+        runBtn.disabled = true;
+        notice.textContent = "正在分析逐字稿，请稍候…";
+        try {
+          const result = await api("recordings/analyze", { version_id: c.version_id });
+          analysisCache.set(c.version_id, result);
+          if (result.publication) {
+            pubForm.title = (defaults.date ? defaults.date + " " : "") + result.publication.title;
+            pubForm.domains = (result.publication.domains || []).join("、");
+            pubForm.keywords = (result.publication.keywords || []).join("、");
+          }
+          window.OA.toast("分析完成，已进入第 3 步查看建议");
+          activeStep = 3;
+          renderDetail();
+        } catch (err) {
+          notice.textContent = "分析失败：" + err.message;
+        } finally {
+          runBtn.disabled = false;
+        }
+      });
+      box.append(h, notice, runBtn);
+      const foot = document.createElement("div");
+      foot.className = "mat-step-foot";
+      foot.append(
+        button("← 返回核对原文", () => { activeStep = 1; renderDetail(); }, "ghost"),
+        button("下一步：督办与纪要 →", () => { activeStep = 3; renderDetail(); }, cached ? "" : "ghost"),
+      );
+      body.append(box, foot);
+    } else if (activeStep === 3) {
+      const result = analysisCache.get(c.version_id);
+      if (!result) {
+        const empty = document.createElement("div");
+        empty.className = "mat-card-box";
+        const p = document.createElement("p");
+        p.className = "small muted";
+        p.textContent = "尚未运行第 2 步智能分析。请先分析逐字稿以获得督办与纪要建议，或直接跳至第 4 步手动入库。";
+        empty.append(p, button("前往第 2 步分析", () => { activeStep = 2; renderDetail(); }));
+        body.append(empty);
+      } else {
+        const taskBox = document.createElement("div");
+        taskBox.className = "mat-card-box";
+        const th = document.createElement("h4");
+        th.textContent = result.tasks.length ? `建议新增督办（${result.tasks.length} 项）` : "未找到可核对的督办事项";
+        const reason = document.createElement("p");
+        reason.className = "small muted";
+        reason.textContent = result.taskReason + (result.omittedTasks ? " 部分建议缺少原话依据，已略过。" : "");
+        taskBox.append(th, reason);
+        const choices = result.tasks.map((task) => {
+          const row = document.createElement("label");
+          row.className = "mat-task-opt";
+          const cb = document.createElement("input");
+          cb.type = "checkbox";
+          cb.checked = true;
+          const info = document.createElement("div");
+          const t1 = document.createElement("div");
+          t1.textContent = task.item;
+          const t2 = document.createElement("div");
+          t2.className = "small muted";
+          t2.textContent = "依据：" + task.quote;
+          info.append(t1, t2);
+          row.append(cb, info);
+          taskBox.append(row);
+          return { task, cb };
+        });
+        if (choices.length) {
+          const stageBtn = button("生成所选督办草稿", async () => {
+            const chosen = choices.filter((x) => x.cb.checked).map((x) => x.task);
+            if (!chosen.length) {
+              window.OA.toast("请至少勾选一项督办事项", true);
+              return;
+            }
+            stageBtn.disabled = true;
+            try {
+              await api("recordings/task-draft", { version_id: c.version_id, tasks: chosen });
+              window.OA.toast("督办草稿已生成，可在左侧「待核对草稿」中确认入库");
+              await load();
+            } finally {
+              stageBtn.disabled = false;
+            }
+          });
+          taskBox.append(stageBtn);
+        }
+
+        const minBox = document.createElement("div");
+        minBox.className = "mat-card-box";
+        const mh = document.createElement("h4");
+        mh.textContent = result.minutes.recommended ? "建议形成会议纪要" : "建议不单独形成会议纪要";
+        const mr = document.createElement("p");
+        mr.className = "small muted";
+        mr.textContent = result.minutes.reason;
+        minBox.append(mh, mr);
+        if (result.minutes.draft) {
+          const ta = document.createElement("textarea");
+          ta.rows = 6;
+          ta.value = result.minutes.draft;
+          ta.setAttribute("aria-label", "会议纪要草稿");
+          minBox.append(ta);
+        }
+
+        const kbBox = document.createElement("div");
+        kbBox.className = "mat-card-box";
+        const kh = document.createElement("h4");
+        kh.textContent = result.knowledge.recommended ? "建议收录到知识库" : "建议不单独收录到知识库";
+        const kr = document.createElement("p");
+        kr.className = "small muted";
+        kr.textContent = result.knowledge.reason;
+        kbBox.append(kh, kr);
+
+        body.append(taskBox, minBox, kbBox);
+      }
+
+      const foot = document.createElement("div");
+      foot.className = "mat-step-foot";
+      foot.append(
+        button("← 上一步", () => { activeStep = 2; renderDetail(); }, "ghost"),
+        button("下一步：入库 Google Docs →", () => { activeStep = 4; renderDetail(); }),
+      );
+      body.append(foot);
+    } else {
+      const helpRow = document.createElement("div");
+      helpRow.className = "row wrap";
+      const help = document.createElement("p");
+      help.className = "small muted grow";
+      help.style.margin = "0";
+      help.textContent = "核对元数据后点击「预览发布内容」并确认同步；同步结果可在「知识库 → 云端分卷」查看。";
+      const cfgBtn = button("Google Docs 设置", () => window.OA.openSettings("sec-google"), "ghost small-btn");
+      helpRow.append(help, cfgBtn);
+
+      const previewArea = document.createElement("div");
+      const previewStatus = document.createElement("p");
+      previewStatus.className = "small muted";
+      previewStatus.setAttribute("role", "status");
+      let rev = 0;
+      const clearPreview = () => {
+        rev += 1;
         previewArea.replaceChildren();
       };
-      collectionLabel.append(collection);
-      if (r.collections?.length) publish.append(collectionLabel);
-      let applyPublicationAdvice;
-      if (isTranscript) {
-        const fields = document.createElement("div");
-        const defaults = c.publication;
-        const clearPreview = () => {
-          publicationRevision += 1;
-          previewArea.replaceChildren();
-        };
-        const titleInput = field(fields, "标题", defaults.title, clearPreview);
-        const timeInput = field(fields, "时间", defaults.time, clearPreview);
-        const domainsInput = field(fields, "业务分类（顿号分隔）", "", clearPreview);
-        const sourceInput = field(fields, "来源", defaults.source, clearPreview);
-        const keywordsInput = field(fields, "关键词（顿号分隔）", "", clearPreview);
-        applyPublicationAdvice = result => {
-          titleInput.value = defaults.date + " " + result.publication.title;
-          domainsInput.value = result.publication.domains.join("、");
-          keywordsInput.value = result.publication.keywords.join("、");
+
+      const fields = document.createElement("div");
+      if (data.collections && data.collections.length) {
+        const colWrap = document.createElement("label");
+        colWrap.className = "field";
+        colWrap.textContent = "发布集合";
+        const sel = document.createElement("select");
+        for (const name of data.collections) {
+          const opt = document.createElement("option");
+          opt.value = opt.textContent = name;
+          sel.append(opt);
+        }
+        sel.value = pubForm.collection;
+        sel.onchange = () => {
+          pubForm.collection = sel.value;
           clearPreview();
-          publish.hidden = false;
         };
-        const help = document.createElement("p");
-        help.className = "small muted";
-        help.textContent = "核对自动填好的字段，再点击「预览发布内容」并确认同步。";
-        publish.append(help, fields);
-        const items = input => input.value.split(/[、，,]/).map(s => s.trim()).filter(Boolean);
-        prepare = () => api("releases/prepare-transcript", {
-          version_id: c.version_id,
-          metadata: {
-            collection: collection.value || undefined,
-            title: titleInput.value, time: timeInput.value, source: sourceInput.value,
-            domains: items(domainsInput), keywords: items(keywordsInput),
-          },
-        });
-      } else {
-        publish.append(button("生成脱敏草稿", async () => {
-          const r = await api("releases/propose", { version_id: c.version_id });
-          status.textContent = "已排队，刷新后审核发布草稿：" + r.job_id;
-        }));
-        const fields = document.createElement("div");
-        const getPayload = releaseForm(fields);
-        publish.append(fields);
-        prepare = () => api("releases/prepare", { version_id: c.version_id, payload: { ...getPayload(), collection: collection.value || undefined } });
+        colWrap.append(sel);
+        fields.append(colWrap);
       }
-      const previewStatus = document.createElement("p");
-      previewStatus.setAttribute("role", "status");
-      const previewButton = button(isTranscript ? "预览发布内容" : "预览脱敏发布版本", async () => {
-        previewButton.disabled = true;
+      field(fields, "标题", pubForm.title, (v) => { pubForm.title = v; clearPreview(); });
+      field(fields, "时间", pubForm.time, (v) => { pubForm.time = v; clearPreview(); });
+      field(fields, "业务分类（顿号分隔）", pubForm.domains, (v) => { pubForm.domains = v; clearPreview(); });
+      field(fields, "来源", pubForm.source, (v) => { pubForm.source = v; clearPreview(); });
+      field(fields, "关键词（顿号分隔）", pubForm.keywords, (v) => { pubForm.keywords = v; clearPreview(); });
+
+      const splitList = (s) => String(s || "").split(/[、，,]/).map((x) => x.trim()).filter(Boolean);
+      const previewBtn = button("预览发布内容", async () => {
+        previewBtn.disabled = true;
         previewArea.replaceChildren();
-        const revision = publicationRevision;
+        const stamp = rev;
         previewStatus.textContent = "正在生成发布预览…";
         try {
-          const r = await prepare();
-          if (revision !== publicationRevision) {
+          const r = await api("releases/prepare-transcript", {
+            version_id: c.version_id,
+            metadata: {
+              collection: pubForm.collection || undefined,
+              title: pubForm.title,
+              time: pubForm.time,
+              source: pubForm.source,
+              domains: splitList(pubForm.domains),
+              keywords: splitList(pubForm.keywords),
+            },
+          });
+          if (stamp !== rev) {
             previewStatus.textContent = "字段已修改，请重新预览。";
             return;
           }
-          const preview = document.createElement("pre");
-          preview.textContent = displayRelease(r.payload);
+          const pre = document.createElement("pre");
+          pre.className = "mat-transcript";
+          pre.textContent = displayRelease(r.payload);
           previewStatus.textContent = "请核对下方内容，再确认同步。";
-          previewArea.append(...releaseApproval(
-            "确认同步到 Google Docs", r.release_id, r.hash,
-          ), preview);
-        } catch (error) {
-          previewStatus.textContent = "无法生成预览：" + error.message;
+          previewArea.append(...releaseApproval("确认同步到 Google Docs", r.release_id, r.hash), pre);
+        } catch (err) {
+          previewStatus.textContent = "无法生成预览：" + err.message;
         } finally {
-          previewButton.disabled = false;
+          previewBtn.disabled = false;
         }
       });
-      publish.append(previewButton, previewStatus, previewArea);
-      if (isTranscript) {
-        const workflow = recordingAnalysis(getAnalysis, c.version_id, publish, applyPublicationAdvice);
-        analysisStep = workflow.panel;
-        analysisStep.hidden = true;
-        box.append(analysisStep, workflow.suggestions, publish);
-      } else {
-        box.append(publish);
-      }
-      list.append(box);
+
+      const foot = document.createElement("div");
+      foot.className = "mat-step-foot";
+      foot.append(button("← 返回督办与纪要", () => { activeStep = 3; renderDetail(); }, "ghost"), previewBtn);
+      body.append(helpRow, fields, foot, previewStatus, previewArea);
     }
   }
-  window.OAAssistant = { oaCardPublication };
+
+  function renderGenericContentDetail(c, detailPane) {
+    if (activeStep < 1 || activeStep > 2) activeStep = 1;
+    const head = document.createElement("div");
+    head.className = "mat-detail-head";
+    const back = button("← 返回素材清单", () => { mobileDetailOpen = false; render(); }, "ghost small-btn mat-back-btn");
+    const title = document.createElement("h3");
+    title.className = "mat-detail-title";
+    title.textContent = c.title;
+    const stepper = document.createElement("div");
+    stepper.className = "stepper two-step";
+    ["1. 查看正文", "2. 脱敏与发布 Docs"].forEach((lbl, idx) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = `step-btn${activeStep === idx + 1 ? " active" : ""}`;
+      b.textContent = lbl;
+      b.onclick = () => { activeStep = idx + 1; renderDetail(); };
+      stepper.append(b);
+    });
+    head.append(back, title, stepper);
+
+    const body = document.createElement("div");
+    body.className = "mat-detail-body";
+    detailPane.append(head, body);
+
+    if (activeStep === 1) {
+      const area = document.createElement("div");
+      area.textContent = "正在加载正文…";
+      body.append(area);
+      void ensureVersion(c.version_id).then(
+        (v) => {
+          area.textContent = "";
+          const pre = document.createElement("pre");
+          pre.className = "mat-transcript";
+          pre.textContent = displayVersion(v);
+          area.append(pre);
+        },
+        (e) => { area.textContent = e.message; },
+      );
+    } else {
+      const p = { title: "", time: "", domains: [], source: "", keywords: [], text: "" };
+      const proposeBtn = button("生成脱敏草稿", async () => {
+        const r = await api("releases/propose", { version_id: c.version_id });
+        window.OA.toast("已排队生成脱敏草稿：" + r.job_id);
+      }, "ghost");
+      const fields = document.createElement("div");
+      field(fields, "公开标题", "", (v) => (p.title = v));
+      field(fields, "公开时间", "", (v) => (p.time = v));
+      field(fields, "业务分类（顿号分隔）", "", (v) => (p.domains = v.split(/[、，,]/).map((x) => x.trim()).filter(Boolean)));
+      field(fields, "公开来源", "", (v) => (p.source = v));
+      field(fields, "关键词（顿号分隔）", "", (v) => (p.keywords = v.split(/[、，,]/).map((x) => x.trim()).filter(Boolean)));
+      field(fields, "脱敏正文", "", (v) => (p.text = v), "textarea");
+      const previewArea = document.createElement("div");
+      const previewBtn = button("预览脱敏发布版本", async () => {
+        const r = await api("releases/prepare", { version_id: c.version_id, payload: { ...p, collection: c.collection || undefined } });
+        previewArea.replaceChildren();
+        const pre = document.createElement("pre");
+        pre.className = "mat-transcript";
+        pre.textContent = displayRelease(r.payload);
+        previewArea.append(...releaseApproval("确认同步到 Google Docs", r.release_id, r.hash), pre);
+      });
+      body.append(proposeBtn, fields, previewBtn, previewArea);
+    }
+  }
+
+  function renderDraftDetail(d, detailPane) {
+    const head = document.createElement("div");
+    head.className = "mat-detail-head";
+    const back = button("← 返回素材清单", () => { mobileDetailOpen = false; render(); }, "ghost small-btn mat-back-btn");
+    const title = document.createElement("h3");
+    title.className = "mat-detail-title";
+    title.textContent = `待核对提取草稿 · ${d.draft_id}`;
+    head.append(back, title);
+    const body = document.createElement("div");
+    body.className = "mat-detail-body";
+    body.textContent = "正在加载草稿与原文证据…";
+    detailPane.append(head, body);
+
+    void Promise.all([api("drafts/" + d.draft_id), ensureVersion(d.version_id)]).then(
+      ([v, raw]) => {
+        body.textContent = "";
+        const ev = document.createElement("pre");
+        ev.className = "mat-transcript";
+        ev.textContent = displayVersion(raw);
+        const edit = document.createElement("div");
+        const currentDraft = editDraft(edit, JSON.parse(v.result_json));
+        let hash = v.draft_hash;
+        const foot = document.createElement("div");
+        foot.className = "mat-step-foot";
+        foot.append(
+          button("保存核对结果", async () => {
+            const res = await api("drafts/edit", { draft_id: d.draft_id, hash, draft: currentDraft() });
+            hash = res.hash;
+            window.OA.toast("核对结果已保存（尚未确认入库）");
+          }, "ghost"),
+          button("确认此版本并入库", async () => {
+            await api("drafts/confirm", { draft_id: d.draft_id, hash });
+            window.OA.toast("已确认入库");
+            await load();
+          }),
+        );
+        body.append(ev, edit, foot);
+      },
+      (e) => { body.textContent = "加载草稿失败：" + e.message; },
+    );
+  }
+
+  function renderReleaseDetail(rel, detailPane) {
+    const head = document.createElement("div");
+    head.className = "mat-detail-head";
+    const back = button("← 返回素材清单", () => { mobileDetailOpen = false; render(); }, "ghost small-btn mat-back-btn");
+    const title = document.createElement("h3");
+    title.className = "mat-detail-title";
+    title.textContent = `待发布草稿 · ${rel.release_id}`;
+    head.append(back, title);
+    const body = document.createElement("div");
+    body.className = "mat-detail-body";
+    body.textContent = "正在加载待发布版本…";
+    detailPane.append(head, body);
+
+    void api("releases/" + rel.release_id).then(
+      (record) => {
+        body.textContent = "";
+        const pre = document.createElement("pre");
+        pre.className = "mat-transcript";
+        pre.textContent = displayRelease(JSON.parse(record.payload_json));
+        body.append(pre, ...releaseApproval("批准此版本并同步", rel.release_id, record.content_hash, record.sync_job_id));
+      },
+      (e) => { body.textContent = "加载发布草稿失败：" + e.message; },
+    );
+  }
+
+  function renderDetail() {
+    const detailPane = panel.querySelector("#mat-detail");
+    if (!detailPane) return;
+    detailPane.textContent = "";
+    const items = filteredItems();
+    const cur = items.find((x) => x.key === selectedKey) || items[0] || null;
+    if (!cur) {
+      const empty = document.createElement("div");
+      empty.className = "review-empty";
+      const h = document.createElement("h3");
+      h.textContent = "暂无已导入的录音或素材";
+      const p = document.createElement("p");
+      p.className = "small muted";
+      p.textContent = "点击右上角「＋ 导入录音 / 飞书妙记」开始离线转写或导入逐字稿。";
+      empty.append(h, p, button("＋ 导入录音 / 飞书妙记", openImportModal));
+      detailPane.append(empty);
+      return;
+    }
+    selectedKey = cur.key;
+    if (cur.type === "transcript") renderTranscriptDetail(cur.raw, detailPane);
+    else if (cur.type === "content") renderGenericContentDetail(cur.raw, detailPane);
+    else if (cur.type === "draft") renderDraftDetail(cur.raw, detailPane);
+    else renderReleaseDetail(cur.raw, detailPane);
+  }
+
+  function render() {
+    panel.textContent = "";
+    const items = allItems();
+    const list = filteredItems();
+    const cur = list.find((x) => x.key === selectedKey) || list[0] || null;
+    if (cur) selectedKey = cur.key;
+
+    const header = document.createElement("div");
+    header.className = "mat-header";
+    const left = document.createElement("div");
+    const h2 = document.createElement("h2");
+    h2.textContent = "素材与录音";
+    const sub = document.createElement("p");
+    sub.className = "small muted";
+    sub.textContent = "离线录音转写、飞书妙记导入与 4 步结构化核对入库；云端分卷已归入「知识库」，提醒已归入顶栏铃铛。";
+    left.append(h2, sub);
+
+    const actions = document.createElement("div");
+    actions.className = "mat-head-actions";
+    actions.append(
+      button("刷新列表", () => load(), "ghost"),
+      button("＋ 导入录音 / 飞书妙记", openImportModal),
+    );
+    header.append(left, actions);
+
+    const split = document.createElement("div");
+    split.id = "mat-split";
+    split.className = `mat-split${mobileDetailOpen && cur ? " mobile-detail" : ""}`;
+
+    const listPane = document.createElement("section");
+    listPane.className = "mat-list-pane";
+
+    const filterGroup = document.createElement("div");
+    filterGroup.className = "seg-group";
+    for (const [k, label, cnt] of [
+      ["all", "全部", items.length],
+      ["transcript", "录音/妙记", items.filter((x) => x.type === "transcript").length],
+      ["draft", "待核草稿", items.filter((x) => x.type === "draft").length],
+      ["release", "待发布", items.filter((x) => x.type === "release").length],
+    ]) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = `seg-tab${filter === k ? " active" : ""}`;
+      b.textContent = `${label} (${cnt})`;
+      b.onclick = () => {
+        filter = k;
+        render();
+      };
+      filterGroup.append(b);
+    }
+
+    const listEl = document.createElement("div");
+    listEl.className = "mat-list";
+    if (!list.length) {
+      const empty = document.createElement("div");
+      empty.className = "review-empty";
+      empty.textContent = loadedOnce ? "当前分类下暂无内容。" : "正在加载素材列表…";
+      listEl.append(empty);
+    } else {
+      for (const it of list) {
+        const row = document.createElement("div");
+        row.className = `mat-row${it.key === selectedKey ? " selected" : ""}`;
+        const top = document.createElement("div");
+        top.className = "mat-row-top";
+        const badge = document.createElement("span");
+        badge.className = `badge ${it.badgeCls}`;
+        badge.textContent = it.badge;
+        top.append(badge);
+        const t = document.createElement("div");
+        t.className = "mat-row-title";
+        t.textContent = it.title;
+        const s = document.createElement("div");
+        s.className = "mat-row-sub";
+        s.textContent = it.sub || "";
+        row.append(top, t, s);
+        row.addEventListener("click", () => {
+          selectedKey = it.key;
+          activeStep = 1;
+          mobileDetailOpen = true;
+          render();
+        });
+        listEl.append(row);
+      }
+    }
+    listPane.append(filterGroup, listEl);
+
+    const detailPane = document.createElement("section");
+    detailPane.id = "mat-detail";
+    detailPane.className = "mat-detail-pane";
+
+    split.append(listPane, detailPane);
+    panel.append(header, split);
+    renderDetail();
+  }
+
+  async function load() {
+    try {
+      data = await api("contents");
+      loadedOnce = true;
+      render();
+    } catch (e) {
+      loadedOnce = true;
+      render();
+      window.OA?.toast(e.message, true);
+    }
+  }
+
+  window.OAAssistant = { oaCardPublication, load, openImportModal };
   document.addEventListener("DOMContentLoaded", () => {
-    document.querySelector("#status-bar").after(panel);
+    document.querySelector("#status-bar")?.after(panel);
+    render();
   });
 })();
