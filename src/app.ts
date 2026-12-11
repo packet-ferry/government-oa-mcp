@@ -70,6 +70,9 @@ export class App {
     this.session = new BrowserSession(this.config, this.store);
     this.helper = new Helper(this.config.ocr.helper_path, this.config.ocr.languages, this.config.ocr.language_correction);
     this.paddle = new PaddleWorker(this.config.ocr.paddle);
+    if (this.paddle.available().ok) {
+      this.helper.setOcrFallback((paths) => this.paddle.ocr(paths));
+    }
     this.extraction = new ExtractionService(this.store, this.config, this.helper, this.paddle);
     this.oa = new OaService(this.config, this.store, this.session, this.lease);
     this.submissions = new SubmissionService(this.store, this.config, deps.driver ?? this.oa);

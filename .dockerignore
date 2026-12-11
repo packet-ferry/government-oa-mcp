@@ -1,0 +1,15 @@
+.git
+.worktrees
+node_modules
+dist
+data
+logs
+config.json
+helper/bin
+helper/*.swift
+helper/build.sh
+ocr/.venv
+ocr/models
+ios
+test/fixtures/make-fixtures
+*.pvm

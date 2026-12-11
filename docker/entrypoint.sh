@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+DISPLAY_NUM="${DISPLAY:-:99}"
+SCREEN_RES="${SCREEN_RES:-1440x900x24}"
+CDP_PORT="${CDP_PORT:-9222}"
+NOVNC_PORT="${NOVNC_PORT:-6080}"
+NOVNC_BIND="${NOVNC_BIND:-0.0.0.0}"
+CHROME_PROFILE="${CHROME_PROFILE_DIR:-/data/chrome-profile}"
+CHROME_BIN="${CHROME_BIN:-/usr/bin/chromium}"
+
+mkdir -p "$CHROME_PROFILE" "${OA_MCP_DATA_DIR:-/data/oa}"
+
+# 清理可能残留的 Chromium 锁文件（容器异常重启时避免 Profile 锁定）
+rm -f "$CHROME_PROFILE/SingletonLock" "$CHROME_PROFILE/SingletonSocket" "$CHROME_PROFILE/SingletonCookie"
+
+echo "[entrypoint] starting Xvfb on $DISPLAY_NUM ($SCREEN_RES)..."
+Xvfb "$DISPLAY_NUM" -screen 0 "$SCREEN_RES" -ac -nolisten tcp &
+XVFB_PID=$!
+
+for _ in $(seq 1 30); do
+  if [ -e "/tmp/.X11-unix/X${DISPLAY_NUM#:}" ]; then
+    break
+  fi
+  sleep 0.2
+done
+
+fluxbox >/dev/null 2>&1 &
+FLUX_PID=$!
+
+echo "[entrypoint] starting x11vnc + noVNC on ${NOVNC_BIND}:${NOVNC_PORT}..."
+x11vnc -display "$DISPLAY_NUM" -listen 127.0.0.1 -rfbport 5900 -nopw -forever -shared -quiet &
+VNC_PID=$!
+
+websockify --web=/usr/share/novnc "${NOVNC_BIND}:${NOVNC_PORT}" 127.0.0.1:5900 >/dev/null 2>&1 &
+WS_PID=$!
+
+CHROME_ARGS=(
+  "--no-sandbox"
+  "--disable-dev-shm-usage"
+  "--disable-gpu"
+  "--no-first-run"
+  "--no-default-browser-check"
+  "--remote-debugging-port=${CDP_PORT}"
+  "--remote-debugging-address=127.0.0.1"
+  "--user-data-dir=${CHROME_PROFILE}"
+  "--window-size=1440,900"
+  "--lang=zh-CN"
+)
+
+if [ -n "${OA_START_URL:-}" ]; then
+  CHROME_ARGS+=("$OA_START_URL")
+else
+  CHROME_ARGS+=("about:blank")
+fi
+
+echo "[entrypoint] starting Chromium (CDP 127.0.0.1:${CDP_PORT})..."
+"$CHROME_BIN" "${CHROME_ARGS[@]}" >/tmp/chromium.log 2>&1 &
+CHROME_PID=$!
+
+for _ in $(seq 1 50); do
+  if curl -fsS "http://127.0.0.1:${CDP_PORT}/json/version" >/dev/null 2>&1; then
+    echo "[entrypoint] Chromium CDP is ready."
+    break
+  fi
+  sleep 0.3
+done
+
+cleanup() {
+  echo "[entrypoint] shutting down..."
+  kill -TERM "$CHROME_PID" "$WS_PID" "$VNC_PID" "$FLUX_PID" "$XVFB_PID" 2>/dev/null || true
+  wait 2>/dev/null || true
+}
+trap cleanup EXIT INT TERM
+
+echo "[entrypoint] starting government-oa-mcp web service..."
+node --disable-warning=ExperimentalWarning dist/src/web/index.js &
+APP_PID=$!
+wait "$APP_PID"

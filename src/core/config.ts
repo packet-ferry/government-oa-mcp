@@ -82,7 +82,7 @@ export const ConfigSchema = z.object({
   submission: z.object({
     authorization_ttl_ms: z.number().int().positive(),
     review_open_browser: z.boolean(),
-    confirm_method: z.enum(["touchid", "test-auto-approve"]),
+    confirm_method: z.enum(["touchid", "trusted-web", "test-auto-approve"]),
     verify_timeout_ms: z.number().int().positive(),
     require_verified_account: z.boolean(),
     not_submitted_min_age_ms: z.number().int().nonnegative(),
@@ -99,6 +99,8 @@ export const ConfigSchema = z.object({
     retention_days: z.number().int().positive(),
   }),
   web: z.object({
+    /** 默认只绑定本机回环；Docker/内网部署可设为 0.0.0.0 或通过 OA_MCP_WEB_HOST 覆盖 */
+    host: z.string().default("127.0.0.1"),
     /** 只绑定本机回环；经 `tailscale serve` 对 tailnet 提供 HTTPS */
     port: z.number().int().positive(),
     /** 允许访问的 Tailscale 登录名（tailscale serve 注入的 Tailscale-User-Login） */
@@ -228,7 +230,7 @@ export function defaultConfig(): Config {
     },
     viewer: { per_page_timeout_ms: 10_000, load_timeout_ms: 30_000 },
     cache: { max_bytes: 5 * 1024 ** 3, retention_days: 30 },
-    web: { port: 8765, allowed_logins: [], allowed_origins: [] },
+    web: { host: "127.0.0.1", port: 8765, allowed_logins: [], allowed_origins: [] },
     llm: {
       provider: "anthropic",
       model: "claude-sonnet-5-5",
@@ -313,6 +315,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const envPatch: Record<string, unknown> = {};
   if (env.OA_MCP_DATA_DIR) envPatch.data_dir = env.OA_MCP_DATA_DIR;
   if (env.OA_MCP_CDP_ENDPOINT) envPatch.cdp = { endpoint: env.OA_MCP_CDP_ENDPOINT };
+  if (env.OA_MCP_WEB_HOST) envPatch.web = { host: env.OA_MCP_WEB_HOST };
   merged = deepMerge(merged, envPatch);
   const parsed = ConfigSchema.safeParse(merged);
   if (!parsed.success) {

@@ -1,6 +1,8 @@
 // oa-helper 调用封装：参数数组 execFile（不经 shell），有界超时，结构化错误。
 import { execFile } from "node:child_process";
-import { accessSync, constants } from "node:fs";
+import { accessSync, constants, existsSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { OaError } from "./errors.js";
 
 export interface OcrLine {
@@ -47,14 +49,26 @@ interface HelperOutput {
   [k: string]: unknown;
 }
 
+const LINUX_HELPER_SCRIPT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "helper", "linux-helper.py");
+
 export class Helper {
+  private readonly isDarwin = process.platform === "darwin";
+  private ocrFallback?: (paths: string[]) => Promise<OcrImageResult[]>;
+
   constructor(
     readonly path: string,
     private readonly ocrLanguages: string[],
     private readonly languageCorrection: boolean,
   ) {}
 
+  setOcrFallback(fn: (paths: string[]) => Promise<OcrImageResult[]>): void {
+    this.ocrFallback = fn;
+  }
+
   available(): boolean {
+    if (!this.isDarwin) {
+      return existsSync(LINUX_HELPER_SCRIPT);
+    }
     try {
       accessSync(this.path, constants.X_OK);
       return true;
@@ -65,10 +79,12 @@ export class Helper {
 
   private run(args: string[], timeoutMs: number): Promise<{ out: HelperOutput; exitCode: number }> {
     if (!this.available()) {
-      return Promise.reject(new OaError("HELPER_UNAVAILABLE", "oa-helper 未编译或不可执行，请运行 npm run build:helper", { path: this.path }));
+      return Promise.reject(new OaError("HELPER_UNAVAILABLE", this.isDarwin ? "oa-helper 未编译或不可执行，请运行 npm run build:helper" : "Linux helper 脚本不存在", { path: this.isDarwin ? this.path : LINUX_HELPER_SCRIPT }));
     }
+    const cmd = this.isDarwin ? this.path : (process.env.OA_MCP_PYTHON ?? "python3");
+    const cmdArgs = this.isDarwin ? args : [LINUX_HELPER_SCRIPT, ...args];
     return new Promise((resolve, reject) => {
-      execFile(this.path, args, { timeout: timeoutMs, maxBuffer: 256 * 1024 * 1024, encoding: "utf8" }, (error, stdout) => {
+      execFile(cmd, cmdArgs, { timeout: timeoutMs, maxBuffer: 256 * 1024 * 1024, encoding: "utf8" }, (error, stdout) => {
         const exitCode = error && typeof (error as NodeJS.ErrnoException & { code?: unknown }).code === "number" ? Number((error as { code: number }).code) : error ? -1 : 0;
         if (error && (error as { killed?: boolean }).killed) {
           reject(new OaError("EXTRACTION_INCOMPLETE", "oa-helper 超时", { args0: args[0], timeout_ms: timeoutMs }));
@@ -94,6 +110,9 @@ export class Helper {
   /** 识别多张图片；单张失败不会变成空文字，而是 ok:false 并带错误。 */
   async ocr(paths: string[], timeoutMs = 120_000): Promise<OcrImageResult[]> {
     if (paths.length === 0) return [];
+    if (!this.isDarwin && this.ocrFallback) {
+      return this.ocrFallback(paths);
+    }
     const { out } = await this.run(
       ["ocr", "--lang", this.ocrLanguages.join(","), "--correction", this.languageCorrection ? "1" : "0", ...paths],
       timeoutMs,
@@ -126,12 +145,16 @@ export class Helper {
 
   /** Touch ID / 登录密码确认。返回 true 仅当系统认证成功。 */
   async confirm(reason: string, timeoutMs = 180_000): Promise<{ ok: boolean; method?: string; code?: string; message?: string }> {
+    if (!this.isDarwin) {
+      return { ok: false, code: "UNSUPPORTED", message: "Linux 环境不支持 Touch ID，请将 submission.confirm_method 设为 trusted-web" };
+    }
     const { out } = await this.run(["confirm", "--reason", reason], timeoutMs);
     return out.ok ? { ok: true, method: String(out.method ?? "unknown") } : { ok: false, code: out.error?.code, message: out.error?.message };
   }
 
   /** Touch ID 状态（不弹窗）：available=false 时系统只会提供密码验证。 */
   async authInfo(): Promise<{ available: boolean; hardware: string; reason: string } | null> {
+    if (!this.isDarwin) return null;
     try {
       const { out } = await this.run(["auth-info"], 10_000);
       return (out.touchid as { available: boolean; hardware: string; reason: string }) ?? null;

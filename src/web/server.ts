@@ -159,7 +159,7 @@ export class WebServer {
         if (!res.headersSent) this.json(res, p.code === "INVALID_ARGUMENT" ? 400 : p.code === "LOCK_BUSY" ? 409 : p.code === "LOGIN_REQUIRED" ? 401 : p.code === "CONFIRMATION_REQUIRED" || p.code === "POLICY_DENIED" ? 403 : 500, { error: p });
       });
     });
-    await new Promise<void>((r) => this.server!.listen(port, "127.0.0.1", r));
+    await new Promise<void>((r) => this.server!.listen(port, this.app.config.web.host, r));
     this.port = (this.server.address() as AddressInfo).port;
     log.info("web workbench listening", { port: this.port });
     return this.port;
