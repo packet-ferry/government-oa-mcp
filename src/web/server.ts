@@ -431,7 +431,7 @@ export class WebServer {
     m = /^\/api\/cards\/([\w-]+)\/document$/.exec(p);
     if (m) {
       const c = this.wb.card(m[1]!);
-      const d = await this.app.readDocument({ request_id: c.request_id, form_text_chars: 0 });
+      const d = await this.app.readDocument({ request_id: c.request_id, form_text_chars: 0, mode: "api" });
       return this.json(res, 200, {
         title: d.title,
         fields: Object.fromEntries(Object.entries(d.fields).map(([k, v]) => [v.label, v.value])),

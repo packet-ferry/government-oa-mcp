@@ -237,8 +237,12 @@ export class App {
   }
 
   // ---------- read_document ----------
-  async readDocument(args: { request_id: string; form_text_chars?: number }) {
-    const doc = await this.oa.readDocument(args.request_id, { refresh: true, formTextChars: Math.min(args.form_text_chars ?? 3000, this.config.output.hard_max_chars) });
+  async readDocument(args: { request_id: string; form_text_chars?: number; mode?: "page" | "api" }) {
+    const doc = await this.oa.readDocument(args.request_id, {
+      refresh: true,
+      formTextChars: Math.min(args.form_text_chars ?? 3000, this.config.output.hard_max_chars),
+      mode: args.mode ?? "page",
+    });
     if(this.config.scheduler.enabled) this.jobs.enqueue("oa-capture", `oa:${args.request_id}:${doc.content_version}`, {requestId:args.request_id});
     return doc;
   }

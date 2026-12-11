@@ -140,7 +140,7 @@ export async function runTool(app: App, requestId: string, name: string, args: R
   }
   try {
     if (name === "read_document") {
-      const d = await app.readDocument({ request_id: requestId, form_text_chars: 1500 });
+      const d = await app.readDocument({ request_id: requestId, form_text_chars: 1500, mode: "api" });
       return clip(
         JSON.stringify({
           title: d.title,

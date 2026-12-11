@@ -2,7 +2,7 @@
 // 在页面加载时截获，不额外发请求），页面 DOM 兜底；附件用 OA 下发的签名下载链接在页内 fetch 后分块传回；提供提交驱动。
 import { createHash, randomUUID } from "node:crypto";
 import { createWriteStream } from "node:fs";
-import { rm } from "node:fs/promises";
+import { writeFile, rm } from "node:fs/promises";
 import path from "node:path";
 import type { Frame, Page, Response } from "playwright-core";
 import { BrowserSession } from "../browser/session.js";
@@ -80,7 +80,7 @@ export interface DocumentRead {
   read_at: string;
   connection_generation: number;
   warnings: string[];
-  extraction: { source: "api+dom" | "dom"; profile_version: string; frames_read: number; frames_failed: number; api: string[] };
+  extraction: { source: "api" | "api+dom" | "dom"; profile_version: string; frames_read: number; frames_failed: number; api: string[] };
 }
 
 export const PROFILE_VERSION = "ecology9-api/0.2";
@@ -115,6 +115,8 @@ export class OaService implements SubmissionDriver {
   private links = new Map<string, string>();
   /** attachment_id → 查看器页面链接（同样带签名，只在内存中） */
   private viewLinks = new Map<string, string>();
+  /** 复用的待办列表查询参数（来自最近一次列表页截获） */
+  private listApiTemplate: { post: string; contentType: string; generation: number } | null = null;
 
   constructor(
     private readonly config: Config,
@@ -272,13 +274,191 @@ export class OaService implements SubmissionDriver {
 
   // ---------- 读取 ----------
 
-  async readDocument(requestId: string, opts: { refresh?: boolean; formTextChars?: number } = {}): Promise<DocumentRead> {
+  /** 复用已登录浏览器上下文的会话 Cookie 直接请求 OA 内部接口（不开新标签页）。 */
+  private async contextApiPost(
+    pathname: string,
+    body: string,
+    contentType = "application/x-www-form-urlencoded",
+    timeoutMs = 15_000,
+  ): Promise<{ status: number; text: string }> {
+    const url = new URL(pathname, this.config.oa.base_url).toString();
+    if (!hostAllowed(this.config, url)) throw new OaError("HOST_NOT_ALLOWED", "目标地址不在 OA 主机白名单内");
+    const ctx = await this.session.context();
+    const resp = await withTimeout(
+      ctx.request.post(url, {
+        headers: { "Content-Type": contentType },
+        data: body,
+        timeout: timeoutMs,
+      }),
+      timeoutMs + 2_000,
+      () => new OaError("PAGE_UNRESPONSIVE", `OA 接口请求超时：${pathname}`),
+    );
+    const status = resp.status();
+    const text = await resp.text();
+    if (status === 401 || /id=["']loginid["']|name=["']userpassword["']|e9login-form/i.test(text)) {
+      throw new OaError("LOGIN_REQUIRED", LOGIN_MSG);
+    }
+    return { status, text };
+  }
+
+  private async fetchDocumentApis(requestId: string): Promise<Captured> {
+    const body = new URLSearchParams({ requestid: requestId }).toString();
+    const [lfRes, logRes, menuRes] = await Promise.all([
+      this.contextApiPost("/api/workflow/reqform/loadForm", body, "application/x-www-form-urlencoded", this.config.oa.navigation_timeout_ms),
+      this.contextApiPost("/api/workflow/reqform/getRequestLogList", body, "application/x-www-form-urlencoded", 8_000).catch(() => null),
+      this.contextApiPost("/api/workflow/reqform/rightMenu", body, "application/x-www-form-urlencoded", 8_000).catch(() => null),
+    ]);
+    if (lfRes.status >= 400) {
+      throw new OaError("PAGE_UNRESPONSIVE", `loadForm 接口异常：HTTP ${lfRes.status}`);
+    }
+    let lf: LoadForm;
+    try {
+      lf = JSON.parse(lfRes.text) as LoadForm;
+    } catch {
+      throw new OaError("PAGE_UNRESPONSIVE", "loadForm 返回非 JSON");
+    }
+    const cap: Captured = { loadForm: lf };
+    if (logRes && logRes.status < 400) {
+      try {
+        cap.logList = JSON.parse(logRes.text) as Captured["logList"];
+      } catch {
+        /* 忽略 */
+      }
+    }
+    if (menuRes && menuRes.status < 400) {
+      try {
+        cap.rightMenu = JSON.parse(menuRes.text) as Captured["rightMenu"];
+      } catch {
+        /* 忽略 */
+      }
+    }
+    return cap;
+  }
+
+  private buildReadFromApis(requestId: string, cap: Captured, formTextChars: number): DocumentRead {
+    const lf = cap.loadForm;
+    const apiId = formRequestId(lf);
+    if (lf && apiId === null) throw new OaError("DOCUMENT_NOT_FOUND", "OA 没有返回该公文的表单数据（不存在、无权限或已办结）");
+    if (apiId !== requestId) throw new OaError("DOCUMENT_NOT_FOUND", "表单数据的 request ID 与目标不一致，拒绝使用以免串件", { api_id: apiId });
+
+    const warnings: string[] = [];
+    const apiText = lf ? textFields(lf) : {};
+    const fields: DocumentRead["fields"] = {};
+    for (const [key, labels] of Object.entries(FIELD_LABELS)) {
+      const hit = Object.values(apiText).find((f) => labels.some((l) => f.label === l || f.label.startsWith(`${l}（`) || f.label.startsWith(`${l}(`)));
+      if (hit) fields[key] = { label: hit.label, value: hit.value, source: `api:loadForm.${hit.field}` };
+    }
+    const params = (lf?.params ?? {}) as Record<string, unknown>;
+    if (typeof params["requestname"] === "string" && params["requestname"]) fields["title"] = { label: "标题", value: String(params["requestname"]), source: "api:loadForm.params.requestname" };
+    if (typeof params["nodename"] === "string" && params["nodename"]) fields["current_node"] = { label: "当前节点", value: String(params["nodename"]), source: "api:loadForm.params.nodename" };
+    const usedLabels = new Set(Object.values(fields).map((f) => f.label));
+    const other: Record<string, string> = {};
+    for (const f of Object.values(apiText)) if (!usedLabels.has(f.label) && Object.keys(other).length < 30) other[f.label] = f.value.slice(0, 500);
+
+    const atts: AttachmentRef[] = [];
+    if (lf) {
+      for (const a of apiAttachments(lf)) {
+        const id = `${requestId}:${a.source_id}`;
+        if (atts.some((x) => x.attachment_id === id)) continue;
+        if (a.download_link) this.links.set(id, new URL(a.download_link, this.config.oa.base_url).toString());
+        if (a.view_link) this.viewLinks.set(id, new URL(a.view_link, this.config.oa.base_url).toString());
+        atts.push({ attachment_id: id, name: a.name, field: a.field_label, size_text: a.size_text, downloadable: !!a.download_link, source: "api" });
+      }
+    }
+    const now = Date.now();
+    for (const a of atts) {
+      this.store.db
+        .prepare(
+          `INSERT INTO attachment_sources(attachment_key, request_id, source_id, name, oa_host, account_id, sha256, source_meta, fetched_at)
+           VALUES (?, ?, ?, ?, ?, ?, NULL, ?, NULL)
+           ON CONFLICT(attachment_key) DO UPDATE SET name = excluded.name, source_meta = excluded.source_meta`,
+        )
+        .run(a.attachment_id, requestId, a.attachment_id.slice(requestId.length + 1), a.name, new URL(this.config.oa.base_url).host, this.account?.id ?? null, JSON.stringify({ field: a.field, size: a.size_text, source: a.source, seen_at: now }));
+    }
+
+    const ops = cap.logList ? apiOpinions(cap.logList.loglist) : null;
+    const opinionsText = ops
+      ? ops.map((o) => `${o.user ?? "?"}${o.department ? `（${o.department}）` : ""}${o.node ? `[${o.node}]` : ""} ${o.at ?? ""}：${o.text}`).join("\n")
+      : null;
+    if (!cap.logList) warnings.push("未获取到签字意见接口数据");
+    if (cap.logList && (cap.logList.totalCount ?? 0) > (cap.logList.loglist?.length ?? 0)) warnings.push(`签字意见共 ${cap.logList.totalCount} 条，接口首屏返回 ${cap.logList.loglist?.length ?? 0} 条（最新在前）`);
+
+    const menus = menuNames(cap.rightMenu) ?? [];
+    const approvable = menus.some((m) => APPROVE_BUTTON_NAMES.map((n) => n.replace(/\s+/g, "")).includes(m));
+    const acc =
+      params["currentUserid"] !== undefined && params["currentUserid"] !== null && String(params["currentUserid"])
+        ? { id: String(params["currentUserid"]), name: typeof params["lastname"] === "string" ? (params["lastname"] as string) : null, source: "loadForm.params" }
+        : this.account;
+    if (acc) {
+      this.account = acc;
+      this.store.db.prepare("INSERT INTO meta(key, value) VALUES ('last_account_id', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(acc.id);
+    }
+
+    const missing = Object.keys(FIELD_LABELS).filter((k) => !fields[k]);
+    const formText = [
+      ...Object.values(fields).map((f) => `${f.label}：${f.value}`),
+      ...Object.entries(other).map(([k, v]) => `${k}：${v}`),
+    ].join("\n");
+    const versionBasis = JSON.stringify({
+      requestId,
+      title: fields["title"]?.value ?? null,
+      node: params["currentnodeid"] ?? fields["current_node"]?.value ?? null,
+      fields: Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, v.value])),
+      attachments: atts.map((a) => a.attachment_id).sort(),
+      logs: ops ? ops.map((o) => o.log_id ?? `${o.user_id}|${o.at}`) : opinionsText,
+      approvable,
+    });
+
+    return {
+      request_id: requestId,
+      account: acc,
+      title: fields["title"]?.value ?? null,
+      fields,
+      other_fields: other,
+      missing_fields: missing,
+      current_node: fields["current_node"]?.value ?? null,
+      actionable: approvable,
+      actionable_reason: approvable ? "接口只读读取：菜单含批准/提交操作（正式提交前将打开页面复核编辑器）" : "没有“批准/提交”操作（可能已办结、非本人待办或无权限）",
+      operations: menus.slice(0, 20),
+      opinions: ops,
+      opinions_total: cap.logList?.totalCount ?? null,
+      opinions_text: opinionsText,
+      attachments: atts,
+      form_text: formText.slice(0, formTextChars),
+      content_version: `cv2:${sha(versionBasis).slice(0, 32)}`,
+      read_at: new Date(now).toISOString(),
+      connection_generation: this.session.generation,
+      warnings,
+      extraction: {
+        source: "api",
+        profile_version: PROFILE_VERSION,
+        frames_read: 0,
+        frames_failed: 0,
+        api: [lf ? "loadForm" : null, cap.logList ? "getRequestLogList" : null, cap.rightMenu ? "rightMenu" : null].filter((x): x is string => !!x),
+      },
+    };
+  }
+
+  async readDocument(requestId: string, opts: { refresh?: boolean; formTextChars?: number; mode?: "page" | "api" } = {}): Promise<DocumentRead> {
     validateRequestId(requestId);
+    const formTextChars = opts.formTextChars ?? 3000;
+    if (opts.mode === "api") {
+      try {
+        const cap = await this.fetchDocumentApis(requestId);
+        return this.buildReadFromApis(requestId, cap, formTextChars);
+      } catch (e) {
+        if (e instanceof OaError && (e.code === "LOGIN_REQUIRED" || e.code === "DOCUMENT_NOT_FOUND")) throw e;
+        log.warn("direct api readDocument failed, falling back to page", {
+          request_id: requestId,
+          error: e instanceof Error ? e.message : String(e),
+        });
+      }
+    }
     return this.lease.run(`read_document:${requestId}`, async () => {
       const { page } = await this.requestPage(requestId, opts.refresh ?? true);
       await this.waitForm(page);
       this.assertIdentity(page, requestId);
-      return this.buildRead(requestId, page, opts.formTextChars ?? 3000);
+      return this.buildRead(requestId, page, formTextChars);
     });
   }
 
@@ -553,24 +733,36 @@ export class OaService implements SubmissionDriver {
     });
   }
 
-  /** 在自有页打开 OA 待办列表页，截获其 table/datas 请求，再在页内按相同参数翻页（只读查询）。 */
+  /** 复用已登录浏览器会话，直接通过内部接口读取待办列表与翻页（无缓存参数时才打开列表页截获一次）。 */
   private async listViaApi(need: number): Promise<{ rows: ReturnType<typeof listRows>; total: number | null; changed: boolean }> {
+    if (this.listApiTemplate && this.listApiTemplate.generation === this.session.generation) {
+      try {
+        return await this.listViaTemplate(need, this.listApiTemplate);
+      } catch (e) {
+        if (e instanceof OaError && e.code === "LOGIN_REQUIRED") throw e;
+        log.warn("cached listApiTemplate failed, re-capturing via list page", {
+          error: e instanceof Error ? e.message : String(e),
+        });
+        this.listApiTemplate = null;
+      }
+    }
+
     const { page, targetId } = await this.session.newOwnedPage("list", null);
+    let capturedReq: { post: string; contentType: string } | null = null;
+    let firstDatas: Record<string, unknown>[] | null = null;
+    let total: number | null = null;
     try {
-      let datasReq: { post: string; contentType: string } | null = null;
-      let firstDatas: Record<string, unknown>[] | null = null;
-      let total: number | null = null;
       let datasFailed: string | null = null;
       page.on("response", async (r) => {
         try {
           const p = new URL(r.url()).pathname;
-          if (p === "/api/ec/dev/table/datas" && !datasReq) {
+          if (p === "/api/ec/dev/table/datas" && !capturedReq) {
             const body = r.ok() ? (JSON.parse(await r.text()) as { datas?: unknown }) : null;
             if (!body || !Array.isArray(body.datas)) {
               datasFailed = `HTTP ${r.status()}`;
               return;
             }
-            datasReq = { post: r.request().postData() ?? "", contentType: r.request().headers()["content-type"] ?? "application/x-www-form-urlencoded" };
+            capturedReq = { post: r.request().postData() ?? "", contentType: r.request().headers()["content-type"] ?? "application/x-www-form-urlencoded" };
             firstDatas = body.datas as Record<string, unknown>[];
           } else if (p === "/api/ec/dev/table/counts" && total === null) {
             total = Number((JSON.parse(await r.text()) as { count?: number }).count ?? NaN);
@@ -584,65 +776,86 @@ export class OaService implements SubmissionDriver {
       const deadline = Date.now() + this.config.oa.navigation_timeout_ms;
       let gotDatasAt: number | null = null;
       while (Date.now() < deadline && !datasFailed) {
-        if (datasReq && gotDatasAt === null) gotDatasAt = Date.now();
+        if (capturedReq && gotDatasAt === null) gotDatasAt = Date.now();
         if (gotDatasAt !== null && (total !== null || Date.now() - gotDatasAt > 3_000)) break;
         const login = await this.loginState(page).catch(() => null);
         if (login && classifyLogin(login, this.config) === "login_required") throw new OaError("LOGIN_REQUIRED", LOGIN_MSG);
         await page.waitForTimeout(300);
       }
       if (datasFailed) throw new OaError("PAGE_UNRESPONSIVE", `待办列表数据接口异常：${datasFailed}`);
-      if (!datasReq || firstDatas === null) throw new OaError("PAGE_UNRESPONSIVE", "未截获待办列表数据接口");
-      const req = datasReq as { post: string; contentType: string };
-      const rows = listRows(firstDatas);
-      const firstIds = rows.map((r) => r.request_id);
-      const pageSize = Math.max(1, (firstDatas as unknown[]).length);
-      let current = 1;
-      let changed = false;
-      while (rows.length < need && (total === null || rows.length < total) && current < 50) {
-        current++;
-        const params = new URLSearchParams(req.post);
-        params.set("current", String(current));
-        const res = (await withTimeout(
-          page.evaluate(
-            async ({ body, ct }: { body: string; ct: string }) => {
-              const r = await fetch("/api/ec/dev/table/datas", { method: "POST", credentials: "include", headers: { "Content-Type": ct }, body });
-              return r.ok ? await r.text() : null;
-            },
-            { body: params.toString(), ct: req.contentType },
-          ),
-          15_000,
-          () => new OaError("PAGE_UNRESPONSIVE", "待办列表翻页超时"),
-        )) as string | null;
-        if (!res) break;
-        const more = listRows((JSON.parse(res) as { datas?: Record<string, unknown>[] }).datas);
-        if (more.length === 0) break;
-        if (more.some((m) => rows.some((r) => r.request_id === m.request_id))) changed = true;
-        rows.push(...more);
-        if (more.length < pageSize) break;
-      }
-      // 翻页后复查第一页是否变化
-      if (current > 1) {
-        const params = new URLSearchParams(req.post);
-        params.set("current", "1");
-        const res = (await page
-          .evaluate(
-            async ({ body, ct }: { body: string; ct: string }) => {
-              const r = await fetch("/api/ec/dev/table/datas", { method: "POST", credentials: "include", headers: { "Content-Type": ct }, body });
-              return r.ok ? await r.text() : null;
-            },
-            { body: params.toString(), ct: req.contentType },
-          )
-          .catch(() => null)) as string | null;
-        if (res) {
-          const again = listRows((JSON.parse(res) as { datas?: Record<string, unknown>[] }).datas).map((r) => r.request_id);
-          if (again.join(",") !== firstIds.join(",")) changed = true;
-        }
-      }
-      return { rows, total, changed };
+      if (!capturedReq || firstDatas === null) throw new OaError("PAGE_UNRESPONSIVE", "未截获待办列表数据接口");
     } finally {
       await page.close().catch(() => undefined);
       this.store.db.prepare("DELETE FROM owned_pages WHERE target_id = ?").run(targetId);
     }
+
+    const req = capturedReq as { post: string; contentType: string };
+    this.listApiTemplate = { ...req, generation: this.session.generation };
+    return this.paginateListRows(need, req, firstDatas!, total);
+  }
+
+  private async listViaTemplate(
+    need: number,
+    req: { post: string; contentType: string },
+  ): Promise<{ rows: ReturnType<typeof listRows>; total: number | null; changed: boolean }> {
+    const params = new URLSearchParams(req.post);
+    params.set("current", "1");
+    const [datasRes, countsRes] = await Promise.all([
+      this.contextApiPost("/api/ec/dev/table/datas", params.toString(), req.contentType, 15_000),
+      this.contextApiPost("/api/ec/dev/table/counts", req.post, req.contentType, 10_000).catch(() => null),
+    ]);
+    if (datasRes.status >= 400) throw new OaError("PAGE_UNRESPONSIVE", `待办列表数据接口异常：HTTP ${datasRes.status}`);
+    const parsed = JSON.parse(datasRes.text) as { datas?: unknown };
+    if (!parsed || !Array.isArray(parsed.datas)) throw new OaError("PAGE_UNRESPONSIVE", "待办列表接口返回格式无效");
+    let total: number | null = null;
+    if (countsRes && countsRes.status < 400) {
+      try {
+        const n = Number((JSON.parse(countsRes.text) as { count?: number }).count ?? NaN);
+        if (Number.isFinite(n)) total = n;
+      } catch {
+        /* ignore */
+      }
+    }
+    return this.paginateListRows(need, req, parsed.datas as Record<string, unknown>[], total);
+  }
+
+  private async paginateListRows(
+    need: number,
+    req: { post: string; contentType: string },
+    firstDatas: Record<string, unknown>[],
+    total: number | null,
+  ): Promise<{ rows: ReturnType<typeof listRows>; total: number | null; changed: boolean }> {
+    const rows = listRows(firstDatas);
+    const firstIds = rows.map((r) => r.request_id);
+    const pageSize = Math.max(1, firstDatas.length);
+    let current = 1;
+    let changed = false;
+    while (rows.length < need && (total === null || rows.length < total) && current < 50) {
+      current++;
+      const params = new URLSearchParams(req.post);
+      params.set("current", String(current));
+      const res = await this.contextApiPost("/api/ec/dev/table/datas", params.toString(), req.contentType, 15_000).catch(() => null);
+      if (!res || res.status >= 400) break;
+      const more = listRows((JSON.parse(res.text) as { datas?: Record<string, unknown>[] }).datas);
+      if (more.length === 0) break;
+      if (more.some((m) => rows.some((r) => r.request_id === m.request_id))) changed = true;
+      rows.push(...more);
+      if (more.length < pageSize) break;
+    }
+    if (current > 1) {
+      const params = new URLSearchParams(req.post);
+      params.set("current", "1");
+      const res = await this.contextApiPost("/api/ec/dev/table/datas", params.toString(), req.contentType, 15_000).catch(() => null);
+      if (res && res.status < 400) {
+        try {
+          const again = listRows((JSON.parse(res.text) as { datas?: Record<string, unknown>[] }).datas).map((r) => r.request_id);
+          if (again.join(",") !== firstIds.join(",")) changed = true;
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+    return { rows, total, changed };
   }
 
   private async listViaPortal(): Promise<{ rows: { request_id: string; title: string; received_at: string | null; sender: null; current_node: null }[]; badge: string | null }> {
@@ -673,7 +886,7 @@ export class OaService implements SubmissionDriver {
     return this.store.db.prepare("SELECT attachment_key, request_id, source_id, name, sha256 FROM attachment_sources WHERE attachment_key = ?").get(attachmentId) as never;
   }
 
-  /** 在公文自有页（同源会话）内用 OA 下发的签名链接 fetch 原文件，分块传回本机临时文件。 */
+  /** 优先复用已登录浏览器上下文直连下载原文件；失败时回退到页内 fetch 分块传输。 */
   async downloadAttachment(requestId: string, attachmentId: string): Promise<{ tmpPath: string; size: number; content_type: string | null; filename_hint: string | null }> {
     validateRequestId(requestId);
     const src = this.attachmentSource(attachmentId);
@@ -681,19 +894,52 @@ export class OaService implements SubmissionDriver {
     if (src.request_id !== requestId) throw new OaError("ATTACHMENT_UNREADABLE", "附件不属于该公文，拒绝读取以免串件", { attachment_id: attachmentId });
     return this.lease.run(`download:${attachmentId}`, async () => {
       let url = this.links.get(attachmentId);
-      let page: Page;
       if (!url) {
-        // 签名链接只在内存中：服务重启后需重新打开公文取得
-        ({ page } = await this.requestPage(requestId, true));
+        // 优先走内部接口快速取得签名下载链接，失败再回退打开页面
+        const cap = await this.fetchDocumentApis(requestId).catch(() => null);
+        if (cap?.loadForm) {
+          this.buildReadFromApis(requestId, cap, 0);
+          url = this.links.get(attachmentId);
+        }
+      }
+      if (!url) {
+        const { page } = await this.requestPage(requestId, true);
         await this.waitForm(page);
         this.assertIdentity(page, requestId);
         await this.buildRead(requestId, page, 0);
         url = this.links.get(attachmentId);
         if (!url) throw new OaError("ATTACHMENT_UNREADABLE", "表单数据中没有该附件的下载链接（附件可能已被替换或删除）", { attachment_id: attachmentId });
-      } else {
-        ({ page } = await this.requestPage(requestId, false));
       }
       if (!hostAllowed(this.config, url)) throw new OaError("HOST_NOT_ALLOWED", "下载地址不在白名单内");
+
+      try {
+        const ctx = await this.session.context();
+        const resp = await withTimeout(ctx.request.get(url, { timeout: 120_000 }), 122_000, () => new OaError("ATTACHMENT_UNREADABLE", "附件下载超时"));
+        const status = resp.status();
+        if (status === 401) throw new OaError("LOGIN_REQUIRED", LOGIN_MSG);
+        if (!resp.ok()) throw new OaError("ATTACHMENT_UNREADABLE", `附件下载失败：HTTP ${status}`, { status }, { retryable: status >= 500 });
+        const headers = resp.headers();
+        const buf = await resp.body();
+        if (buf.length > this.config.limits.max_download_bytes) {
+          throw new OaError("LIMIT_EXCEEDED", "附件超过大小上限", { size: buf.length });
+        }
+        const tmpPath = path.join(this.store.dir("downloads"), `${randomUUID()}.part`);
+        await writeFile(tmpPath, buf, { mode: 0o600 });
+        return {
+          tmpPath,
+          size: buf.length,
+          content_type: headers["content-type"] ?? null,
+          filename_hint: parseFilename(headers["content-disposition"] ?? null),
+        };
+      } catch (e) {
+        if (e instanceof OaError) throw e;
+        log.warn("direct attachment download failed, falling back to page fetch", {
+          attachment_id: attachmentId,
+          error: e instanceof Error ? e.message : String(e),
+        });
+      }
+
+      const { page } = await this.requestPage(requestId, false);
       const head = (await withTimeout(
         page.evaluate(async (u: string) => {
           const r = await fetch(u, { credentials: "include" });

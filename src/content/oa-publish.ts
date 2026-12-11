@@ -181,6 +181,7 @@ export async function extractOaCardForRelease(app: App, card: OaCardForRelease):
     const doc = await app.oa.readDocument(card.request_id, {
       refresh: true,
       formTextChars: FORM_TEXT_BUDGET,
+      mode: "api",
     });
     formText = formatFormBody(doc);
     formTruncated = (doc.form_text ?? "").length >= FORM_TEXT_BUDGET;
