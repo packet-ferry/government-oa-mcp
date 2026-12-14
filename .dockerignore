@@ -5,6 +5,9 @@ dist
 data
 logs
 config.json
+docker/config
+docker/data
+.env
 helper/bin
 helper/*.swift
 helper/build.sh

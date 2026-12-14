@@ -1,5 +1,3 @@
-# syntax=docker/dockerfile:1
-
 FROM node:22-bookworm-slim AS builder
 WORKDIR /app
 
@@ -32,6 +30,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       websockify \
       fluxbox \
       poppler-utils \
+      libreoffice-calc-nogui \
+      libreoffice-writer-nogui \
       python3 \
       python3-pil \
       tesseract-ocr \
@@ -44,7 +44,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
+RUN npm ci --omit=dev --force --ignore-scripts && npm cache clean --force
 
 COPY --from=builder /app/dist ./dist
 COPY web ./web
