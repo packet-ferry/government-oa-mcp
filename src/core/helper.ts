@@ -49,7 +49,12 @@ interface HelperOutput {
   [k: string]: unknown;
 }
 
-const LINUX_HELPER_SCRIPT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "helper", "linux-helper.py");
+const _here = path.dirname(fileURLToPath(import.meta.url));
+const LINUX_HELPER_SCRIPT =
+  [
+    path.resolve(_here, "..", "..", "..", "helper", "linux-helper.py"),
+    path.resolve(_here, "..", "..", "helper", "linux-helper.py"),
+  ].find((p) => existsSync(p)) ?? path.resolve(_here, "..", "..", "..", "helper", "linux-helper.py");
 
 export class Helper {
   private readonly isDarwin = process.platform === "darwin";
