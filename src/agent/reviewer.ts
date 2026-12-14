@@ -231,11 +231,15 @@ export async function reviewDocument(app: App, llm: LlmClient, requestId: string
     }
     usage.input += res.usage.input;
     usage.output += res.usage.output;
-    messages.push({ role: "assistant", content: res.text, ...(res.toolCalls.length ? { toolCalls: res.toolCalls } : {}) });
+    if (res.text.trim() || res.toolCalls.length > 0) {
+      messages.push({ role: "assistant", content: res.text, ...(res.toolCalls.length ? { toolCalls: res.toolCalls } : {}) });
+    }
     if (res.toolCalls.length === 0) {
       if (nudged) return { card: null, error: "模型未调用 finish_card 完成本件", steps: step, usage, transcript: messages };
       nudged = true;
-      messages.push({ role: "user", content: "请调用 finish_card 给出本件结果。" });
+      if (messages[messages.length - 1]?.role !== "user") {
+        messages.push({ role: "user", content: "请调用 finish_card 给出本件结果。" });
+      }
       continue;
     }
     for (const call of res.toolCalls) {
