@@ -68,10 +68,16 @@ done
 
 cleanup() {
   echo "[entrypoint] shutting down..."
-  kill -TERM "$CHROME_PID" "$WS_PID" "$VNC_PID" "$FLUX_PID" "$XVFB_PID" 2>/dev/null || true
+  kill -TERM "${CLOUD_PID:-}" "$CHROME_PID" "$WS_PID" "$VNC_PID" "$FLUX_PID" "$XVFB_PID" 2>/dev/null || true
   wait 2>/dev/null || true
 }
 trap cleanup EXIT INT TERM
+
+if [ -f /data/cloud/cloud.json ]; then
+  echo "[entrypoint] starting isolated cloud sync worker..."
+  su -s /bin/sh nobody -c 'OA_PUBLISH_SHARED_GROUP=1 OA_CLOUD_CONFIG=/data/cloud/cloud.json OA_PRIVATE_DIR=/data/oa OA_MODEL_CREDENTIALS=/data/oa/secrets/llm-keys.json exec node --disable-warning=ExperimentalWarning /app/dist/src/cloud/index.js' >/tmp/cloud.log 2>&1 &
+  CLOUD_PID=$!
+fi
 
 echo "[entrypoint] starting government-oa-mcp web service..."
 node --disable-warning=ExperimentalWarning dist/src/web/index.js &

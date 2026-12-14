@@ -12,6 +12,7 @@ services:
     shm_size: "1gb"
     environment:
       TZ: Asia/Shanghai
+      OA_PUBLISH_SHARED_GROUP: "1"
       OA_MCP_CONFIG: /config/config.json
       OA_MCP_DATA_DIR: /data/oa
       OA_MCP_CDP_ENDPOINT: http://127.0.0.1:9222
