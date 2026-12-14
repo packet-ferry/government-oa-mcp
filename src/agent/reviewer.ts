@@ -219,7 +219,13 @@ export async function reviewDocument(app: App, llm: LlmClient, requestId: string
     if (signal?.aborted) return { card: null, error: "已取消", steps: step - 1, usage, transcript: messages };
     let res;
     try {
-      res = await llm.chat({ system, messages, tools: TOOLS });
+      const forceFinish = nudged;
+      res = await llm.chat({
+        system,
+        messages,
+        tools: forceFinish ? TOOLS.filter((t) => t.name === "finish_card") : TOOLS,
+        ...(forceFinish ? { toolChoice: { type: "function" as const, name: "finish_card" } } : {}),
+      });
     } catch (e) {
       return { card: null, error: `大模型调用失败：${e instanceof Error ? e.message.slice(0, 200) : String(e)}`, steps: step, usage, transcript: messages };
     }

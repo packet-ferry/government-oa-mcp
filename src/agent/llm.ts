@@ -32,9 +32,11 @@ export interface ChatResult {
   stop: string;
 }
 
+export type ToolChoice = "auto" | "required" | { type: "function"; name: string };
+
 export interface LlmClient {
   readonly label: string;
-  chat(req: { system: string; messages: ChatMessage[]; tools: ToolDef[]; maxTokens?: number }): Promise<ChatResult>;
+  chat(req: { system: string; messages: ChatMessage[]; tools: ToolDef[]; maxTokens?: number; toolChoice?: ToolChoice }): Promise<ChatResult>;
 }
 
 export interface LlmConfig {
@@ -89,7 +91,7 @@ export class AnthropicClient implements LlmClient {
     this.client = new Anthropic({ apiKey: apiKey(cfg), ...(cfg.base_url ? { baseURL: cfg.base_url } : {}), timeout: cfg.timeout_ms, maxRetries: 2 });
   }
 
-  async chat(req: { system: string; messages: ChatMessage[]; tools: ToolDef[]; maxTokens?: number }): Promise<ChatResult> {
+  async chat(req: { system: string; messages: ChatMessage[]; tools: ToolDef[]; maxTokens?: number; toolChoice?: ToolChoice }): Promise<ChatResult> {
     // 中性消息 → Anthropic：assistant 的 tool_use 块；tool 结果合并进下一条 user 消息
     const msgs: Anthropic.MessageParam[] = [];
     for (const m of req.messages) {
@@ -113,6 +115,7 @@ export class AnthropicClient implements LlmClient {
       system: req.system,
       messages: msgs,
       tools: req.tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.parameters as Anthropic.Tool.InputSchema })),
+      ...(req.toolChoice ? { tool_choice: req.toolChoice === "required" ? { type: "any" as const } : req.toolChoice === "auto" ? { type: "auto" as const } : { type: "tool" as const, name: req.toolChoice.name } } : {}),
     });
     let text = "";
     const toolCalls: ToolCall[] = [];
@@ -132,7 +135,7 @@ export class OpenAiCompatibleClient implements LlmClient {
     this.client = new OpenAI({ apiKey: apiKey(cfg), ...(cfg.base_url ? { baseURL: cfg.base_url } : {}), timeout: cfg.timeout_ms, maxRetries: 2 });
   }
 
-  async chat(req: { system: string; messages: ChatMessage[]; tools: ToolDef[]; maxTokens?: number }): Promise<ChatResult> {
+  async chat(req: { system: string; messages: ChatMessage[]; tools: ToolDef[]; maxTokens?: number; toolChoice?: ToolChoice }): Promise<ChatResult> {
     const msgs: OpenAI.Chat.ChatCompletionMessageParam[] = [{ role: "system", content: req.system }];
     for (const m of req.messages) {
       if (m.role === "user") msgs.push({ role: "user", content: m.content });
@@ -149,6 +152,7 @@ export class OpenAiCompatibleClient implements LlmClient {
       max_tokens: req.maxTokens ?? this.cfg.max_tokens,
       messages: msgs,
       tools: req.tools.map((t) => ({ type: "function" as const, function: { name: t.name, description: t.description, parameters: t.parameters } })),
+      ...(req.toolChoice ? { tool_choice: req.toolChoice === "required" ? ("required" as const) : req.toolChoice === "auto" ? ("auto" as const) : { type: "function" as const, function: { name: req.toolChoice.name } } } : {}),
     });
     const choice = res.choices[0];
     const msg = choice?.message;
