@@ -102,7 +102,7 @@ struct ReviewWorkbenchView: View {
                         .padding(.bottom, selectedActionableCount > 0 ? 84 : 16)
                     }
                     .refreshable {
-                        await model.refreshAll()
+                        await Task { await model.refreshAll() }.value
                     }
                 }
             }

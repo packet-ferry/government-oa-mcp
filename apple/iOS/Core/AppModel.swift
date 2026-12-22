@@ -469,6 +469,10 @@ final class AppModel: ObservableObject {
                     showToast(msg.contains("连接异常") ? msg : "连接异常：\(msg)", tone: .bad)
                 }
             }
+        } catch is CancellationError {
+            return
+        } catch let urlErr as URLError where urlErr.code == .cancelled {
+            return
         } catch let e as APIError where e.isLoginRequired {
             connectionState = .loginRequired
             showLogin = true
@@ -518,6 +522,10 @@ final class AppModel: ObservableObject {
             _ = try await api.ackAssistantReminder(eventId)
             assistantReminders.removeAll { $0.event_id == eventId }
             showToast("已标记为已查看", tone: .ok)
+        } catch is CancellationError {
+            return
+        } catch let urlErr as URLError where urlErr.code == .cancelled {
+            return
         } catch let e as APIError where e.isLoginRequired {
             showLogin = true
             connectionState = .loginRequired
@@ -533,6 +541,10 @@ final class AppModel: ObservableObject {
         do {
             try await operation()
             error = nil
+        } catch is CancellationError {
+            return
+        } catch let urlErr as URLError where urlErr.code == .cancelled {
+            return
         } catch let e as APIError where e.isLoginRequired {
             showLogin = true
             connectionState = .loginRequired
