@@ -337,7 +337,7 @@ struct UnifiedSettingsView: View {
                     .font(OATypography.cardTitle)
                     .foregroundStyle(tokens.fg)
 
-                Text("审批签名需通过本机 Face ID / Touch ID 验证；离线草稿缓存采用受保护目录并在 24 小时后自动失效。")
+                Text("审批通过本机设备密钥直接签名提交，无需 Face ID / Touch ID 二次验证；离线草稿缓存采用受保护目录并在 24 小时后自动失效。")
                     .font(OATypography.meta)
                     .foregroundStyle(tokens.muted)
 

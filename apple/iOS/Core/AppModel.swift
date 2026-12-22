@@ -141,12 +141,12 @@ final class AppModel: ObservableObject {
 
     init(
         api: any APIClientProtocol = APIClient.shared,
-        biometricAuth: any BiometricAuthProviding = LAContextBiometricAuthProvider(),
+        biometricAuth: any BiometricAuthProviding = NoOpBiometricAuthProvider(),
         deviceKeys: any DeviceKeysProviding = LiveDeviceKeysProvider(),
         cache: ProtectedCacheStore = .shared,
         userDefaults: UserDefaults = .standard,
         isMockMode: Bool = false,
-        skipBiometricLock: Bool = false,
+        skipBiometricLock: Bool = true,
         registerRemoteNotifications: Bool = true,
         reminderInterval: Duration = .seconds(300)
     ) {

@@ -37,7 +37,7 @@ struct PairingView: View {
                                     .font(OATypography.cardTitle)
                                     .foregroundStyle(tokens.fg)
 
-                                Text("在 Mac 工作台打开“设置 → 移动设备 → 配对新设备”，用本机扫描二维码。配对后，本机会在安全芯片中生成专用密钥；批准公文时需要 Face ID。")
+                                Text("在工作台打开“设置 → 移动设备 → 配对新设备”，用本机扫描二维码。配对后，本机会生成专用设备密钥用于请求与提交签名。")
                                     .font(OATypography.small)
                                     .foregroundStyle(tokens.muted)
                                     .fixedSize(horizontal: false, vertical: true)

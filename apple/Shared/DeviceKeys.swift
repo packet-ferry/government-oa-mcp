@@ -32,6 +32,12 @@ protocol BiometricAuthProviding: Sendable {
     func authenticate(reason: String, biometricsOnly: Bool) async throws -> BiometricContextHandle?
 }
 
+struct NoOpBiometricAuthProvider: BiometricAuthProviding {
+    func authenticate(reason: String, biometricsOnly: Bool) async throws -> BiometricContextHandle? {
+        nil
+    }
+}
+
 struct LAContextBiometricAuthProvider: BiometricAuthProviding {
     func authenticate(reason: String, biometricsOnly: Bool) async throws -> BiometricContextHandle? {
         let ctx = LAContext()
@@ -113,7 +119,7 @@ enum DeviceKeys {
     static func generate() throws -> (request: String, approval: String) {
         delete()
         let r = try create(tag: requestTag, biometric: false)
-        let a = try create(tag: approvalTag, biometric: true)
+        let a = try create(tag: approvalTag, biometric: false)
         return (try publicKey(r), try publicKey(a))
     }
 
@@ -171,9 +177,9 @@ enum DeviceKeys {
         try sign(try load(requestTag), message)
     }
 
-    /// 用批准密钥签名：系统弹出 Face ID（reason 为提示文字）
+    /// 用批准密钥签名（无需生物识别弹窗）
     static func signApproval(_ message: Data, reason: String) async throws -> String {
-        try await LiveDeviceKeysProvider().signApproval(message, reason: reason, biometric: LAContextBiometricAuthProvider())
+        try await LiveDeviceKeysProvider().signApproval(message, reason: reason, biometric: NoOpBiometricAuthProvider())
     }
 
     fileprivate static func sign(_ key: SecKey, _ message: Data) throws -> String {
