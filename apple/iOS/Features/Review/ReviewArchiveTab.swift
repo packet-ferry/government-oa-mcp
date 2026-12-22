@@ -106,6 +106,10 @@ struct ReviewArchiveTab: View {
                     policyCard
                 }
 
+                if !excluded && !(archive.task_links ?? []).isEmpty {
+                    taskLinksCard
+                }
+
                 if !excluded {
                     tasksCard
                 }
@@ -181,6 +185,82 @@ struct ReviewArchiveTab: View {
         }
     }
 
+    private var taskLinksCard: some View {
+        let links = archive.task_links ?? []
+        return OACard(padding: 14) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("关联已有督办事项（\(links.count)）")
+                    .font(OATypography.cardTitle)
+                    .foregroundStyle(tokens.fg)
+                ForEach(Array(links.enumerated()), id: \.offset) { idx, link in
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(alignment: .top) {
+                            Text("↳ \(link.item.isEmpty ? link.task_id : link.item)")
+                                .font(OATypography.small.weight(.semibold))
+                                .foregroundStyle(tokens.fg)
+                            Spacer()
+                            Button("不关联") {
+                                if archive.task_links?.indices.contains(idx) == true {
+                                    archive.task_links?.remove(at: idx)
+                                }
+                            }
+                            .font(OATypography.meta)
+                            .foregroundStyle(tokens.bad)
+                        }
+
+                        Picker("关联方式", selection: linkBinding(idx, default: "progress", \.action)) {
+                            Text("记进展").tag("progress")
+                            Text("记进展并办结").tag("done")
+                            Text("合并（催办/补充/延期）").tag("merge")
+                        }
+                        .pickerStyle(.menu)
+
+                        labeledInput("新截止日期（YYYY-MM-DD）", text: Binding(
+                            get: { (archive.task_links?.indices.contains(idx) == true ? archive.task_links?[idx].new_deadline : nil) ?? "" },
+                            set: {
+                                guard archive.task_links?.indices.contains(idx) == true else { return }
+                                archive.task_links?[idx].new_deadline = $0.isEmpty ? nil : $0
+                            }
+                        ))
+
+                        if link.action == "merge" {
+                            labeledInput("合并后标题（留空保持原标题）", text: Binding(
+                                get: { (archive.task_links?.indices.contains(idx) == true ? archive.task_links?[idx].merged_item : nil) ?? "" },
+                                set: {
+                                    guard archive.task_links?.indices.contains(idx) == true else { return }
+                                    archive.task_links?[idx].merged_item = $0.isEmpty ? nil : $0
+                                }
+                            ))
+                            labeledInput("补充责任单位（顿号分隔）", text: Binding(
+                                get: {
+                                    guard archive.task_links?.indices.contains(idx) == true else { return "" }
+                                    return (archive.task_links?[idx].add_units ?? []).joined(separator: "、")
+                                },
+                                set: {
+                                    guard archive.task_links?.indices.contains(idx) == true else { return }
+                                    let units = $0
+                                        .split { $0 == "、" || $0 == "," || $0 == "，" }
+                                        .map { $0.trimmingCharacters(in: .whitespaces) }
+                                        .filter { !$0.isEmpty }
+                                    archive.task_links?[idx].add_units = units.isEmpty ? nil : units
+                                }
+                            ))
+                        }
+
+                        if !link.note.isEmpty {
+                            Text(link.note)
+                                .font(OATypography.meta)
+                                .foregroundStyle(tokens.muted)
+                        }
+                    }
+                    .padding(10)
+                    .background(tokens.surface2)
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+            }
+        }
+    }
+
     private var tasksCard: some View {
         OACard(padding: 14) {
             VStack(alignment: .leading, spacing: 10) {
@@ -213,19 +293,22 @@ struct ReviewArchiveTab: View {
                                 )
                                 Spacer()
                                 Button("删除") {
-                                    archive.tasks.remove(at: idx)
+                                    if archive.tasks.indices.contains(idx) {
+                                        archive.tasks.remove(at: idx)
+                                    }
                                 }
                                 .font(OATypography.meta)
                                 .foregroundStyle(tokens.bad)
                             }
 
-                            labeledInput("事项内容", text: Binding(
-                                get: { archive.tasks[idx].item },
-                                set: { archive.tasks[idx].item = $0 }
-                            ))
+                            labeledInput("事项内容", text: taskBinding(idx, default: "", \.item))
                             labeledInput("责任单位（顿号分隔）", text: Binding(
-                                get: { archive.tasks[idx].units.joined(separator: "、") },
+                                get: {
+                                    guard archive.tasks.indices.contains(idx) else { return "" }
+                                    return archive.tasks[idx].units.joined(separator: "、")
+                                },
                                 set: {
+                                    guard archive.tasks.indices.contains(idx) else { return }
                                     archive.tasks[idx].units = $0
                                         .split { $0 == "、" || $0 == "," || $0 == "，" }
                                         .map { $0.trimmingCharacters(in: .whitespaces) }
@@ -233,13 +316,19 @@ struct ReviewArchiveTab: View {
                                 }
                             ))
                             labeledInput("完成期限（YYYY-MM-DD）", text: Binding(
-                                get: { archive.tasks[idx].deadline ?? "" },
-                                set: { archive.tasks[idx].deadline = $0.isEmpty ? nil : $0 }
+                                get: { (archive.tasks.indices.contains(idx) ? archive.tasks[idx].deadline : nil) ?? "" },
+                                set: {
+                                    guard archive.tasks.indices.contains(idx) else { return }
+                                    archive.tasks[idx].deadline = $0.isEmpty ? nil : $0
+                                }
                             ))
 
                             Toggle("已核对责任单位与期限", isOn: Binding(
-                                get: { !(archive.tasks[idx].uncertain ?? false) },
-                                set: { archive.tasks[idx].uncertain = !$0 }
+                                get: { !(archive.tasks.indices.contains(idx) ? (archive.tasks[idx].uncertain ?? false) : false) },
+                                set: {
+                                    guard archive.tasks.indices.contains(idx) else { return }
+                                    archive.tasks[idx].uncertain = !$0
+                                }
                             ))
                             .font(OATypography.meta)
                             .tint(tokens.accent)
@@ -251,6 +340,26 @@ struct ReviewArchiveTab: View {
                 }
             }
         }
+    }
+
+    private func taskBinding<T>(_ idx: Int, default fallback: T, _ keyPath: WritableKeyPath<ArchiveTask, T>) -> Binding<T> {
+        Binding(
+            get: { archive.tasks.indices.contains(idx) ? archive.tasks[idx][keyPath: keyPath] : fallback },
+            set: {
+                guard archive.tasks.indices.contains(idx) else { return }
+                archive.tasks[idx][keyPath: keyPath] = $0
+            }
+        )
+    }
+
+    private func linkBinding<T>(_ idx: Int, default fallback: T, _ keyPath: WritableKeyPath<ArchiveTaskLink, T>) -> Binding<T> {
+        Binding(
+            get: { archive.task_links?.indices.contains(idx) == true ? archive.task_links![idx][keyPath: keyPath] : fallback },
+            set: {
+                guard archive.task_links?.indices.contains(idx) == true else { return }
+                archive.task_links?[idx][keyPath: keyPath] = $0
+            }
+        )
     }
 
     private func labeledInput(_ label: String, text: Binding<String>) -> some View {
