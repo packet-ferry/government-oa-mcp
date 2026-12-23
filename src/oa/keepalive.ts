@@ -9,7 +9,7 @@ import type { Config } from "../core/config.js";
 import { log } from "../core/log.js";
 
 const KEEP_ALIVE_MS = 5 * 60_000;
-const HEARTBEAT_PATH = "/api/hrm/login/getAccountInfo";
+const HEARTBEAT_PATH = "/api/ec/dev/table/counts";
 
 type SavedCookie = Parameters<BrowserContext["addCookies"]>[0][number];
 
@@ -77,7 +77,7 @@ export class OaKeepAlive {
       const ctx = await this.session.context();
       restored = await this.restoreIfNeeded(ctx);
       const url = new URL(HEARTBEAT_PATH, this.config.oa.base_url).toString();
-      const res = await ctx.request.get(url, { timeout: 8_000 });
+      const res = await ctx.request.post(url, { form: { dataKey: "" }, timeout: 8_000 });
       if (!res.ok()) {
         this.lastAlive = false;
         return { alive: false, restored };
@@ -85,8 +85,8 @@ export class OaKeepAlive {
       const text = await res.text();
       let alive = false;
       try {
-        const data = JSON.parse(text) as { status?: boolean; errorCode?: string; userid?: unknown; id?: unknown };
-        alive = data.status === true || (data.errorCode !== "002" && Boolean(data.userid || data.id));
+        const data = JSON.parse(text) as { status?: boolean; errorCode?: string; msg?: string };
+        alive = data.errorCode !== "002" && !/登录信息超时|未登录/.test(data.msg ?? "");
       } catch {
         alive = false;
       }
