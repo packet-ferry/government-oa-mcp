@@ -26,6 +26,7 @@ import { ExtractionService } from "./extract/service.js";
 import type { ExtractionResult } from "./extract/types.js";
 import { OaService, validateRequestId } from "./oa/service.js";
 import { LoginService } from "./oa/login.js";
+import { OaKeepAlive } from "./oa/keepalive.js";
 import { ReviewServer } from "./review/server.js";
 import { Memory } from "./memory/store.js";
 import { Store } from "./store/db.js";
@@ -48,6 +49,7 @@ export class App {
   readonly paddle: PaddleWorker;
   readonly extraction: ExtractionService;
   readonly oa: OaService;
+  readonly keepAlive: OaKeepAlive;
   readonly submissions: SubmissionService;
   readonly review: ReviewServer;
   readonly login: LoginService;
@@ -75,6 +77,7 @@ export class App {
     }
     this.extraction = new ExtractionService(this.store, this.config, this.helper, this.paddle);
     this.oa = new OaService(this.config, this.store, this.session, this.lease);
+    this.keepAlive = new OaKeepAlive(this.config, this.session);
     this.submissions = new SubmissionService(this.store, this.config, deps.driver ?? this.oa);
     this.review = new ReviewServer(this.config, this.submissions, this.helper);
     this.login = new LoginService(this.config, this.store, this.session, this.lease);
@@ -131,7 +134,12 @@ export class App {
     tick(); this.assistantTimer = setInterval(tick, this.config.audio.scan_interval_ms); this.assistantTimer.unref();
   }
 
+  startOaKeepAlive(): void {
+    this.keepAlive.start();
+  }
+
   async close(): Promise<void> {
+    this.keepAlive.stop();
     if(this.assistantTimer) clearInterval(this.assistantTimer);
     this.assistantTimer = undefined;
     await this.runner.stop();
