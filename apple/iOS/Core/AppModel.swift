@@ -5,7 +5,6 @@ import UserNotifications
 enum OATab: String, CaseIterable, Identifiable, Sendable {
     case review
     case tasks
-    case assistant
     case kb
     case weekly
     case settings
@@ -16,7 +15,6 @@ enum OATab: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .review: return "批阅"
         case .tasks: return "督办"
-        case .assistant: return "素材与录音"
         case .kb: return "知识库"
         case .weekly: return "周报"
         case .settings: return "设置"
@@ -27,7 +25,6 @@ enum OATab: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .review: return "批阅"
         case .tasks: return "督办"
-        case .assistant: return "素材"
         case .kb: return "知识库"
         case .weekly: return "周报"
         case .settings: return "设置"
@@ -38,7 +35,6 @@ enum OATab: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .review: return "doc.text"
         case .tasks: return "checklist"
-        case .assistant: return "mic"
         case .kb: return "books.vertical"
         case .weekly: return "chart.bar"
         case .settings: return "gearshape"

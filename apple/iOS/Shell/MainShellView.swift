@@ -28,7 +28,6 @@ struct MainShellView: View {
                 ZStack {
                     tabContainer(.review) { NavigationStack { ReviewWorkbenchView() } }
                     tabContainer(.tasks) { NavigationStack { TasksLedgerView() } }
-                    tabContainer(.assistant) { NavigationStack { MaterialsView() } }
                     tabContainer(.kb) { NavigationStack { KnowledgeBaseView() } }
                     tabContainer(.weekly) { NavigationStack { WeeklyUsageView() } }
                     tabContainer(.settings) { NavigationStack { UnifiedSettingsView() } }

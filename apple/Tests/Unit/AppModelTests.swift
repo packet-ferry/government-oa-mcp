@@ -345,7 +345,7 @@ final class AppModelTests: XCTestCase {
 
         XCTAssertEqual(OATab.allCases.map(\.rawValue), ["review", "tasks", "assistant", "kb", "weekly", "settings"])
         XCTAssertEqual(OATab.allCases.map(\.accessibilityId), [
-            "oa.tab.review", "oa.tab.tasks", "oa.tab.assistant", "oa.tab.kb", "oa.tab.weekly", "oa.tab.settings",
+            "oa.tab.review", "oa.tab.tasks", "oa.tab.kb", "oa.tab.weekly", "oa.tab.settings",
         ])
 
         await model.run {
