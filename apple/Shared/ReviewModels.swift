@@ -407,6 +407,40 @@ struct AttachmentReaderResponse: Codable, Sendable {
     let units: [AttachmentReaderUnit]
 }
 
+struct OaSearchItem: Codable, Hashable, Identifiable, Sendable {
+    var id: String { request_id }
+    let request_id: String
+    let title: String
+    let creator: String?
+    let created_at: String?
+    let received_at: String?
+    let operated_at: String?
+    let current_node: String?
+    let status: String?
+    let workflow_name: String?
+    let level: String?
+    let unoperators: String?
+}
+
+struct OaSearchResponse: Codable, Sendable {
+    let total: Int?
+    let page: Int
+    let page_size: Int
+    let has_more: Bool
+    let items: [OaSearchItem]
+}
+
+struct OaDocumentDetailResponse: Codable, Sendable {
+    let request_id: String
+    let title: String?
+    let workflow_name: String?
+    let fields: [String: String]
+    let current_node: String?
+    let actionable: Bool?
+    let opinions: [CardOpinionEntry]
+    let attachments: [CardAttachmentMeta]
+}
+
 struct CardMessage: Codable, Hashable, Sendable {
     let role: String
     let content: String

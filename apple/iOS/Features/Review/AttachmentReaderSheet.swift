@@ -44,12 +44,24 @@ struct AttachmentFormatHelper {
     }
 }
 
+enum AttachmentReaderSource: Hashable, Sendable {
+    case card(String)
+    case oaDoc(String)
+
+    var cachePrefix: String {
+        switch self {
+        case .card(let id): return "card-\(id)"
+        case .oaDoc(let rid): return "oa-\(rid)"
+        }
+    }
+}
+
 struct AttachmentReaderSheet: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.oaTokens) private var tokens
     @Environment(\.dismiss) private var dismiss
 
-    let cardId: String
+    let source: AttachmentReaderSource
     let attachment: CardAttachmentMeta
     let initialPage: Int?
 
@@ -82,12 +94,16 @@ struct AttachmentReaderSheet: View {
     // Single-page evidence image fallback
     @State private var lightboxPage: Int?
 
-    init(cardId: String, attachment: CardAttachmentMeta, initialPage: Int? = nil, preferredMode: AttachmentReaderMode = .original) {
-        self.cardId = cardId
+    init(source: AttachmentReaderSource, attachment: CardAttachmentMeta, initialPage: Int? = nil, preferredMode: AttachmentReaderMode = .original) {
+        self.source = source
         self.attachment = attachment
         self.initialPage = initialPage
         self._mode = State(initialValue: preferredMode)
         self._requestedPDFPage = State(initialValue: initialPage)
+    }
+
+    init(cardId: String, attachment: CardAttachmentMeta, initialPage: Int? = nil, preferredMode: AttachmentReaderMode = .original) {
+        self.init(source: .card(cardId), attachment: attachment, initialPage: initialPage, preferredMode: preferredMode)
     }
 
     private var effectiveTotalPages: Int? {
@@ -200,7 +216,7 @@ struct AttachmentReaderSheet: View {
             )) {
                 if let page = lightboxPage {
                     EvidenceLightboxSheet(
-                        cardId: cardId,
+                        source: source,
                         attachment: attachment,
                         initialPage: page,
                         maxPages: effectiveTotalPages
@@ -673,11 +689,11 @@ struct AttachmentReaderSheet: View {
     // MARK: - Loading & Navigation Actions
 
     private func cacheFileURL() -> URL {
-        let safeCard = cardId.replacingOccurrences(of: "[^a-zA-Z0-9_-]", with: "_", options: .regularExpression)
+        let safePrefix = source.cachePrefix.replacingOccurrences(of: "[^a-zA-Z0-9_-]", with: "_", options: .regularExpression)
         let safeAtt = attachment.attachment_id.replacingOccurrences(of: "[^a-zA-Z0-9_-]", with: "_", options: .regularExpression)
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("oa-preview", isDirectory: true)
-            .appendingPathComponent("\(safeCard)-\(safeAtt)", isDirectory: true)
+            .appendingPathComponent("\(safePrefix)-\(safeAtt)", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let baseName = (attachment.name as NSString).deletingPathExtension
             .replacingOccurrences(of: "[/\\\\:*?\"<>|]", with: "_", options: .regularExpression)
@@ -702,7 +718,13 @@ struct AttachmentReaderSheet: View {
         pdfError = nil
         defer { pdfLoading = false }
         do {
-            let data = try await model.api.cardAttachmentPreviewPDF(cardId, attachmentId: attachment.attachment_id)
+            let data: Data
+            switch source {
+            case .card(let cardId):
+                data = try await model.api.cardAttachmentPreviewPDF(cardId, attachmentId: attachment.attachment_id)
+            case .oaDoc(let requestId):
+                data = try await model.api.oaAttachmentPreviewPDF(requestId, attachmentId: attachment.attachment_id)
+            }
             guard data.count > 50, PDFDocument(data: data) != nil else {
                 throw NSError(domain: "AttachmentReader", code: 1, userInfo: [NSLocalizedDescriptionKey: "返回的预览文件格式无效"])
             }
@@ -736,13 +758,25 @@ struct AttachmentReaderSheet: View {
             if append { loadingMore = false } else { textLoading = false }
         }
         do {
-            let res = try await model.api.cardAttachmentReader(
-                cardId,
-                attachmentId: attachment.attachment_id,
-                offset: offset,
-                limit: 10,
-                fromPage: fromPage
-            )
+            let res: AttachmentReaderResponse
+            switch source {
+            case .card(let cardId):
+                res = try await model.api.cardAttachmentReader(
+                    cardId,
+                    attachmentId: attachment.attachment_id,
+                    offset: offset,
+                    limit: 10,
+                    fromPage: fromPage
+                )
+            case .oaDoc(let requestId):
+                res = try await model.api.oaAttachmentReader(
+                    requestId,
+                    attachmentId: attachment.attachment_id,
+                    offset: offset,
+                    limit: 10,
+                    fromPage: fromPage
+                )
+            }
             readerResponse = res
             tocItems = res.toc
             nextOffset = res.next_offset

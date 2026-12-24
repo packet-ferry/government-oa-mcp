@@ -1022,6 +1022,55 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
         ])
     }
 
+    func oaSearch(query: String, workcode: String?, scope: String, dateRange: String, dateFrom: String?, dateTo: String?, level: String?, page: Int) async throws -> OaSearchResponse {
+        OaSearchResponse(
+            total: 1,
+            page: page,
+            page_size: 10,
+            has_more: false,
+            items: [
+                OaSearchItem(
+                    request_id: "27127777",
+                    title: "灵武市人民政府办公室关于印发《灵武市电动汽车充（换）电基础设施建设运营管理暂行办法》的通知",
+                    creator: "灵武市住建局收文员",
+                    created_at: "2026-12-03",
+                    received_at: nil,
+                    operated_at: "2026-12-04",
+                    current_node: "办理",
+                    status: "办理",
+                    workflow_name: "灵武市_住房和城乡建设局_收文",
+                    level: "正常",
+                    unoperators: "刘靖宇 金晓敏"
+                ),
+            ]
+        )
+    }
+
+    func oaDocument(_ requestId: String) async throws -> OaDocumentDetailResponse {
+        OaDocumentDetailResponse(
+            request_id: requestId,
+            title: "灵武市人民政府办公室关于印发《灵武市电动汽车充（换）电基础设施建设运营管理暂行办法》的通知",
+            workflow_name: "灵武市_住房和城乡建设局_收文",
+            fields: ["标题": "电动汽车充（换）电基础设施建设运营管理暂行办法", "当前节点": "办理"],
+            current_node: "办理",
+            actionable: false,
+            opinions: [CardOpinionEntry(log_id: "l1", user_id: "u1", user: "办公室", department: "综合科", node: "拟办", operation: "提交", at: "2026-12-03 10:00", text: "呈领导阅示。")],
+            attachments: [CardAttachmentMeta(attachment_id: "\(requestId):file:1", name: "附件1.ofd", field: "附件", downloadable: true)]
+        )
+    }
+
+    func oaAttachmentReader(_ requestId: String, attachmentId: String, offset: Int?, limit: Int?, fromPage: Int?) async throws -> AttachmentReaderResponse {
+        try await cardAttachmentReader("mock", attachmentId: attachmentId, offset: offset, limit: limit, fromPage: fromPage)
+    }
+
+    func oaAttachmentPreviewPDF(_ requestId: String, attachmentId: String) async throws -> Data {
+        try await cardAttachmentPreviewPDF("mock", attachmentId: attachmentId)
+    }
+
+    func oaEvidenceImage(_ requestId: String, attachmentId: String, unit: String) async throws -> Data {
+        try await cardEvidenceImage("mock", attachmentId: attachmentId, unit: unit)
+    }
+
     func updateArchive(_ cardId: String, archive: Archive, excluded: Bool) async throws -> CardRow {
         try lock.withLock {
             guard let idx = cardsList.firstIndex(where: { $0.card_id == cardId }) else {

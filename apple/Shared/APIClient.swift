@@ -78,6 +78,11 @@ protocol APIClientProtocol: Sendable {
     func cardAttachmentReader(_ cardId: String, attachmentId: String, offset: Int?, limit: Int?, fromPage: Int?) async throws -> AttachmentReaderResponse
     func cardAttachmentPreviewPDF(_ cardId: String, attachmentId: String) async throws -> Data
     func cardEvidenceImage(_ cardId: String, attachmentId: String, unit: String) async throws -> Data
+    func oaSearch(query: String, workcode: String?, scope: String, dateRange: String, dateFrom: String?, dateTo: String?, level: String?, page: Int) async throws -> OaSearchResponse
+    func oaDocument(_ requestId: String) async throws -> OaDocumentDetailResponse
+    func oaAttachmentReader(_ requestId: String, attachmentId: String, offset: Int?, limit: Int?, fromPage: Int?) async throws -> AttachmentReaderResponse
+    func oaAttachmentPreviewPDF(_ requestId: String, attachmentId: String) async throws -> Data
+    func oaEvidenceImage(_ requestId: String, attachmentId: String, unit: String) async throws -> Data
     func updateArchive(_ cardId: String, archive: Archive, excluded: Bool) async throws -> CardRow
     func commitArchive(_ cardId: String) async throws -> CardRow
     func recheck(_ cardId: String) async throws -> CardRow
@@ -422,6 +427,44 @@ final class APIClient: APIClientProtocol, @unchecked Sendable {
     }
     func cardEvidenceImage(_ cardId: String, attachmentId: String, unit: String) async throws -> Data {
         let path = buildPath("/cards/\(cardId)/evidence", query: [
+            ("id", attachmentId),
+            ("unit", unit),
+        ])
+        return try await getData(path, timeout: 60)
+    }
+    func oaSearch(query: String, workcode: String? = nil, scope: String = "all", dateRange: String = "all", dateFrom: String? = nil, dateTo: String? = nil, level: String? = nil, page: Int = 1) async throws -> OaSearchResponse {
+        let path = buildPath("/api/v1/oa/search", query: [
+            ("q", query.isEmpty ? nil : query),
+            ("workcode", (workcode?.isEmpty == false) ? workcode : nil),
+            ("scope", scope),
+            ("date_range", dateRange),
+            ("date_from", (dateFrom?.isEmpty == false) ? dateFrom : nil),
+            ("date_to", (dateTo?.isEmpty == false) ? dateTo : nil),
+            ("level", (level?.isEmpty == false) ? level : nil),
+            ("page", String(max(1, page))),
+        ])
+        return try await perform(try signedRequest(path, timeout: 60))
+    }
+    func oaDocument(_ requestId: String) async throws -> OaDocumentDetailResponse {
+        try await perform(try signedRequest("/api/v1/oa/docs/\(requestId)", timeout: 90))
+    }
+    func oaAttachmentReader(_ requestId: String, attachmentId: String, offset: Int? = nil, limit: Int? = nil, fromPage: Int? = nil) async throws -> AttachmentReaderResponse {
+        let path = buildPath("/api/v1/oa/docs/\(requestId)/attachment/reader", query: [
+            ("id", attachmentId),
+            ("offset", offset.map(String.init)),
+            ("limit", limit.map(String.init)),
+            ("from_page", fromPage.map(String.init)),
+        ])
+        return try await perform(try signedRequest(path, timeout: 120))
+    }
+    func oaAttachmentPreviewPDF(_ requestId: String, attachmentId: String) async throws -> Data {
+        let path = buildPath("/oa/docs/\(requestId)/attachment/preview", query: [
+            ("id", attachmentId),
+        ])
+        return try await getData(path, timeout: 180)
+    }
+    func oaEvidenceImage(_ requestId: String, attachmentId: String, unit: String) async throws -> Data {
+        let path = buildPath("/oa/docs/\(requestId)/evidence", query: [
             ("id", attachmentId),
             ("unit", unit),
         ])

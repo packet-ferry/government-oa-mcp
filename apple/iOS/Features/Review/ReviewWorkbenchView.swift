@@ -38,6 +38,7 @@ struct ReviewWorkbenchView: View {
     @State private var approvalSheet: ApprovalSheetContext?
     @State private var submitting = false
     @State private var retryingFailed = false
+    @State private var showOAQuery = false
 
     private var allCards: [CardRow] {
         model.currentBatch?.cards ?? []
@@ -138,6 +139,9 @@ struct ReviewWorkbenchView: View {
                 }
             )
         }
+        .navigationDestination(isPresented: $showOAQuery) {
+            OAQueryView()
+        }
         .sheet(isPresented: $showStartBatchSheet) {
             startBatchSheet
         }
@@ -190,6 +194,18 @@ struct ReviewWorkbenchView: View {
                 }
 
                 Spacer()
+
+                Button {
+                    showOAQuery = true
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 11.5, weight: .semibold))
+                        Text("查公文")
+                    }
+                }
+                .buttonStyle(OAGhostButtonStyle(compact: true))
+                .accessibilityIdentifier("oa.review.open_query")
 
                 if let runningId = model.running, !runningId.isEmpty {
                     Button("取消批次") {

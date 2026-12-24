@@ -1,13 +1,15 @@
 import SwiftUI
 
 enum KBSubTab: String, CaseIterable, Hashable {
+    case oaQuery
     case local
     case cloud
 
     var label: String {
         switch self {
-        case .local: return "政策检索与问答"
-        case .cloud: return "Google Docs 云端分卷"
+        case .oaQuery: return "OA 全量查询"
+        case .local: return "政策检索问答"
+        case .cloud: return "云端分卷"
         }
     }
 }
@@ -41,7 +43,9 @@ struct KnowledgeBaseView: View {
             VStack(spacing: 0) {
                 topBar
 
-                if subTab == .local {
+                if subTab == .oaQuery {
+                    OAQueryView(embedded: true)
+                } else if subTab == .local {
                     localKBContent
                 } else {
                     cloudVolumesContent
@@ -84,6 +88,7 @@ struct KnowledgeBaseView: View {
 
             OASegmentedPicker(
                 options: [
+                    OASegmentedOption(value: KBSubTab.oaQuery, label: KBSubTab.oaQuery.label, accessibilityId: "oa.kb.tab.oa_query"),
                     OASegmentedOption(value: KBSubTab.local, label: KBSubTab.local.label, count: docs.count, accessibilityId: "oa.kb.tab.local"),
                     OASegmentedOption(value: KBSubTab.cloud, label: KBSubTab.cloud.label, count: volumes.count, accessibilityId: "oa.kb.tab.cloud"),
                 ],

@@ -812,7 +812,7 @@ struct EvidenceLightboxSheet: View {
     @Environment(\.oaTokens) private var tokens
     @Environment(\.dismiss) private var dismiss
 
-    let cardId: String
+    let source: AttachmentReaderSource
     let attachment: CardAttachmentMeta
     let maxPages: Int?
 
@@ -822,11 +822,15 @@ struct EvidenceLightboxSheet: View {
     @State private var errorMessage: String?
     @State private var zoomScale: CGFloat = 1.0
 
-    init(cardId: String, attachment: CardAttachmentMeta, initialPage: Int, maxPages: Int?) {
-        self.cardId = cardId
+    init(source: AttachmentReaderSource, attachment: CardAttachmentMeta, initialPage: Int, maxPages: Int?) {
+        self.source = source
         self.attachment = attachment
         self.maxPages = maxPages
         self._page = State(initialValue: max(1, initialPage))
+    }
+
+    init(cardId: String, attachment: CardAttachmentMeta, initialPage: Int, maxPages: Int?) {
+        self.init(source: .card(cardId), attachment: attachment, initialPage: initialPage, maxPages: maxPages)
     }
 
     var body: some View {
@@ -903,11 +907,20 @@ struct EvidenceLightboxSheet: View {
         imageData = nil
         defer { loading = false }
         do {
-            imageData = try await model.api.cardEvidenceImage(
-                cardId,
-                attachmentId: attachment.attachment_id,
-                unit: "p\(page)"
-            )
+            switch source {
+            case .card(let cardId):
+                imageData = try await model.api.cardEvidenceImage(
+                    cardId,
+                    attachmentId: attachment.attachment_id,
+                    unit: "p\(page)"
+                )
+            case .oaDoc(let requestId):
+                imageData = try await model.api.oaEvidenceImage(
+                    requestId,
+                    attachmentId: attachment.attachment_id,
+                    unit: "p\(page)"
+                )
+            }
         } catch {
             errorMessage = "无法获取 p\(page) 页图：\(error.localizedDescription)"
         }
