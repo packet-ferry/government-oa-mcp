@@ -1,4 +1,3 @@
-import { GEMINI_AUDIO_BODY_LIMIT, transcribeGemini } from "../audio/gemini.js";
 import { RELEASE_BODY_LIMIT } from "../content/oa-publish.js";
 import { GoogleSetup } from "./google-setup.js";
 import { assistantRequest } from "./assistant.js";
@@ -6,12 +5,10 @@ import { assistantRequest } from "./assistant.js";
 // 认证：Tailscale-User-Login 必须在白名单；写操作必须 POST + 允许的 Origin + CSRF 令牌。审计记录身份。
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import os from "node:os";
+import { readFile } from "node:fs/promises";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
-import type { Transcript } from "../audio/types.js";
 import type { App } from "../app.js";
 import type { Notifier } from "../push/notifier.js";
 import QRCode from "qrcode";
@@ -24,7 +21,7 @@ import type { Workbench, WorkbenchEvent } from "./workbench.js";
 import { Settings } from "./settings.js";
 
 const STATIC_DIR = path.join(PROJECT_ROOT, "web");
-const STATIC: Record<string, string> = { "/": "index.html", "/app.js": "app.js", "/app.css": "app.css", "/memory.js": "memory.js", "/assistant.js": "assistant.js" };
+const STATIC: Record<string, string> = { "/": "index.html", "/app.js": "app.js", "/app.css": "app.css", "/memory.js": "memory.js" };
 const STATIC_SUB = /^\/(styles|js)\/([a-z0-9-]+)\.(css|js)$/;
 const MIME: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8" };
 
@@ -130,13 +127,6 @@ export class WebServer {
   private settings: Settings;
   private googleSetup: GoogleSetup;
   private googleTasksSetup: GoogleSetup;
-  private pendingTranscripts = new Map<string, {
-    user: string;
-    audioHash: string;
-    title: string;
-    expires: number;
-    result: Transcript;
-  }>();
 
   constructor(
     private readonly app: App,
@@ -271,11 +261,9 @@ export class WebServer {
     if (req.method === "GET") return this.get(p, url, user, req, res, who.kind);
     if (req.method !== "POST") return this.json(res, 405, { error: { code: "INVALID_ARGUMENT", message: "方法不允许" } });
     const limit =
-      p === "/api/assistant/audio/gemini" || p === "/api/assistant/audio/local"
-        ? GEMINI_AUDIO_BODY_LIMIT
-        : p === "/api/assistant/releases/prepare-oa-card" || p === "/api/assistant/releases/prepare"
-          ? RELEASE_BODY_LIMIT
-          : undefined;
+      p === "/api/assistant/releases/prepare-oa-card" || p === "/api/assistant/releases/prepare"
+        ? RELEASE_BODY_LIMIT
+        : undefined;
     if (who.kind === "local-native") return this.post(p, await body(req, limit), user, res, who.kind);
     // 写操作：Origin + CSRF
     const token = String(req.headers["x-csrf-token"] ?? "");
@@ -297,11 +285,9 @@ export class WebServer {
     const method = req.method ?? "GET";
     if (method !== "GET" && method !== "POST") return this.json(res, 405, { error: { code: "INVALID_ARGUMENT", message: "方法不允许" } });
     const v1Limit =
-      p === "/api/v1/assistant/audio/gemini" || p === "/api/v1/assistant/audio/local"
-        ? GEMINI_AUDIO_BODY_LIMIT
-        : p === "/api/v1/assistant/releases/prepare-oa-card" || p === "/api/v1/assistant/releases/prepare"
-          ? RELEASE_BODY_LIMIT
-          : undefined;
+      p === "/api/v1/assistant/releases/prepare-oa-card" || p === "/api/v1/assistant/releases/prepare"
+        ? RELEASE_BODY_LIMIT
+        : undefined;
     const raw = method === "POST" ? await rawBody(req, v1Limit) : Buffer.alloc(0);
     const b = parseJson(raw);
     // 配对登记：凭一次性配对码，不需要设备签名
@@ -592,81 +578,6 @@ export class WebServer {
   }
 
   private async post(p: string, b: Record<string, unknown>, user: string, res: http.ServerResponse, kind: "tailscale" | "local-native" | "local-web" = "tailscale"): Promise<void> {
-    if (p === "/api/assistant/audio/local/save") {
-      const pending = typeof b.save_id === "string" ? this.pendingTranscripts.get(b.save_id) : undefined;
-      if (!pending || pending.user !== user || pending.expires < Date.now())
-        throw new OaError("INVALID_ARGUMENT", "转写会话已过期，请重新转写后保存");
-      const dataClass = this.app.config.security.processing_mode === "non_sensitive" ? "internal" : "restricted";
-      const source = this.app.content.upsertSource({
-        kind: "audio", namespace: "manual-upload", external_id: pending.audioHash,
-        title: pending.title, data_class: dataClass,
-      });
-      const versionId = this.app.content.saveVersion(
-        source.source_id,
-        pending.result.segments.map(segment => ({
-          unitId: segment.id, text: segment.text.trim(),
-          evidence: { startMs: segment.startMs, endMs: segment.endMs },
-        })),
-        { audioSha: pending.audioHash, model: pending.result.model, durationS: pending.result.durationS },
-        "complete",
-        dataClass,
-      );
-      return this.json(res, 200, { version_id: versionId });
-    }
-    if (p === "/api/assistant/audio/local") {
-      if (typeof b.audio !== "string" || b.audio.length > Math.ceil(14_000_000 / 3) * 4)
-        throw new OaError("INVALID_ARGUMENT", "请选择 14 MB 以内的录音");
-      const audio = Buffer.from(b.audio, "base64");
-      if (!audio.length || audio.length > 14_000_000 || (b.format !== "m4a" && b.format !== "wav" && b.format !== "ogg"))
-        throw new OaError("INVALID_ARGUMENT", "仅支持 14 MB 以内的 M4A、WAV 和 OGG");
-      const dir = await mkdtemp(path.join(os.tmpdir(), "oa-local-asr-"));
-      const abort = new AbortController();
-      const onClose = () => abort.abort();
-      res.once("close", onClose);
-      try {
-        const file = path.join(dir, "recording." + b.format);
-        await writeFile(file, audio, { mode: 0o600 });
-        const result = await this.app.audio.worker.transcribe(file, abort.signal);
-        const text = result.segments.map((segment) => segment.text.trim()).filter(Boolean).join("\n");
-        if (!text) throw new OaError("AUDIO_INVALID", "没有识别到可转写的语音");
-        if (!abort.signal.aborted) {
-          const now = Date.now();
-          for (const [id, pending] of this.pendingTranscripts) {
-            if (pending.expires < now) this.pendingTranscripts.delete(id);
-          }
-          while (this.pendingTranscripts.size >= 20)
-            this.pendingTranscripts.delete(this.pendingTranscripts.keys().next().value!);
-          const saveId = randomUUID();
-          const title = typeof b.name === "string"
-            ? b.name.split(/[\\/]/).pop()?.trim().slice(0, 200) : undefined;
-          this.pendingTranscripts.set(saveId, {
-            user, title: title || "本地录音逐字稿", result,
-            audioHash: createHash("sha256").update(audio).digest("hex"),
-            expires: now + 30 * 60_000,
-          });
-          return this.json(res, 200, { text, duration_s: result.durationS, save_id: saveId });
-        }
-      } finally {
-        res.off("close", onClose);
-        await rm(dir, { recursive: true, force: true });
-      }
-      return;
-    }
-    if (p === "/api/assistant/audio/gemini") {
-      if (this.app.config.security.processing_mode !== "non_sensitive")
-        throw new OaError("POLICY_DENIED", "仅非涉密模式可使用 Gemini 转写");
-      const abort = new AbortController();
-      const onClose = () => abort.abort();
-      res.once("close", onClose);
-      try {
-        const ffmpeg = path.join(path.dirname(this.app.config.audio.ffprobe), "ffmpeg");
-        const result = await transcribeGemini(b.audio, b.format, ffmpeg, b.startSegment, abort.signal);
-        if (!abort.signal.aborted) return this.json(res, 200, result);
-      } finally {
-        res.off("close", onClose);
-      }
-      return;
-    }
     if (p === "/api/tasks/google/setup")
       return this.json(res, 200, await this.googleTasksSetup.startTasks());
     if (p === "/api/assistant/google/setup")

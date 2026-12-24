@@ -155,7 +155,6 @@ body:not(.v-query) .view-query { display: none !important; }
 body:not(.v-tasks) .view-tasks { display: none !important; }
 body:not(.v-kb) .view-kb { display: none !important; }
 body:not(.v-weekly) .view-weekly { display: none !important; }
-body:not(.v-assistant) .view-assistant { display: none !important; }
 body:not(.v-settings) .view-settings { display: none !important; }
 
 /* 徽章胶囊（柔和浅底） */

@@ -2,7 +2,6 @@ import { GoogleTasks } from "./cloud/google-tasks.js";
 import { ContentStore } from "./content/store.js";
 import { JobStore } from "./jobs/store.js";
 import { JobRunner } from "./jobs/runner.js";
-import { AudioService } from "./audio/service.js";
 import { PublishStore } from "./cloud/publish-store.js";
 import { ReleaseService } from "./cloud/release.js";
 import { captureDocument } from "./content/oa-adapter.js";
@@ -58,7 +57,6 @@ export class App {
   readonly googleTasks: GoogleTasks;
   readonly content: ContentStore;
   readonly jobs: JobStore;
-  readonly audio: AudioService;
   readonly runner: JobRunner;
   readonly publish: PublishStore | null;
   readonly releases: ReleaseService | null;
@@ -87,12 +85,9 @@ export class App {
     this.googleTasks = new GoogleTasks(this);
     this.content = new ContentStore(this.store);
     this.jobs = new JobStore(this.store);
-    this.audio = new AudioService(this.config, this.store, this.content, this.jobs);
     this.publish = this.config.cloud.enabled && this.config.cloud.publish_dir ? new PublishStore(this.config.cloud.publish_dir) : null;
     this.releases = this.publish ? new ReleaseService(this.content, this.publish, this.config) : null;
     this.runner = new JobRunner(this.jobs, {
-      "audio-scan": async p => this.audio.scan(String(p.inboxId)),
-      "audio": async (p, signal) => this.audio.processRecording(String(p.importId), signal),
       "oa-capture": async p => {
         const versionId=await captureDocument(this,this.content,String(p.requestId));
         const row=this.store.db.prepare("SELECT v.data_class FROM content_versions v WHERE version_id=?").get(versionId);
@@ -118,7 +113,6 @@ export class App {
     if (this.assistantTimer || !this.config.scheduler.enabled) return;
     this.runner.start(this.config.scheduler.interval_ms);
     const tick = () => {
-      if (this.config.audio.enabled) for (const id of Object.keys(this.config.audio.inboxes)) this.audio.enqueueInbox(id);
       const now = new Date();
       planDueReminders(this, now);
       if (this.config.reminders.enabled && this.googleTasks.listId) {
@@ -144,7 +138,6 @@ export class App {
     if(this.assistantTimer) clearInterval(this.assistantTimer);
     this.assistantTimer = undefined;
     await this.runner.stop();
-    await this.audio.worker.stop();
     this.publish?.close();
     await this.review.stop();
     await this.paddle.stop();

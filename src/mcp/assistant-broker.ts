@@ -17,7 +17,7 @@ export async function dispatchAssistant(
       policies: app.publish?.search(String(args.query ?? "")) ?? [],
     };
   if (name === "process_audio_inbox")
-    return { job_id: app.audio.enqueueInbox(String(args.inbox_id)) };
+    throw new OaError("INVALID_ARGUMENT", "素材与录音模块已移除");
   if (name === "get_processing_job")
     return app.jobs.status(String(args.job_id));
   if (name === "list_cloud_volumes")

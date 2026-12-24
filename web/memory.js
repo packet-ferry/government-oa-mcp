@@ -553,7 +553,6 @@
       if (weeklyTab === "usage") loadUsage();
       else loadWeekly(week);
     }
-    if (v === "assistant" && window.OAAssistant && window.OAAssistant.load) void window.OAAssistant.load();
     if (v === "settings" && window.OA && window.OA.loadSettings) void window.OA.loadSettings();
   }
 
