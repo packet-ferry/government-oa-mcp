@@ -355,9 +355,10 @@ export class OaService implements SubmissionDriver {
       throw new OaError("PAGE_UNRESPONSIVE", "loadForm 返回非 JSON");
     }
 
-    // 泛微 E9 getRequestLogList 需携带 loadForm.params 中的签名参数与 isFromWfForm=1 才能返回完整流转意见
+    // 泛微 E9 getRequestLogList 需先通过 getRequestLogBaseInfo 获取 viewLogIds，
+    // 再附带 loadForm.params 的签名参数与 pgnumber=1 / loadmethod=split 才能返回完整流转意见。
     const p = (lf.params ?? {}) as Record<string, unknown>;
-    const logParams = new URLSearchParams({ isFromWfForm: "1", requestid: requestId });
+    const baseLogParams = new URLSearchParams({ requestid: requestId });
     for (const k of [
       "requestType",
       "workflowid",
@@ -370,14 +371,42 @@ export class OaService implements SubmissionDriver {
       "f_weaver_belongto_usertype",
     ]) {
       if (p[k] !== undefined && p[k] !== null && String(p[k]) !== "") {
-        logParams.set(k, String(p[k]));
+        baseLogParams.set(k, String(p[k]));
       }
     }
 
-    const [logRes, menuRes] = await Promise.all([
-      this.contextApiPost("/api/workflow/reqform/getRequestLogList", logParams.toString(), "application/x-www-form-urlencoded", 10_000).catch(() => null),
+    const [baseInfoRes, menuRes] = await Promise.all([
+      this.contextApiPost("/api/workflow/reqform/getRequestLogBaseInfo", baseLogParams.toString(), "application/x-www-form-urlencoded", 8_000).catch(() => null),
       this.contextApiPost("/api/workflow/reqform/rightMenu", baseBody, "application/x-www-form-urlencoded", 8_000).catch(() => null),
     ]);
+
+    let baseInfo: { viewLogIds?: string; wfsignlddtcnt?: number; orderbytype?: string } | null = null;
+    if (baseInfoRes && baseInfoRes.status < 400) {
+      try {
+        baseInfo = JSON.parse(baseInfoRes.text) as { viewLogIds?: string; wfsignlddtcnt?: number; orderbytype?: string };
+      } catch {
+        /* 忽略 */
+      }
+    }
+
+    const logParams = new URLSearchParams(baseLogParams);
+    logParams.set("isFromWfForm", "1");
+    logParams.set("isprint", "0");
+    logParams.set("isurger", "false");
+    logParams.set("submit", "0");
+    logParams.set("pgnumber", "1");
+    logParams.set("maxrequestlogid", "");
+    logParams.set("loadmethod", "split");
+    logParams.set("wfsignlddtcnt", String(Math.max(30, Number(baseInfo?.wfsignlddtcnt ?? 30))));
+    logParams.set("orderbytype", String(baseInfo?.orderbytype ?? "1"));
+    if (baseInfo?.viewLogIds) logParams.set("viewLogIds", baseInfo.viewLogIds);
+
+    const logRes = await this.contextApiPost(
+      "/api/workflow/reqform/getRequestLogList",
+      logParams.toString(),
+      "application/x-www-form-urlencoded",
+      10_000,
+    ).catch(() => null);
     const cap: Captured = { loadForm: lf };
     if (logRes && logRes.status < 400) {
       try {
@@ -568,6 +597,8 @@ export class OaService implements SubmissionDriver {
       const statusRaw = htmlToText(d["status"]);
       // 部分待办行 currentnodeidspan 是数字 ID，此时以 status 为准
       const currentNode = nodeRaw && !/^\d+$/.test(nodeRaw) ? nodeRaw : (statusRaw || nodeRaw || null);
+      const levelRaw = htmlToText(d["requestlevelspan"]) || String(d["requestlevel"] ?? "").trim();
+      const level = levelRaw === "0" ? "正常" : levelRaw === "1" ? "重要" : levelRaw === "2" ? "紧急" : (levelRaw || null);
       return {
         request_id: rid,
         title: htmlToText(d["requestnamespan"] ?? d["requestname"]) || `公文 ${rid}`,
@@ -578,7 +609,7 @@ export class OaService implements SubmissionDriver {
         current_node: currentNode,
         status: statusRaw || null,
         workflow_name: htmlToText(d["workflowidspan"]) || null,
-        level: htmlToText(d["requestlevelspan"]) || null,
+        level,
         unoperators: unopMap.get(rid) ?? (htmlToText(d["unoperatorsspan"]) || null),
       };
     });

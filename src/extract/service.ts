@@ -179,7 +179,7 @@ export class ExtractionService {
     this.store.db
       .prepare(
         `INSERT INTO blobs(sha256, size, detected_format, path, created_at, last_used_at) VALUES (?, ?, ?, ?, ?, ?)
-         ON CONFLICT(sha256) DO UPDATE SET last_used_at = excluded.last_used_at`,
+         ON CONFLICT(sha256) DO UPDATE SET size = excluded.size, detected_format = excluded.detected_format, path = excluded.path, last_used_at = excluded.last_used_at`,
       )
       .run(sha256, st.size, format, dest, now, now);
     return { sha256, size: st.size, format, path: dest };
