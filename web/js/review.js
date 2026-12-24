@@ -1003,8 +1003,8 @@
 
   function renderPublishTab(c, pane) {
     pane.textContent = "";
-    if (!window.OAAssistant || !window.OAAssistant.oaCardPublication) return;
-    window.OAAssistant.oaCardPublication(pane, c);
+    if (!window.OADocsPublish || !window.OADocsPublish.oaCardPublication) return;
+    window.OADocsPublish.oaCardPublication(pane, c);
     const det = pane.querySelector("details");
     if (det) {
       det.open = true;

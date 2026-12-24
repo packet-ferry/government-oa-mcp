@@ -714,6 +714,69 @@
   word-break: break-word;
 }
 
+/* 发布到 Google Docs */
+.oa-pub-extract {
+  margin: 10px 0 14px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+}
+.oa-pub-extract-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.oa-pub-parts {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 10px;
+}
+.oa-pub-part-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: var(--surface);
+  border: 1px solid var(--line-subtle);
+  cursor: pointer;
+}
+.oa-pub-part-row input[type="checkbox"] {
+  margin-top: 3px;
+  flex-shrink: 0;
+}
+.oa-pub-part-info {
+  min-width: 0;
+  flex: 1;
+}
+.oa-pub-part-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.oa-pub-part-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--fg);
+  word-break: break-word;
+}
+.mat-transcript {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 28rem;
+  overflow: auto;
+  background: var(--surface);
+  border: 1px solid var(--line-subtle);
+  border-radius: 10px;
+  padding: 12px;
+  font: 13px/1.6 var(--font-mono);
+}
+
 /* 追问气泡 */
 .chat-stream {
   display: flex;
