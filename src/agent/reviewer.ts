@@ -255,6 +255,7 @@ export async function reviewDocument(app: App, llm: LlmClient, requestId: string
         system,
         messages,
         tools,
+        ...(lastStop === "length" ? { maxTokens: 32768 } : {}),
         ...(toolChoice ? { toolChoice } : {}),
       });
     } catch (e) {
