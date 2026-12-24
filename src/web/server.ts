@@ -254,7 +254,7 @@ export class WebServer {
           "Cache-Control": "no-store",
           "X-Frame-Options": "DENY",
           "Referrer-Policy": "no-referrer",
-          "Content-Security-Policy": "default-src 'self'; img-src 'self' blob: data:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'",
+          "Content-Security-Policy": "default-src 'self'; img-src 'self' blob: data:; frame-src 'self' blob:; object-src 'self' blob:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'",
         });
         res.end(data);
         return;
@@ -440,6 +440,42 @@ export class WebServer {
         opinions: (d.opinions ?? []).slice(0, 20),
         attachments: d.attachments.map((a) => ({ attachment_id: a.attachment_id, name: a.name, field: a.field, downloadable: a.downloadable })),
       });
+    }
+    m = /^\/api\/cards\/([\w-]+)\/attachment\/preview$/.exec(p);
+    if (m) {
+      const c = this.wb.card(m[1]!);
+      const att = url.searchParams.get("id") ?? "";
+      if (!att.startsWith(`${c.request_id}:`)) throw new OaError("INVALID_ARGUMENT", "附件不属于该公文");
+      const pv = await this.app.previewAttachment({ request_id: c.request_id, attachment_id: att });
+      const pdf = await readFile(pv.pdfPath);
+      const pdfName = pv.name.replace(/\.[^.]+$/, "") + ".pdf";
+      res.writeHead(200, {
+        "Content-Type": "application/pdf",
+        "Content-Length": String(pdf.length),
+        "Content-Disposition": `inline; filename*=UTF-8''${encodeURIComponent(pdfName)}`,
+        "X-Preview-Source": pv.source,
+        "Cache-Control": "private, max-age=3600",
+        "X-Content-Type-Options": "nosniff",
+      });
+      res.end(pdf);
+      return;
+    }
+    m = /^\/api\/cards\/([\w-]+)\/attachment\/reader$/.exec(p);
+    if (m) {
+      const c = this.wb.card(m[1]!);
+      const att = url.searchParams.get("id") ?? "";
+      if (!att.startsWith(`${c.request_id}:`)) throw new OaError("INVALID_ARGUMENT", "附件不属于该公文");
+      const offsetRaw = url.searchParams.get("offset");
+      const limitRaw = url.searchParams.get("limit");
+      const fromPageRaw = url.searchParams.get("from_page");
+      const r = await this.app.readAttachmentReader({
+        request_id: c.request_id,
+        attachment_id: att,
+        ...(offsetRaw !== null && /^\d+$/.test(offsetRaw) ? { offset: Number(offsetRaw) } : {}),
+        ...(limitRaw !== null && /^\d+$/.test(limitRaw) ? { limit: Number(limitRaw) } : {}),
+        ...(fromPageRaw !== null && /^\d+$/.test(fromPageRaw) ? { from_page: Number(fromPageRaw) } : {}),
+      });
+      return this.json(res, 200, r);
     }
     m = /^\/api\/cards\/([\w-]+)\/attachment$/.exec(p);
     if (m) {

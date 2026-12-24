@@ -34,6 +34,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       libreoffice-writer-nogui \
       python3 \
       python3-pil \
+      python3-pip \
       tesseract-ocr \
       tesseract-ocr-chi-sim \
       tesseract-ocr-eng \
@@ -41,7 +42,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates \
       curl \
       dumb-init \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    && pip3 install --break-system-packages --no-cache-dir -i https://pypi.tuna.tsinghua.edu.cn/simple easyofd
 
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --force --ignore-scripts && npm cache clean --force
@@ -49,10 +51,11 @@ RUN npm ci --omit=dev --force --ignore-scripts && npm cache clean --force
 COPY --from=builder /app/dist ./dist
 COPY web ./web
 COPY helper/linux-helper.py ./helper/linux-helper.py
+COPY helper/ofd-to-pdf.py ./helper/ofd-to-pdf.py
 COPY ocr/paddle_worker.py ./ocr/paddle_worker.py
 COPY docker/entrypoint.sh ./docker/entrypoint.sh
 
-RUN chmod +x ./helper/linux-helper.py ./docker/entrypoint.sh \
+RUN chmod +x ./helper/linux-helper.py ./helper/ofd-to-pdf.py ./docker/entrypoint.sh \
     && mkdir -p /data/oa /data/chrome-profile /config
 
 EXPOSE 8765 6080
