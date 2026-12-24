@@ -208,40 +208,98 @@ export async function runTool(app: App, requestId: string, name: string, args: R
   }
 }
 
+/** 尝试从模型纯文本回复中提取并校验 Card JSON（兜底处理模型未走 tool_call 而是直接吐出 JSON 的情况）。 */
+function tryParseCardFromText(text: string): Card | null {
+  const trimmed = text.trim();
+  if (!trimmed) return null;
+  const candidates: string[] = [];
+  const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(trimmed);
+  if (fenced?.[1]) candidates.push(fenced[1].trim());
+  const firstBrace = trimmed.indexOf("{");
+  const lastBrace = trimmed.lastIndexOf("}");
+  if (firstBrace >= 0 && lastBrace > firstBrace) {
+    candidates.push(trimmed.slice(firstBrace, lastBrace + 1));
+  }
+  for (const raw of candidates) {
+    try {
+      const obj = JSON.parse(raw);
+      const parsed = CardSchema.safeParse(obj);
+      if (parsed.success) return parsed.data;
+    } catch {
+      /* continue */
+    }
+  }
+  return null;
+}
+
 /** 逐件批阅：返回卡片或失败原因。 */
 export async function reviewDocument(app: App, llm: LlmClient, requestId: string, title: string, opts: ReviewOptions, signal?: AbortSignal): Promise<ReviewResult> {
   const system = systemPrompt(app);
   const messages: ChatMessage[] = [{ role: "user", content: `请批阅这件公文：request_id=${requestId}，标题“${title}”。先读表单，再按需读附件，最后调用 finish_card。` }];
   const usage = { input: 0, output: 0 };
   let used = 0;
-  let nudged = false;
+  let emptyRetries = 0;
+  const maxEmptyRetries = 3;
+  let lastStop = "";
   for (let step = 1; step <= opts.maxSteps; step++) {
     if (signal?.aborted) return { card: null, error: "已取消", steps: step - 1, usage, transcript: messages };
     let res;
     try {
-      const forceFinish = nudged;
+      const forcing = emptyRetries > 0;
+      const tools = forcing ? TOOLS.filter((t) => t.name === "finish_card") : TOOLS;
+      // Google Gemini OpenAI 兼容层在 tool_choice 指定具名 function 时偶发空回：
+      // 第 1 次重试用 "required"（工具池仅剩 finish_card），第 2 次起退回 "auto" 并允许纯 JSON 文本兜底。
+      const toolChoice =
+        emptyRetries === 1 ? ("required" as const) : emptyRetries >= 2 ? ("auto" as const) : undefined;
       res = await llm.chat({
         system,
         messages,
-        tools: forceFinish ? TOOLS.filter((t) => t.name === "finish_card") : TOOLS,
-        ...(forceFinish ? { toolChoice: { type: "function" as const, name: "finish_card" } } : {}),
+        tools,
+        ...(toolChoice ? { toolChoice } : {}),
       });
     } catch (e) {
       return { card: null, error: `大模型调用失败：${e instanceof Error ? e.message.slice(0, 200) : String(e)}`, steps: step, usage, transcript: messages };
     }
+    lastStop = res.stop;
     usage.input += res.usage.input;
     usage.output += res.usage.output;
     if (res.text.trim() || res.toolCalls.length > 0) {
       messages.push({ role: "assistant", content: res.text, ...(res.toolCalls.length ? { toolCalls: res.toolCalls } : {}) });
     }
     if (res.toolCalls.length === 0) {
-      if (nudged) return { card: null, error: "模型未调用 finish_card 完成本件", steps: step, usage, transcript: messages };
-      nudged = true;
+      const fallbackCard = tryParseCardFromText(res.text);
+      if (fallbackCard) {
+        log.info("review finish_card recovered from text json", { request_id: requestId, step, stop: res.stop });
+        return { card: fallbackCard, error: null, steps: step, usage, transcript: messages };
+      }
+      emptyRetries++;
+      log.warn("review missing finish_card", {
+        request_id: requestId,
+        step,
+        emptyRetries,
+        stop: res.stop,
+        text_len: res.text.length,
+        text_head: res.text.slice(0, 120),
+      });
+      if (emptyRetries > maxEmptyRetries) {
+        return {
+          card: null,
+          error: `模型未调用 finish_card 完成本件（finish_reason=${lastStop || "unknown"}，文本 ${res.text.length} 字）`,
+          steps: step,
+          usage,
+          transcript: messages,
+        };
+      }
+      const prompt =
+        emptyRetries >= 2
+          ? "请立刻给出本件最终批阅结果：优先调用 finish_card；如果无法调用工具，请直接输出一个符合 finish_card 参数格式的合法 JSON 对象（含 summary、relevance、evidence、opinion、completeness_notes、needs_human_check、archive）。"
+          : "请调用 finish_card 给出本件结果。";
       if (messages[messages.length - 1]?.role !== "user") {
-        messages.push({ role: "user", content: "请调用 finish_card 给出本件结果。" });
+        messages.push({ role: "user", content: prompt });
       }
       continue;
     }
+    emptyRetries = 0;
     for (const call of res.toolCalls) {
       if (call.name === "finish_card") {
         const parsed = CardSchema.safeParse(call.arguments);
