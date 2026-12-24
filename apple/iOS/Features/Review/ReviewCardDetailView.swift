@@ -36,17 +36,18 @@ struct ReviewCardDetailView: View {
     // Doc & Attachment state
     @State private var docResponse: CardDocumentResponse?
     @State private var docLoading = false
-    @State private var selectedAttachment: CardAttachmentMeta?
-    @State private var attachmentSlice: CardAttachmentSlice?
-    @State private var attachmentLoading = false
-    @State private var pageFilterText = ""
+    @State private var readerTarget: AttachmentReaderTarget?
     @State private var lightboxRequest: LightboxTarget?
 
-    // Chat state
+    // Chat & inline rewrite state
     @State private var messages: [CardMessage] = []
     @State private var questionText = ""
     @State private var asking = false
     @State private var revisedOpinion: String?
+    @State private var revisedTasks: [ArchiveTask]?
+    @State private var rewriteIdea = ""
+    @State private var rewriting = false
+    @State private var rewritePreview: AskAnswer?
 
     init(
         card: CardRow,
@@ -115,6 +116,16 @@ struct ReviewCardDetailView: View {
                 attachment: target.attachment,
                 initialPage: target.page,
                 maxPages: target.maxPages
+            )
+            .environmentObject(model)
+            .environment(\.oaTokens, tokens)
+        }
+        .fullScreenCover(item: $readerTarget) { target in
+            AttachmentReaderSheet(
+                cardId: card.card_id,
+                attachment: target.attachment,
+                initialPage: target.initialPage,
+                preferredMode: target.preferredMode
             )
             .environmentObject(model)
             .environment(\.oaTokens, tokens)
@@ -286,6 +297,58 @@ struct ReviewCardDetailView: View {
                     Spacer()
                 }
 
+                if isActionable {
+                    HStack(spacing: 8) {
+                        TextField("输入想法让助手重写，如：改由房管所牵头、限周五前报送", text: $rewriteIdea)
+                            .textFieldStyle(.roundedBorder)
+                            .font(OATypography.small)
+                            .onSubmit {
+                                Task { await runInlineRewrite() }
+                            }
+                        Button(rewriting ? "重写中…" : "按想法重写") {
+                            Task { await runInlineRewrite() }
+                        }
+                        .buttonStyle(OAGhostButtonStyle(compact: true))
+                        .disabled(rewriting || rewriteIdea.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+
+                    if let preview = rewritePreview {
+                        VStack(alignment: .leading, spacing: 6) {
+                            if !preview.answer.isEmpty {
+                                Text(preview.answer)
+                                    .font(OATypography.meta)
+                                    .foregroundStyle(tokens.muted)
+                            }
+                            if let op = preview.revised_opinion, !op.isEmpty {
+                                Text(op)
+                                    .font(OATypography.small.weight(.medium))
+                                    .foregroundStyle(tokens.fg)
+                            }
+                            if let tasks = preview.revised_tasks {
+                                Text(tasks.isEmpty ? "同步清空督办草稿（无须督办事项）" : "同步调整督办草稿（\(tasks.count) 项）：\(tasks.map { $0.item }.joined(separator: "；"))")
+                                    .font(OATypography.meta)
+                                    .foregroundStyle(tokens.accent)
+                            }
+                            HStack(spacing: 8) {
+                                if let op = preview.revised_opinion, !op.isEmpty {
+                                    Button(preview.revised_tasks != nil ? "✓ 采用意见并同步督办" : "✓ 采用并保存") {
+                                        Task { await adoptSuggestion(op, tasks: preview.revised_tasks) }
+                                    }
+                                    .buttonStyle(OAPrimaryButtonStyle(compact: true))
+                                }
+                                Button("收起") {
+                                    rewritePreview = nil
+                                }
+                                .buttonStyle(OAGhostButtonStyle(compact: true))
+                            }
+                        }
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(tokens.accentSoft)
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    }
+                }
+
                 Divider()
 
                 HStack(spacing: 10) {
@@ -430,76 +493,42 @@ struct ReviewCardDetailView: View {
                                 .font(OATypography.small)
                                 .foregroundStyle(tokens.muted)
                         } else {
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 8) {
-                                    ForEach(doc.attachments) { att in
-                                        let active = selectedAttachment?.attachment_id == att.attachment_id
-                                        Button {
-                                            Task { await loadAttachment(att, pages: nil, cursor: nil) }
-                                        } label: {
-                                            Text(att.downloadable ? att.name : "\(att.name)（不可下载）")
-                                                .font(.system(size: 12.5, weight: active ? .semibold : .medium))
-                                                .foregroundStyle(active ? tokens.accentFg : tokens.fg)
-                                                .padding(.horizontal, 10)
-                                                .padding(.vertical, 6)
-                                                .background(active ? tokens.accent : tokens.surface2)
-                                                .clipShape(Capsule())
+                            VStack(spacing: 8) {
+                                ForEach(doc.attachments) { att in
+                                    Button {
+                                        readerTarget = AttachmentReaderTarget(attachment: att)
+                                    } label: {
+                                        HStack(alignment: .center, spacing: 12) {
+                                            OABadge(
+                                                AttachmentFormatHelper.label(for: att.name),
+                                                tone: AttachmentFormatHelper.tone(for: att.name),
+                                                isCompactTag: true
+                                            )
+                                            VStack(alignment: .leading, spacing: 3) {
+                                                Text(att.name)
+                                                    .font(.system(size: 13.5, weight: .medium))
+                                                    .foregroundStyle(att.downloadable ? tokens.fg : tokens.muted)
+                                                    .multilineTextAlignment(.leading)
+                                                    .lineLimit(3)
+                                                Text(att.downloadable ? "点击全屏阅读 · 原版版式 / 精排正文" : "该附件暂不支持下载预览")
+                                                    .font(OATypography.meta)
+                                                    .foregroundStyle(tokens.muted)
+                                            }
+                                            Spacer(minLength: 4)
+                                            if att.downloadable {
+                                                Image(systemName: "chevron.right")
+                                                    .font(.system(size: 12, weight: .semibold))
+                                                    .foregroundStyle(tokens.muted)
+                                            }
                                         }
-                                        .buttonStyle(.plain)
-                                        .disabled(!att.downloadable)
+                                        .padding(12)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .background(tokens.surface2)
+                                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(tokens.line, lineWidth: 1))
                                     }
-                                }
-                            }
-
-                            if let att = selectedAttachment {
-                                HStack(spacing: 8) {
-                                    TextField("页码如 3 或 3-5", text: $pageFilterText)
-                                        .textFieldStyle(.roundedBorder)
-                                        .font(OATypography.small)
-                                    Button("读页") {
-                                        let p = pageFilterText.trimmingCharacters(in: .whitespacesAndNewlines)
-                                        if !p.isEmpty {
-                                            Task { await loadAttachment(att, pages: p, cursor: nil) }
-                                        }
-                                    }
-                                    .buttonStyle(OAGhostButtonStyle(compact: true))
-                                    Button("原图灯箱") {
-                                        let p = Int(pageFilterText.split(separator: "-").first ?? "1") ?? 1
-                                        lightboxRequest = LightboxTarget(
-                                            attachment: att,
-                                            page: max(1, p),
-                                            maxPages: attachmentSlice?.expected_pages
-                                        )
-                                    }
-                                    .buttonStyle(OAGhostButtonStyle(compact: true))
-                                }
-                            }
-
-                            if attachmentLoading {
-                                HStack(spacing: 8) {
-                                    ProgressView()
-                                    Text("正在读取附件内容…")
-                                        .font(OATypography.small)
-                                        .foregroundStyle(tokens.muted)
-                                }
-                            } else if let slice = attachmentSlice {
-                                Text("\(slice.format ?? "") · \(slice.expected_pages.map(String.init) ?? "-") 页 · 完整性 \(slice.completeness ?? "-")")
-                                    .font(OATypography.meta)
-                                    .foregroundStyle(tokens.muted)
-
-                                Text(slice.text.isEmpty ? "（无提取正文）" : slice.text)
-                                    .font(OATypography.small)
-                                    .foregroundStyle(tokens.fg2)
-                                    .padding(10)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .background(tokens.surface2)
-                                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-
-                                if let next = slice.next_cursor, let att = selectedAttachment {
-                                    Button(slice.mode == "index" ? "目录下一页" : "继续读") {
-                                        Task { await loadAttachment(att, pages: nil, cursor: next) }
-                                    }
-                                    .buttonStyle(OAGhostButtonStyle(compact: true))
+                                    .buttonStyle(.plain)
+                                    .disabled(!att.downloadable)
                                 }
                             }
                         }
@@ -547,11 +576,16 @@ struct ReviewCardDetailView: View {
                         Text(revised)
                             .font(OATypography.small)
                             .foregroundStyle(tokens.fg)
-                        Button("采纳到拟办意见") {
-                            opinionText = revised
-                            model.showToast("已填入拟办意见栏，请核对保存", tone: .info)
+                        if let tasks = revisedTasks {
+                            Text(tasks.isEmpty ? "同步清空督办草稿（无须督办事项）" : "同步调整督办草稿（\(tasks.count) 项）：\(tasks.map(\.item).joined(separator: "；"))")
+                                .font(OATypography.meta)
+                                .foregroundStyle(tokens.accent)
+                        }
+                        Button(revisedTasks != nil ? "✓ 采用意见并同步督办" : "✓ 一键采用建议意见") {
+                            Task { await adoptSuggestion(revised, tasks: revisedTasks) }
                         }
                         .buttonStyle(OAGhostButtonStyle(compact: true))
+                        .disabled(!isActionable)
                     }
                     .padding(10)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -627,32 +661,17 @@ struct ReviewCardDetailView: View {
         }
     }
 
-    private func loadAttachment(_ att: CardAttachmentMeta, pages: String?, cursor: String?) async {
-        selectedAttachment = att
-        attachmentLoading = true
-        defer { attachmentLoading = false }
-        do {
-            attachmentSlice = try await model.api.cardAttachment(
-                card.card_id,
-                attachmentId: att.attachment_id,
-                pages: pages,
-                cursor: cursor
-            )
-        } catch {
-            model.showToast("读取附件失败：\(error.localizedDescription)", tone: .bad)
-        }
-    }
-
     private func jumpToEvidence(_ ev: Evidence) async {
-        subTab = .doc
         await loadDocumentIfNeeded()
         guard let doc = docResponse, let att = matchAttachment(ev.source, in: doc.attachments) else {
+            subTab = .doc
             model.showToast("未找到匹配的附件", tone: .warn)
             return
         }
-        let pages = parseEvidencePages(ev.location)
-        pageFilterText = pages ?? ""
-        await loadAttachment(att, pages: pages, cursor: nil)
+        let firstPage = parseEvidencePages(ev.location).flatMap { raw in
+            Int(raw.split(separator: "-").first ?? "")
+        }
+        readerTarget = AttachmentReaderTarget(attachment: att, initialPage: firstPage)
     }
 
     private func matchAttachment(_ source: String, in attachments: [CardAttachmentMeta]) -> CardAttachmentMeta? {
@@ -688,6 +707,64 @@ struct ReviewCardDetailView: View {
             let reply = try await model.api.ask(card.card_id, q)
             messages.append(CardMessage(role: "assistant", content: reply.answer, created_at: Date().timeIntervalSince1970 * 1000))
             revisedOpinion = reply.revised_opinion
+            revisedTasks = reply.revised_tasks
+        } catch {
+            model.showToast(error.localizedDescription, tone: .bad)
+        }
+    }
+
+    private func runInlineRewrite() async {
+        let idea = rewriteIdea.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !idea.isEmpty else { return }
+        rewriting = true
+        defer { rewriting = false }
+        let prompt = "请根据我的以下想法重新拟定本件公文的拟办意见（如涉及责任单位或截止时间变化，请一并调整督办草稿）：\(idea)"
+        do {
+            let reply = try await model.api.ask(card.card_id, prompt)
+            rewriteIdea = ""
+            messages.append(CardMessage(role: "user", content: prompt, created_at: Date().timeIntervalSince1970 * 1000))
+            messages.append(CardMessage(role: "assistant", content: reply.answer, created_at: Date().timeIntervalSince1970 * 1000))
+            rewritePreview = reply
+        } catch {
+            model.showToast(error.localizedDescription, tone: .bad)
+        }
+    }
+
+    private func adoptSuggestion(_ nextOpinion: String, tasks nextTasks: [ArchiveTask]?) async {
+        let prevOpinion = opinionText
+        let prevArchive = card.archive
+        let prevExcluded = card.archive_status == "excluded"
+        savingOpinion = true
+        defer { savingOpinion = false }
+        do {
+            var latest = try await model.api.saveOpinion(card.card_id, nextOpinion)
+            opinionText = nextOpinion
+            var syncedTasks = false
+            if let nextTasks, var nextArchive = latest.archive, !prevExcluded {
+                nextArchive.tasks = nextTasks
+                if !nextTasks.isEmpty && !nextArchive.handling.contains("task") {
+                    nextArchive.handling.append("task")
+                }
+                latest = try await model.api.updateArchive(card.card_id, archive: nextArchive, excluded: false)
+                syncedTasks = true
+            }
+            card = latest
+            onCardUpdated(latest)
+            rewritePreview = nil
+            revisedOpinion = nil
+            revisedTasks = nil
+            model.showToast(syncedTasks ? "已采用建议意见并同步更新督办草稿" : "已采用并保存建议意见", tone: .ok, actionLabel: "撤销") {
+                Task {
+                    opinionText = prevOpinion
+                    _ = try? await model.api.saveOpinion(card.card_id, prevOpinion)
+                    if syncedTasks, let prevArchive {
+                        if let restored = try? await model.api.updateArchive(card.card_id, archive: prevArchive, excluded: prevExcluded) {
+                            card = restored
+                            onCardUpdated(restored)
+                        }
+                    }
+                }
+            }
         } catch {
             model.showToast(error.localizedDescription, tone: .bad)
         }
@@ -701,7 +778,7 @@ private struct LightboxTarget: Identifiable {
     let maxPages: Int?
 }
 
-private struct EvidenceLightboxSheet: View {
+struct EvidenceLightboxSheet: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.oaTokens) private var tokens
     @Environment(\.dismiss) private var dismiss

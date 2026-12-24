@@ -112,6 +112,26 @@ struct ArchiveTaskLink: Codable, Hashable, Sendable {
     var action: String
     var note: String
     var new_deadline: String?
+    var merged_item: String?
+    var add_units: [String]?
+
+    init(
+        task_id: String,
+        item: String,
+        action: String,
+        note: String,
+        new_deadline: String? = nil,
+        merged_item: String? = nil,
+        add_units: [String]? = nil
+    ) {
+        self.task_id = task_id
+        self.item = item
+        self.action = action
+        self.note = note
+        self.new_deadline = new_deadline
+        self.merged_item = merged_item
+        self.add_units = add_units
+    }
 }
 
 struct ArchiveEntity: Codable, Hashable, Sendable {
@@ -353,6 +373,40 @@ struct CardAttachmentSlice: Codable, Sendable {
     let hint: String?
 }
 
+struct AttachmentReaderTocItem: Codable, Hashable, Identifiable, Sendable {
+    var id: String { unit_id }
+    let unit_id: String
+    let offset: Int
+    let page: Int?
+    let label: String
+    let title: String
+    let needs_review: Bool
+    let has_table: Bool
+}
+
+struct AttachmentReaderUnit: Codable, Hashable, Identifiable, Sendable {
+    let id: String
+    let page: Int?
+    let kind: String
+    let status: String
+    let text: String
+    let needs_review: [String]
+}
+
+struct AttachmentReaderResponse: Codable, Sendable {
+    let attachment_id: String
+    let name: String
+    let format: String
+    let total_pages: Int?
+    let total_units: Int
+    let completeness: String
+    let has_pdf_preview: Bool
+    let toc: [AttachmentReaderTocItem]
+    let offset: Int
+    let next_offset: Int?
+    let units: [AttachmentReaderUnit]
+}
+
 struct CardMessage: Codable, Hashable, Sendable {
     let role: String
     let content: String
@@ -366,6 +420,13 @@ struct CardMessagesResponse: Codable, Sendable {
 struct AskAnswer: Codable, Sendable {
     let answer: String
     let revised_opinion: String?
+    let revised_tasks: [ArchiveTask]?
+
+    init(answer: String, revised_opinion: String?, revised_tasks: [ArchiveTask]? = nil) {
+        self.answer = answer
+        self.revised_opinion = revised_opinion
+        self.revised_tasks = revised_tasks
+    }
 }
 
 struct EntityHistoryDoc: Codable, Hashable, Sendable {

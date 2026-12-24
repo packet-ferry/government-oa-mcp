@@ -940,7 +940,11 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
             msgs.append(CardMessage(role: "assistant", content: reply, created_at: Date().timeIntervalSince1970 * 1000))
             messagesByCard[cardId] = msgs
         }
-        return AskAnswer(answer: reply, revised_opinion: "请相关单位按时核实并反馈。")
+        return AskAnswer(
+            answer: reply,
+            revised_opinion: "请相关单位按时核实并反馈。",
+            revised_tasks: nil
+        )
     }
 
     func cardMessages(_ cardId: String) async throws -> CardMessagesResponse {
@@ -977,6 +981,33 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
             next_cursor: nil,
             hint: nil
         )
+    }
+
+    func cardAttachmentReader(_ cardId: String, attachmentId: String, offset: Int?, limit: Int?, fromPage: Int?) async throws -> AttachmentReaderResponse {
+        AttachmentReaderResponse(
+            attachment_id: attachmentId,
+            name: "附件1.pdf",
+            format: "pdf",
+            total_pages: 2,
+            total_units: 2,
+            completeness: "complete",
+            has_pdf_preview: true,
+            toc: [
+                AttachmentReaderTocItem(unit_id: "p1", offset: 0, page: 1, label: "第 1 页", title: "关于开展冬季燃气安全专项排查的通知", needs_review: false, has_table: false),
+                AttachmentReaderTocItem(unit_id: "p2", offset: 1, page: 2, label: "第 2 页", title: "排查任务分工明细表", needs_review: false, has_table: true),
+            ],
+            offset: offset ?? 0,
+            next_offset: nil,
+            units: [
+                AttachmentReaderUnit(id: "p1", page: 1, kind: "page", status: "ok", text: "各有关单位：\n为切实做好冬季燃气安全保障工作，现组织开展专项排查整治。", needs_review: []),
+                AttachmentReaderUnit(id: "p2", page: 2, kind: "page", status: "ok", text: "请住建科牵头于12月5日前报送排查汇总表。\nR1: 序号 | 责任单位 | 完成时限\nR2: 1 | 物业服务中心 | 12月5日前", needs_review: []),
+            ]
+        )
+    }
+
+    func cardAttachmentPreviewPDF(_ cardId: String, attachmentId: String) async throws -> Data {
+        let minimalPDF = "%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Count 1/Kids[3 0 R]>>endobj\n3 0 obj<</Type/Page/MediaBox[0 0 595 842]/Parent 2 0 R>>endobj\nxref\n0 4\n0000000000 65535 f \n0000000009 00000 n \n0000000058 00000 n \n0000000115 00000 n \ntrailer<</Size 4/Root 1 0 R>>\nstartxref\n184\n%%EOF\n"
+        return Data(minimalPDF.utf8)
     }
 
     func cardEvidenceImage(_ cardId: String, attachmentId: String, unit: String) async throws -> Data {

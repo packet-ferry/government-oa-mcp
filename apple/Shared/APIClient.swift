@@ -75,6 +75,8 @@ protocol APIClientProtocol: Sendable {
     func cardMessages(_ cardId: String) async throws -> CardMessagesResponse
     func cardDocument(_ cardId: String) async throws -> CardDocumentResponse
     func cardAttachment(_ cardId: String, attachmentId: String, pages: String?, cursor: String?) async throws -> CardAttachmentSlice
+    func cardAttachmentReader(_ cardId: String, attachmentId: String, offset: Int?, limit: Int?, fromPage: Int?) async throws -> AttachmentReaderResponse
+    func cardAttachmentPreviewPDF(_ cardId: String, attachmentId: String) async throws -> Data
     func cardEvidenceImage(_ cardId: String, attachmentId: String, unit: String) async throws -> Data
     func updateArchive(_ cardId: String, archive: Archive, excluded: Bool) async throws -> CardRow
     func commitArchive(_ cardId: String) async throws -> CardRow
@@ -402,6 +404,21 @@ final class APIClient: APIClientProtocol, @unchecked Sendable {
             ("cursor", cursor),
         ])
         return try await perform(try signedRequest(path, timeout: 120))
+    }
+    func cardAttachmentReader(_ cardId: String, attachmentId: String, offset: Int? = nil, limit: Int? = nil, fromPage: Int? = nil) async throws -> AttachmentReaderResponse {
+        let path = buildPath("/api/v1/cards/\(cardId)/attachment/reader", query: [
+            ("id", attachmentId),
+            ("offset", offset.map(String.init)),
+            ("limit", limit.map(String.init)),
+            ("from_page", fromPage.map(String.init)),
+        ])
+        return try await perform(try signedRequest(path, timeout: 120))
+    }
+    func cardAttachmentPreviewPDF(_ cardId: String, attachmentId: String) async throws -> Data {
+        let path = buildPath("/cards/\(cardId)/attachment/preview", query: [
+            ("id", attachmentId),
+        ])
+        return try await getData(path, timeout: 180)
     }
     func cardEvidenceImage(_ cardId: String, attachmentId: String, unit: String) async throws -> Data {
         let path = buildPath("/cards/\(cardId)/evidence", query: [

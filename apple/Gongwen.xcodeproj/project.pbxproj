@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		0401AD5F72E1B906089CBB69 /* ReviewArchiveTab.swift in Sources */ = {isa = PBXBuildFile; fileRef = 314D8FD01332FE9433D6F396 /* ReviewArchiveTab.swift */; };
 		0A4205279B0E232ED146447F /* ReviewCardDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A64026A91E35A8AE8E6A562 /* ReviewCardDetailView.swift */; };
+		7D8E9F10A1B2C3D4E5F60718 /* AttachmentReaderSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E9F10A1B2C3D4E5F6071829 /* AttachmentReaderSheet.swift */; };
 		0FC92BA7B798D4C1ED26FBBE /* ProtectedCacheTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 40C109B9D12FF4EE9E5F8C86 /* ProtectedCacheTests.swift */; };
 		17ACF674225F52FA37827E68 /* AppState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 655D65C52D4A6AC29C2E7A55 /* AppState.swift */; };
 		1C2B8765423FA15CF8A75735 /* ReviewPublishTab.swift in Sources */ = {isa = PBXBuildFile; fileRef = 913B15DD13E0294DBF295161 /* ReviewPublishTab.swift */; };
@@ -85,6 +86,7 @@
 		1616D8C1502CE21981F2F5B1 /* GongwenMac.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = GongwenMac.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		25A64C21C13AE4E244DD62C9 /* MockEnvironment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MockEnvironment.swift; sourceTree = "<group>"; };
 		2A64026A91E35A8AE8E6A562 /* ReviewCardDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewCardDetailView.swift; sourceTree = "<group>"; };
+		8E9F10A1B2C3D4E5F6071829 /* AttachmentReaderSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttachmentReaderSheet.swift; sourceTree = "<group>"; };
 		314D8FD01332FE9433D6F396 /* ReviewArchiveTab.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewArchiveTab.swift; sourceTree = "<group>"; };
 		33FE6308842EA0F6AB87B636 /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
 		341603C5BCDF2B2CF3324C2B /* KnowledgeBaseView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KnowledgeBaseView.swift; sourceTree = "<group>"; };
@@ -247,6 +249,7 @@
 		951F5F3F66409FCFAA1CCA51 /* Review */ = {
 			isa = PBXGroup;
 			children = (
+				8E9F10A1B2C3D4E5F6071829 /* AttachmentReaderSheet.swift */,
 				AD05DC72E3BC077A94E14416 /* ReviewApprovalSheet.swift */,
 				314D8FD01332FE9433D6F396 /* ReviewArchiveTab.swift */,
 				2A64026A91E35A8AE8E6A562 /* ReviewCardDetailView.swift */,
@@ -535,6 +538,7 @@
 				3C377F55C6BC27D16234CF99 /* ReviewApprovalSheet.swift in Sources */,
 				0401AD5F72E1B906089CBB69 /* ReviewArchiveTab.swift in Sources */,
 				0A4205279B0E232ED146447F /* ReviewCardDetailView.swift in Sources */,
+				7D8E9F10A1B2C3D4E5F60718 /* AttachmentReaderSheet.swift in Sources */,
 				B229ACE261BBEF35B0F6DC71 /* ReviewModels.swift in Sources */,
 				1C2B8765423FA15CF8A75735 /* ReviewPublishTab.swift in Sources */,
 				944FC66146AD0B4FC16FAE1B /* ReviewWorkbenchView.swift in Sources */,
