@@ -151,6 +151,7 @@ h4 {
 
 /* 视图显隐 */
 body:not(.v-review) .view-review { display: none !important; }
+body:not(.v-query) .view-query { display: none !important; }
 body:not(.v-tasks) .view-tasks { display: none !important; }
 body:not(.v-kb) .view-kb { display: none !important; }
 body:not(.v-weekly) .view-weekly { display: none !important; }

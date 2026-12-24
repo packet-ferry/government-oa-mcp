@@ -652,6 +652,68 @@
   transition: box-shadow .35s ease;
 }
 
+/* OA 实时公文查询页 */
+.query-toolbar {
+  margin-bottom: 12px;
+}
+.query-form-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.query-form-row input[type="text"],
+.query-form-row input:not([type]) {
+  flex: 1 1 200px;
+}
+.query-pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-top: 1px solid var(--line-subtle);
+}
+.query-holder-banner {
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 500;
+}
+.query-opinions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.query-opinion-item {
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: var(--surface-2);
+  border: 1px solid var(--line-subtle);
+}
+.query-opinion-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+.query-opinion-user {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--fg);
+}
+.query-opinion-text {
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: var(--fg-2);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
 /* 追问气泡 */
 .chat-stream {
   display: flex;

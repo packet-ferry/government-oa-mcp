@@ -25,7 +25,7 @@ import { indexView, isIndexCursor, readSlice, searchUnits, selectUnits, totalCha
 import { ExtractionService } from "./extract/service.js";
 import { canPreviewPdfFormat, ensurePreviewPdf } from "./extract/preview.js";
 import type { ExtractionResult } from "./extract/types.js";
-import { OaService, validateRequestId } from "./oa/service.js";
+import { OaService, validateRequestId, type OaSearchQuery } from "./oa/service.js";
 import { LoginService } from "./oa/login.js";
 import { OaKeepAlive } from "./oa/keepalive.js";
 import { ReviewServer } from "./review/server.js";
@@ -246,6 +246,16 @@ export class App {
       read_at: new Date().toISOString(),
       connection_generation: this.session.generation,
     };
+  }
+
+  // ---------- OA 实时公文查询与只读详情 ----------
+  async searchOaDocuments(query: OaSearchQuery) {
+    return this.oa.searchDocuments(query);
+  }
+
+  async readOaDocumentReadOnly(requestId: string) {
+    validateRequestId(requestId);
+    return this.oa.readDocumentDirect(requestId, 4000);
   }
 
   // ---------- read_document ----------

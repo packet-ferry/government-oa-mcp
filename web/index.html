@@ -29,6 +29,10 @@
       <span>批阅</span>
       <span id="tab-review-badge" class="tab-badge hidden"></span>
     </button>
+    <button type="button" class="tab nav-pill" data-view="query">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+      <span>公文查询</span>
+    </button>
     <button type="button" class="tab nav-pill" data-view="tasks">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
       <span>督办</span>
@@ -125,6 +129,52 @@
     </section>
     <section id="review-detail" class="review-detail-pane" aria-label="公文批阅详情"></section>
   </main>
+
+  <section id="view-query" class="view-query">
+    <div class="panel query-toolbar">
+      <form id="query-form" class="query-form-row">
+        <div class="seg-group" role="group" aria-label="查询范围">
+          <button type="button" class="seg-tab active" data-q-scope="all">全部公文</button>
+          <button type="button" class="seg-tab" data-q-scope="doing">待办</button>
+          <button type="button" class="seg-tab" data-q-scope="done">已办</button>
+          <button type="button" class="seg-tab" data-q-scope="archived">已归档</button>
+        </div>
+        <input id="q-keyword" placeholder="搜索公文标题关键词…">
+        <input id="q-workcode" placeholder="编号/文号（可选）" style="max-width:160px;">
+        <select id="q-date-range" aria-label="时间范围">
+          <option value="all">全部时间</option>
+          <option value="today">今天</option>
+          <option value="week">本周</option>
+          <option value="month">本月</option>
+          <option value="quarter">本季</option>
+          <option value="year">本年</option>
+          <option value="custom">自定义日期</option>
+        </select>
+        <div id="q-custom-dates" class="row wrap hidden" style="margin:0;">
+          <input id="q-date-from" type="date" aria-label="开始日期">
+          <span class="small muted">至</span>
+          <input id="q-date-to" type="date" aria-label="结束日期">
+        </div>
+        <select id="q-level" aria-label="紧急程度">
+          <option value="">全部紧急度</option>
+          <option value="0">正常</option>
+          <option value="1">重要</option>
+          <option value="2">紧急</option>
+        </select>
+        <button type="submit">查询</button>
+        <button type="button" id="q-reset" class="ghost">重置</button>
+      </form>
+    </div>
+
+    <div class="review-split">
+      <section class="review-list-pane" aria-label="查询结果列表">
+        <div id="query-list-meta" class="review-list-meta tnum"></div>
+        <div id="query-list" class="review-list"></div>
+        <div id="query-pager" class="query-pager"></div>
+      </section>
+      <section id="query-detail" class="review-detail-pane" aria-label="公文只读详情"></section>
+    </div>
+  </section>
 
   <section id="view-tasks" class="view-tasks">
     <div id="tasks-kpi" class="kpi-grid">
@@ -492,6 +542,10 @@
     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
     <span>批阅</span>
   </button>
+  <button type="button" class="mob-tab" data-view="query">
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+    <span>查询</span>
+  </button>
   <button type="button" class="mob-tab" data-view="tasks">
     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
     <span id="mob-tasks-dot" class="mob-dot hidden"></span>
@@ -522,6 +576,7 @@
 
 <script src="/js/ui.js"></script>
 <script src="/js/review.js"></script>
+<script src="/js/query.js"></script>
 <script src="/memory.js"></script>
 <script src="/app.js"></script>
 <script src="/assistant.js"></script>

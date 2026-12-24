@@ -18,6 +18,7 @@ import { SubmitStageError, type Account, type DocumentSnapshot, type SubmissionD
 import {
   attachments as apiAttachments,
   formRequestId,
+  htmlToText,
   listRows,
   menuNames,
   opinions as apiOpinions,
@@ -50,6 +51,39 @@ import {
 
 /** 登录失效提示：网页工作台会自动弹出“登录 OA”；MCP 客户端可调用 request_login */
 export const LOGIN_MSG = "OA 登录已失效，请重新登录（批阅工作台点“登录 OA”；MCP 客户端调用 request_login）";
+
+export interface OaSearchQuery {
+  q?: string;
+  workcode?: string;
+  scope?: "all" | "doing" | "done" | "archived";
+  date_range?: "all" | "today" | "week" | "month" | "quarter" | "year" | "custom";
+  date_from?: string;
+  date_to?: string;
+  level?: "" | "0" | "1" | "2";
+  page?: number;
+}
+
+export interface OaSearchItem {
+  request_id: string;
+  title: string;
+  creator: string | null;
+  created_at: string | null;
+  received_at: string | null;
+  operated_at: string | null;
+  current_node: string | null;
+  status: string | null;
+  workflow_name: string | null;
+  level: string | null;
+  unoperators: string | null;
+}
+
+export interface OaSearchResult {
+  total: number | null;
+  page: number;
+  page_size: number;
+  has_more: boolean;
+  items: OaSearchItem[];
+}
 
 export interface AttachmentRef {
   attachment_id: string;
@@ -117,6 +151,8 @@ export class OaService implements SubmissionDriver {
   private viewLinks = new Map<string, string>();
   /** 复用的待办列表查询参数（来自最近一次列表页截获） */
   private listApiTemplate: { post: string; contentType: string; generation: number } | null = null;
+  /** 最近一次 OA 条件检索的 sessionkey 缓存，用于翻页加速 */
+  private searchKeyCache: { cacheKey: string; sessionkey: string; total: number | null; at: number } | null = null;
 
   constructor(
     private readonly config: Config,
@@ -302,12 +338,13 @@ export class OaService implements SubmissionDriver {
   }
 
   private async fetchDocumentApis(requestId: string): Promise<Captured> {
-    const body = new URLSearchParams({ requestid: requestId }).toString();
-    const [lfRes, logRes, menuRes] = await Promise.all([
-      this.contextApiPost("/api/workflow/reqform/loadForm", body, "application/x-www-form-urlencoded", this.config.oa.navigation_timeout_ms),
-      this.contextApiPost("/api/workflow/reqform/getRequestLogList", body, "application/x-www-form-urlencoded", 8_000).catch(() => null),
-      this.contextApiPost("/api/workflow/reqform/rightMenu", body, "application/x-www-form-urlencoded", 8_000).catch(() => null),
-    ]);
+    const baseBody = new URLSearchParams({ requestid: requestId }).toString();
+    const lfRes = await this.contextApiPost(
+      "/api/workflow/reqform/loadForm",
+      baseBody,
+      "application/x-www-form-urlencoded",
+      this.config.oa.navigation_timeout_ms,
+    );
     if (lfRes.status >= 400) {
       throw new OaError("PAGE_UNRESPONSIVE", `loadForm 接口异常：HTTP ${lfRes.status}`);
     }
@@ -317,6 +354,30 @@ export class OaService implements SubmissionDriver {
     } catch {
       throw new OaError("PAGE_UNRESPONSIVE", "loadForm 返回非 JSON");
     }
+
+    // 泛微 E9 getRequestLogList 需携带 loadForm.params 中的签名参数与 isFromWfForm=1 才能返回完整流转意见
+    const p = (lf.params ?? {}) as Record<string, unknown>;
+    const logParams = new URLSearchParams({ isFromWfForm: "1", requestid: requestId });
+    for (const k of [
+      "requestType",
+      "workflowid",
+      "nodeid",
+      "signatureAttributesStr",
+      "signatureSecretKey",
+      "authStr",
+      "authSignatureStr",
+      "f_weaver_belongto_userid",
+      "f_weaver_belongto_usertype",
+    ]) {
+      if (p[k] !== undefined && p[k] !== null && String(p[k]) !== "") {
+        logParams.set(k, String(p[k]));
+      }
+    }
+
+    const [logRes, menuRes] = await Promise.all([
+      this.contextApiPost("/api/workflow/reqform/getRequestLogList", logParams.toString(), "application/x-www-form-urlencoded", 10_000).catch(() => null),
+      this.contextApiPost("/api/workflow/reqform/rightMenu", baseBody, "application/x-www-form-urlencoded", 8_000).catch(() => null),
+    ]);
     const cap: Captured = { loadForm: lf };
     if (logRes && logRes.status < 400) {
       try {
@@ -333,6 +394,198 @@ export class OaService implements SubmissionDriver {
       }
     }
     return cap;
+  }
+
+  /** 纯 HTTP 只读查询单件公文详情（不打开浏览器标签页，不占用页面锁，适合历史公文查询）。 */
+  async readDocumentDirect(requestId: string, formTextChars = 4000): Promise<DocumentRead & { workflow_name: string | null }> {
+    validateRequestId(requestId);
+    const cap = await this.fetchDocumentApis(requestId);
+    const doc = this.buildReadFromApis(requestId, cap, formTextChars);
+    const params = (cap.loadForm?.params ?? {}) as Record<string, unknown>;
+    const wfName = typeof params["workflowname"] === "string" && params["workflowname"] ? params["workflowname"] : null;
+    return { ...doc, workflow_name: wfName };
+  }
+
+  /** 纯 HTTP 实时检索泛微 OA 流程公文（待办 / 已办 / 已归档 / 全部），并附带当前未操作者信息。 */
+  async searchDocuments(query: OaSearchQuery): Promise<OaSearchResult> {
+    const scope = query.scope ?? "all";
+    const page = Math.max(1, Math.min(200, Math.floor(query.page ?? 1)));
+    const q = (query.q ?? "").trim();
+    const workcode = (query.workcode ?? "").trim();
+    const level = (query.level ?? "").trim();
+    const dateFrom = (query.date_from ?? "").trim();
+    const dateTo = (query.date_to ?? "").trim();
+    const dateRange = dateFrom || dateTo ? "custom" : (query.date_range ?? "all");
+
+    const splitParams = new URLSearchParams({
+      method: "all",
+      offical: "",
+      officalType: "-1",
+      hideNoDataTab: "false",
+      date2during: "0",
+      actiontype: "splitpage",
+    });
+
+    if (scope === "doing") {
+      splitParams.set("viewScope", "doing");
+      splitParams.set("complete", "0");
+    } else if (scope === "done") {
+      splitParams.set("viewScope", "done");
+      splitParams.set("complete", "2");
+    } else if (scope === "archived") {
+      splitParams.set("viewScope", "done");
+      splitParams.set("complete", "2");
+      splitParams.set("archivestyle", "2");
+    } else {
+      splitParams.set("viewScope", "all");
+    }
+
+    if (q) splitParams.set("requestname", q);
+    if (workcode) splitParams.set("workcode", workcode);
+    if (level === "0" || level === "1" || level === "2") splitParams.set("requestlevel", level);
+
+    const dateSelectMap: Record<string, string> = {
+      all: "0",
+      today: "1",
+      week: "2",
+      month: "3",
+      quarter: "4",
+      year: "5",
+      custom: "6",
+    };
+    const ds = dateSelectMap[dateRange] ?? "0";
+    if (ds !== "0") {
+      splitParams.set("createdateselect", ds);
+      if (ds === "6") {
+        if (dateFrom) splitParams.set("createdatefrom", dateFrom);
+        if (dateTo) splitParams.set("createdateto", dateTo);
+      }
+    }
+
+    const cacheKey = splitParams.toString();
+    const now = Date.now();
+    let sessionkey: string | null = null;
+    let cachedTotal: number | null = null;
+    if (page > 1 && this.searchKeyCache && this.searchKeyCache.cacheKey === cacheKey && now - this.searchKeyCache.at < 180_000) {
+      sessionkey = this.searchKeyCache.sessionkey;
+      cachedTotal = this.searchKeyCache.total;
+    }
+
+    if (!sessionkey) {
+      const spRes = await this.contextApiPost(
+        "/api/workflow/reqlist/splitPageKey",
+        cacheKey,
+        "application/x-www-form-urlencoded",
+        15_000,
+      );
+      if (spRes.status >= 400) throw new OaError("PAGE_UNRESPONSIVE", `OA 查询初始化失败：HTTP ${spRes.status}`);
+      let spJson: { sessionkey?: string; dataKey?: string } | null = null;
+      try {
+        spJson = JSON.parse(spRes.text) as { sessionkey?: string; dataKey?: string };
+      } catch {
+        throw new OaError("PAGE_UNRESPONSIVE", "OA 查询接口返回非 JSON");
+      }
+      sessionkey = spJson?.sessionkey || spJson?.dataKey || null;
+      if (!sessionkey) {
+        return { total: 0, page, page_size: 10, has_more: false, items: [] };
+      }
+    }
+
+    const dataBody = new URLSearchParams({ dataKey: sessionkey, current: String(page), sortParams: "[]" }).toString();
+    const countBody = new URLSearchParams({ dataKey: sessionkey }).toString();
+
+    const [datasRes, countsRes] = await Promise.all([
+      this.contextApiPost("/api/ec/dev/table/datas", dataBody, "application/x-www-form-urlencoded", 15_000),
+      cachedTotal === null
+        ? this.contextApiPost("/api/ec/dev/table/counts", countBody, "application/x-www-form-urlencoded", 10_000).catch(() => null)
+        : Promise.resolve(null),
+    ]);
+
+    if (datasRes.status >= 400) throw new OaError("PAGE_UNRESPONSIVE", `OA 查询结果异常：HTTP ${datasRes.status}`);
+    let rawDatas: Record<string, unknown>[] = [];
+    try {
+      const parsed = JSON.parse(datasRes.text) as { datas?: unknown };
+      if (Array.isArray(parsed?.datas)) rawDatas = parsed.datas as Record<string, unknown>[];
+    } catch {
+      throw new OaError("PAGE_UNRESPONSIVE", "OA 查询结果解析失败");
+    }
+
+    let total = cachedTotal;
+    if (countsRes && countsRes.status < 400) {
+      try {
+        const n = Number((JSON.parse(countsRes.text) as { count?: number }).count ?? NaN);
+        if (Number.isFinite(n)) total = n;
+      } catch {
+        /* ignore */
+      }
+    }
+    this.searchKeyCache = { cacheKey, sessionkey, total, at: Date.now() };
+
+    // 异步补充“当前未操作者（压在谁手里）”
+    const unopMap = new Map<string, string>();
+    const validRows = rawDatas.filter((d) => /^\d{4,12}$/.test(String(d["requestid"] ?? "")));
+    if (validRows.length > 0) {
+      try {
+        const payload = validRows.map((r) => ({
+          requestid: String(r["requestid"]),
+          userid: String(r["userid"] ?? ""),
+          unoperators: String(r["requestid"]),
+        }));
+        const unopRes = await this.contextApiPost(
+          "/api/workflow/reqlist/getUnoperators",
+          new URLSearchParams({
+            datas: JSON.stringify(payload),
+            actiontype: "batch",
+            showAll: "false",
+            dataKey: sessionkey,
+          }).toString(),
+          "application/x-www-form-urlencoded",
+          6_000,
+        );
+        if (unopRes.status < 400) {
+          const parsed = JSON.parse(unopRes.text) as Record<string, unknown>;
+          for (const r of validRows) {
+            const rid = String(r["requestid"]);
+            const uid = String(r["userid"] ?? "");
+            const html = parsed[`${uid}${rid}loding`] ?? parsed[`${rid}loding`];
+            if (typeof html === "string") {
+              const cleaned = htmlToText(html).replace(/\s+/g, " ").trim();
+              if (cleaned) unopMap.set(rid, cleaned);
+            }
+          }
+        }
+      } catch {
+        /* 未操作者信息为增强项，失败不影响主列表 */
+      }
+    }
+
+    const items: OaSearchItem[] = validRows.map((d) => {
+      const rid = String(d["requestid"]);
+      const createdAt = [d["createdate"], d["createtime"]].filter((x) => typeof x === "string" && x).join(" ").trim() || null;
+      const receivedAt = [d["receivedate"], d["receivetime"]].filter((x) => typeof x === "string" && x).join(" ").trim() || null;
+      const operatedAt = htmlToText(d["operatedateNewspan"] ?? d["operatedateNew"]) || null;
+      const nodeRaw = htmlToText(d["currentnodeidspan"]);
+      const statusRaw = htmlToText(d["status"]);
+      // 部分待办行 currentnodeidspan 是数字 ID，此时以 status 为准
+      const currentNode = nodeRaw && !/^\d+$/.test(nodeRaw) ? nodeRaw : (statusRaw || nodeRaw || null);
+      return {
+        request_id: rid,
+        title: htmlToText(d["requestnamespan"] ?? d["requestname"]) || `公文 ${rid}`,
+        creator: htmlToText(d["createrspan"]) || null,
+        created_at: createdAt,
+        received_at: receivedAt,
+        operated_at: operatedAt,
+        current_node: currentNode,
+        status: statusRaw || null,
+        workflow_name: htmlToText(d["workflowidspan"]) || null,
+        level: htmlToText(d["requestlevelspan"]) || null,
+        unoperators: unopMap.get(rid) ?? (htmlToText(d["unoperatorsspan"]) || null),
+      };
+    });
+
+    const pageSize = Math.max(10, items.length);
+    const hasMore = total !== null ? page * pageSize < total : items.length >= 10;
+    return { total, page, page_size: pageSize, has_more: hasMore, items };
   }
 
   private buildReadFromApis(requestId: string, cap: Captured, formTextChars: number): DocumentRead {

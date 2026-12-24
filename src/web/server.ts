@@ -498,6 +498,96 @@ export class WebServer {
       res.end(ev.png);
       return;
     }
+    if (p === "/api/oa/search") {
+      const scopeRaw = q.get("scope") ?? "all";
+      const scope = scopeRaw === "doing" || scopeRaw === "done" || scopeRaw === "archived" ? scopeRaw : "all";
+      const dateRaw = q.get("date_range") ?? "all";
+      const dateRange =
+        dateRaw === "today" || dateRaw === "week" || dateRaw === "month" || dateRaw === "quarter" || dateRaw === "year" || dateRaw === "custom"
+          ? dateRaw
+          : "all";
+      const levelRaw = q.get("level") ?? "";
+      const level = levelRaw === "0" || levelRaw === "1" || levelRaw === "2" ? levelRaw : "";
+      const pageRaw = q.get("page");
+      const r = await this.app.searchOaDocuments({
+        q: q.get("q") ?? "",
+        workcode: q.get("workcode") ?? "",
+        scope,
+        date_range: dateRange,
+        date_from: q.get("date_from") ?? "",
+        date_to: q.get("date_to") ?? "",
+        level,
+        page: pageRaw && /^\d+$/.test(pageRaw) ? Number(pageRaw) : 1,
+      });
+      return this.json(res, 200, r);
+    }
+    m = /^\/api\/oa\/docs\/(\d{4,12})$/.exec(p);
+    if (m) {
+      const requestId = m[1]!;
+      const d = await this.app.readOaDocumentReadOnly(requestId);
+      const mergedFields: Record<string, string> = {};
+      for (const v of Object.values(d.fields)) mergedFields[v.label] = v.value;
+      for (const [k, v] of Object.entries(d.other_fields ?? {})) {
+        if (!(k in mergedFields) && v) mergedFields[k] = v;
+      }
+      return this.json(res, 200, {
+        request_id: requestId,
+        title: d.title,
+        workflow_name: d.workflow_name,
+        fields: mergedFields,
+        current_node: d.current_node,
+        actionable: d.actionable,
+        opinions: (d.opinions ?? []).slice(0, 50),
+        attachments: d.attachments.map((a) => ({ attachment_id: a.attachment_id, name: a.name, field: a.field, downloadable: a.downloadable })),
+      });
+    }
+    m = /^\/api\/oa\/docs\/(\d{4,12})\/attachment\/preview$/.exec(p);
+    if (m) {
+      const requestId = m[1]!;
+      const att = url.searchParams.get("id") ?? "";
+      if (!att.startsWith(`${requestId}:`)) throw new OaError("INVALID_ARGUMENT", "附件不属于该公文");
+      const pv = await this.app.previewAttachment({ request_id: requestId, attachment_id: att });
+      const pdf = await readFile(pv.pdfPath);
+      const pdfName = pv.name.replace(/\.[^.]+$/, "") + ".pdf";
+      res.writeHead(200, {
+        "Content-Type": "application/pdf",
+        "Content-Length": String(pdf.length),
+        "Content-Disposition": `inline; filename*=UTF-8''${encodeURIComponent(pdfName)}`,
+        "X-Preview-Source": pv.source,
+        "Cache-Control": "private, max-age=3600",
+        "X-Content-Type-Options": "nosniff",
+      });
+      res.end(pdf);
+      return;
+    }
+    m = /^\/api\/oa\/docs\/(\d{4,12})\/attachment\/reader$/.exec(p);
+    if (m) {
+      const requestId = m[1]!;
+      const att = url.searchParams.get("id") ?? "";
+      if (!att.startsWith(`${requestId}:`)) throw new OaError("INVALID_ARGUMENT", "附件不属于该公文");
+      const offsetRaw = url.searchParams.get("offset");
+      const limitRaw = url.searchParams.get("limit");
+      const fromPageRaw = url.searchParams.get("from_page");
+      const r = await this.app.readAttachmentReader({
+        request_id: requestId,
+        attachment_id: att,
+        ...(offsetRaw !== null && /^\d+$/.test(offsetRaw) ? { offset: Number(offsetRaw) } : {}),
+        ...(limitRaw !== null && /^\d+$/.test(limitRaw) ? { limit: Number(limitRaw) } : {}),
+        ...(fromPageRaw !== null && /^\d+$/.test(fromPageRaw) ? { from_page: Number(fromPageRaw) } : {}),
+      });
+      return this.json(res, 200, r);
+    }
+    m = /^\/api\/oa\/docs\/(\d{4,12})\/evidence$/.exec(p);
+    if (m) {
+      const requestId = m[1]!;
+      const att = url.searchParams.get("id") ?? "";
+      const unit = url.searchParams.get("unit") ?? "";
+      if (!att.startsWith(`${requestId}:`) || !/^[\w.!:-]{1,100}$/.test(unit)) throw new OaError("INVALID_ARGUMENT", "参数无效");
+      const ev = await this.app.pageEvidence({ request_id: requestId, attachment_id: att, unit_id: unit, max_edge: 1600 });
+      res.writeHead(200, { "Content-Type": "image/png", "Cache-Control": "no-store" });
+      res.end(ev.png);
+      return;
+    }
     return this.json(res, 404, { error: { code: "INVALID_ARGUMENT", message: "未找到" } });
   }
 

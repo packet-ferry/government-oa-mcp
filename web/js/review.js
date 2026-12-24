@@ -359,6 +359,16 @@
   }
 
   function openAttachmentReaderModal(c, att, initialPage = 1) {
+    openAttachmentModalByUrls({
+      att,
+      initialPage,
+      previewBaseUrl: `/api/cards/${c.card_id}/attachment/preview?${new URLSearchParams({ id: att.attachment_id })}`,
+      readerEndpoint: `/api/cards/${c.card_id}/attachment/reader`,
+      evidenceEndpoint: `/api/cards/${c.card_id}/evidence`,
+    });
+  }
+
+  function openAttachmentModalByUrls({ att, initialPage = 1, previewBaseUrl, readerEndpoint, evidenceEndpoint }) {
     let mode = "pdf";
     let currentPage = Math.max(1, Number(initialPage) || 1);
     let loadedUnits = [];
@@ -368,8 +378,6 @@
     let totalPages = null;
     let searchQuery = "";
     let textLoaded = false;
-
-    const previewBaseUrl = `/api/cards/${c.card_id}/attachment/preview?${new URLSearchParams({ id: att.attachment_id })}`;
 
     const body = document.createElement("div");
     body.className = "att-modal-shell";
@@ -407,7 +415,7 @@
     lbBtn.type = "button";
     lbBtn.className = "ghost small-btn";
     lbBtn.textContent = "单页原图";
-    lbBtn.addEventListener("click", () => openLightbox(c, att, currentPage, totalPages));
+    lbBtn.addEventListener("click", () => openLightboxByUrl(evidenceEndpoint, att, currentPage, totalPages));
     rightTools.append(openNewTab, lbBtn);
 
     toolbar.append(seg, searchInput, rightTools);
@@ -530,7 +538,7 @@
             toImg.type = "button";
             toImg.className = "ghost small-btn";
             toImg.textContent = "看原图";
-            toImg.addEventListener("click", () => openLightbox(c, att, u.page, totalPages));
+            toImg.addEventListener("click", () => openLightboxByUrl(evidenceEndpoint, att, u.page, totalPages));
             head.append(toPdf, toImg);
           }
           card.append(head);
@@ -593,7 +601,7 @@
         const q = new URLSearchParams({ id: att.attachment_id, limit: "10" });
         if (offset !== null && offset !== undefined) q.set("offset", String(offset));
         if (fromPage !== null && fromPage !== undefined) q.set("from_page", String(fromPage));
-        const r = await window.OA.api(`/api/cards/${c.card_id}/attachment/reader?${q}`);
+        const r = await window.OA.api(`${readerEndpoint}?${q}`);
         textLoaded = true;
         tocItems = r.toc || [];
         totalUnits = r.total_units || tocItems.length;
@@ -644,6 +652,10 @@
   }
 
   function openLightbox(c, att, initialPage = 1, maxPages = null) {
+    openLightboxByUrl(`/api/cards/${c.card_id}/evidence`, att, initialPage, maxPages);
+  }
+
+  function openLightboxByUrl(evidenceEndpoint, att, initialPage = 1, maxPages = null) {
     let page = Math.max(1, Number(initialPage) || 1);
     let zoomed = false;
 
@@ -684,7 +696,7 @@
       img.alt = `${att.name} ${unit}`;
       img.onload = () => { status.textContent = `${att.name} · ${unit}`; };
       img.onerror = () => { status.textContent = `无法获取 ${unit} 页图（可能超出页数或该格式无页图）`; };
-      img.src = `/api/cards/${c.card_id}/evidence?${new URLSearchParams({ id: att.attachment_id, unit })}`;
+      img.src = `${evidenceEndpoint}?${new URLSearchParams({ id: att.attachment_id, unit })}`;
     }
 
     prevBtn.addEventListener("click", () => { if (page > 1) { page -= 1; loadPage(); } });
@@ -1624,6 +1636,12 @@
       }
     });
   });
+
+  window.OAReader = {
+    openAttachmentModal: openAttachmentModalByUrls,
+    openLightbox: openLightboxByUrl,
+    attachmentExtBadge,
+  };
 
   window.OAReview = {
     setBatch,

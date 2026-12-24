@@ -544,6 +544,7 @@
     document.body.className = `v-${v}`;
     document.querySelectorAll(".tab, .mob-tab").forEach((b) => b.classList.toggle("active", b.dataset.view === v));
     if (v === "tasks") loadTasks();
+    if (v === "query" && window.OAQuery && window.OAQuery.onEnter) void window.OAQuery.onEnter();
     if (v === "kb") {
       if (kbTab === "cloud") loadCloudVolumes();
       else loadKb();
