@@ -37,9 +37,14 @@ struct ReviewWorkbenchView: View {
     @State private var batchSkipText = ""
     @State private var approvalSheet: ApprovalSheetContext?
     @State private var submitting = false
+    @State private var retryingFailed = false
 
     private var allCards: [CardRow] {
         model.currentBatch?.cards ?? []
+    }
+
+    private var retryableFailedCount: Int {
+        allCards.filter { $0.status == "failed" || $0.status == "skipped" }.count
     }
 
     private var filteredCards: [CardRow] {
@@ -195,6 +200,14 @@ struct ReviewWorkbenchView: View {
                     }
                     .buttonStyle(OAGhostButtonStyle(compact: true))
                 } else {
+                    if retryableFailedCount > 0 {
+                        Button(retryingFailed ? "重批中…" : "重批失败 (\(retryableFailedCount))") {
+                            Task { await retryFailedCards() }
+                        }
+                        .buttonStyle(OAGhostButtonStyle(compact: true))
+                        .disabled(retryingFailed)
+                        .accessibilityIdentifier("oa.review.retry_failed")
+                    }
                     Button("开始批阅") {
                         showStartBatchSheet = true
                     }
@@ -439,6 +452,19 @@ struct ReviewWorkbenchView: View {
             var cards = batch.cards
             cards[idx] = updated
             model.currentBatch = BatchDetail(batch: batch.batch, cards: cards)
+        }
+    }
+
+    private func retryFailedCards() async {
+        guard let batchId = model.currentBatch?.batch.batch_id, !retryingFailed else { return }
+        retryingFailed = true
+        defer { retryingFailed = false }
+        do {
+            let res = try await model.api.retry(batchId)
+            model.showToast("已开始重新批阅 \(res.count) 件失败/跳过公文", tone: .ok)
+            await model.refreshAll()
+        } catch {
+            model.showToast("重新批阅失败：\(error.localizedDescription)", tone: .bad)
         }
     }
 

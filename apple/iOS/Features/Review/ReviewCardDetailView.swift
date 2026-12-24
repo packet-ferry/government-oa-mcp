@@ -32,6 +32,7 @@ struct ReviewCardDetailView: View {
     @State private var opinionText: String
     @State private var savingOpinion = false
     @State private var rechecking = false
+    @State private var retryingFailed = false
 
     // Doc & Attachment state
     @State private var docResponse: CardDocumentResponse?
@@ -206,13 +207,28 @@ struct ReviewCardDetailView: View {
                 }
 
                 if let err = card.error, !err.isEmpty {
-                    Text(err)
-                        .font(OATypography.small)
-                        .foregroundStyle(tokens.bad)
-                        .padding(10)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(tokens.badSoft)
-                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(err)
+                            .font(OATypography.small)
+                            .foregroundStyle(tokens.bad)
+                        if card.status == "failed" || card.status == "skipped" {
+                            Button(retryingFailed ? "正在重新批阅…" : "重新批阅失败件") {
+                                Task { await retryFailedInBatch() }
+                            }
+                            .buttonStyle(OAGhostButtonStyle(compact: true))
+                            .disabled(retryingFailed || (model.running?.isEmpty == false))
+                        }
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(tokens.badSoft)
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                } else if card.status == "failed" || card.status == "skipped" {
+                    Button(retryingFailed ? "正在重新批阅…" : "重新批阅失败件") {
+                        Task { await retryFailedInBatch() }
+                    }
+                    .buttonStyle(OAGhostButtonStyle(compact: true))
+                    .disabled(retryingFailed || (model.running?.isEmpty == false))
                 }
 
                 if let evidences = card.card?.evidence, !evidences.isEmpty {
@@ -649,6 +665,19 @@ struct ReviewCardDetailView: View {
             await model.refreshAll()
         } catch {
             model.showToast(error.localizedDescription, tone: .bad)
+        }
+    }
+
+    private func retryFailedInBatch() async {
+        guard !retryingFailed else { return }
+        retryingFailed = true
+        defer { retryingFailed = false }
+        do {
+            let res = try await model.api.retry(card.batch_id)
+            model.showToast("已开始重新批阅本批 \(res.count) 件失败/跳过公文", tone: .ok)
+            await model.refreshAll()
+        } catch {
+            model.showToast("重新批阅失败：\(error.localizedDescription)", tone: .bad)
         }
     }
 
