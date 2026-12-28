@@ -31,6 +31,8 @@ import {
 import {
   APPROVE_BUTTON_NAMES,
   APPROVE_BUTTON_RE,
+  READ_ONLY_BUTTON_NAMES,
+  READ_ONLY_BUTTON_RE,
   EDITOR_IFRAME_FALLBACK,
   EDITOR_IFRAME_SELECTOR,
   EDITOR_SELECTOR,
@@ -668,7 +670,11 @@ export class OaService implements SubmissionDriver {
     if (cap.logList && (cap.logList.totalCount ?? 0) > (cap.logList.loglist?.length ?? 0)) warnings.push(`签字意见共 ${cap.logList.totalCount} 条，接口首屏返回 ${cap.logList.loglist?.length ?? 0} 条（最新在前）`);
 
     const menus = menuNames(cap.rightMenu) ?? [];
-    const approvable = menus.some((m) => APPROVE_BUTTON_NAMES.map((n) => n.replace(/\s+/g, "")).includes(m));
+    const normalizedApprove = APPROVE_BUTTON_NAMES.map((n) => n.replace(/\s+/g, ""));
+    const normalizedReadOnly = READ_ONLY_BUTTON_NAMES.map((n) => n.replace(/\s+/g, ""));
+    const approvable = menus.some((m) => normalizedApprove.includes(m));
+    const readOnlyActionable = !approvable && menus.some((m) => normalizedReadOnly.includes(m));
+    const actionable = approvable || readOnlyActionable;
     const acc =
       params["currentUserid"] !== undefined && params["currentUserid"] !== null && String(params["currentUserid"])
         ? { id: String(params["currentUserid"]), name: typeof params["lastname"] === "string" ? (params["lastname"] as string) : null, source: "loadForm.params" }
@@ -691,6 +697,7 @@ export class OaService implements SubmissionDriver {
       attachments: atts.map((a) => a.attachment_id).sort(),
       logs: ops ? ops.map((o) => o.log_id ?? `${o.user_id}|${o.at}`) : opinionsText,
       approvable,
+      readOnlyActionable,
     });
 
     return {
@@ -701,8 +708,12 @@ export class OaService implements SubmissionDriver {
       other_fields: other,
       missing_fields: missing,
       current_node: fields["current_node"]?.value ?? null,
-      actionable: approvable,
-      actionable_reason: approvable ? "接口只读读取：菜单含批准/提交操作（正式提交前将打开页面复核编辑器）" : "没有“批准/提交”操作（可能已办结、非本人待办或无权限）",
+      actionable,
+      actionable_reason: approvable
+        ? "接口只读读取：菜单含批准/提交操作（正式提交前将打开页面复核编辑器）"
+        : readOnlyActionable
+          ? "传阅件：菜单含“已阅”操作（无需输入签批意见，提交时将直接点击“已阅”）"
+          : "没有“批准/提交/已阅”操作（可能已办结、非本人待办或无权限）",
       operations: menus.slice(0, 20),
       opinions: ops,
       opinions_total: cap.logList?.totalCount ?? null,
@@ -821,16 +832,22 @@ export class OaService implements SubmissionDriver {
     if (!cap.logList) warnings.push("未截获签字意见接口数据，意见区来自页面文字");
     if (cap.logList && (cap.logList.totalCount ?? 0) > (cap.logList.loglist?.length ?? 0)) warnings.push(`签字意见共 ${cap.logList.totalCount} 条，接口首屏返回 ${cap.logList.loglist?.length ?? 0} 条（最新在前）`);
 
-    // 可办理：接口菜单含“批准”、页面上恰好一个“批准”按钮、且签字意见编辑器唯一（只计数，不点击）
+    // 可办理：支持普通“批准/提交”（需唯一签字编辑器）以及传阅件“已阅”（无需意见编辑器）
     const menus = menuNames(cap.rightMenu) ?? [...buttons];
-    const approvable = menus.some((m) => APPROVE_BUTTON_NAMES.map((n) => n.replace(/\s+/g, "")).includes(m));
+    const normalizedApprove = APPROVE_BUTTON_NAMES.map((n) => n.replace(/\s+/g, ""));
+    const normalizedReadOnly = READ_ONLY_BUTTON_NAMES.map((n) => n.replace(/\s+/g, ""));
+    const approvable = menus.some((m) => normalizedApprove.includes(m));
+    const readOnlyActionable = !approvable && menus.some((m) => normalizedReadOnly.includes(m));
     let editorReason = "未检查";
     let approveButtons = 0;
+    let readOnlyButtons = 0;
     if (approvable) {
       const ed = await this.waitEditor(page);
       hasEditor = !!ed.frame;
       editorReason = ed.reason;
       approveButtons = await page.getByRole("button", { name: APPROVE_BUTTON_RE }).count().catch(() => 0);
+    } else if (readOnlyActionable) {
+      readOnlyButtons = await page.getByRole("button", { name: READ_ONLY_BUTTON_RE }).count().catch(() => 0);
     }
 
     const account = await this.resolveAccount(page, params, warnings);
@@ -853,14 +870,18 @@ export class OaService implements SubmissionDriver {
       other_fields: other,
       missing_fields: missing,
       current_node: fields["current_node"]?.value ?? null,
-      actionable: approvable && hasEditor && approveButtons === 1,
-      actionable_reason: !approvable
-        ? "没有“批准/提交”操作（可能已办结、非本人待办或无权限）"
-        : !hasEditor
+      actionable: (approvable && hasEditor && approveButtons === 1) || (readOnlyActionable && readOnlyButtons === 1),
+      actionable_reason: approvable
+        ? !hasEditor
           ? editorReason
           : approveButtons !== 1
             ? `页面上“批准/提交”按钮数量为 ${approveButtons}，不唯一`
-            : `可办理：存在“批准/提交”操作、唯一的对应按钮和${editorReason}`,
+            : `可办理：存在“批准/提交”操作、唯一的对应按钮和${editorReason}`
+        : readOnlyActionable
+          ? readOnlyButtons !== 1
+            ? `传阅件：页面上“已阅”按钮数量为 ${readOnlyButtons}，不唯一`
+            : "传阅件：存在唯一的“已阅”按钮（无需输入签批意见）"
+          : "没有“批准/提交/已阅”操作（可能已办结、非本人待办或无权限）",
       operations: menus.slice(0, 20),
       opinions: ops,
       opinions_total: cap.logList?.totalCount ?? null,
@@ -1337,20 +1358,36 @@ export class OaService implements SubmissionDriver {
       } catch (e) {
         throw new SubmitStageError("before_click", e instanceof Error ? e.message : String(e));
       }
-      const ed = await this.waitEditor(page);
-      if (!ed.frame) throw new SubmitStageError("before_click", ed.reason);
-      const editor = ed.frame.locator(EDITOR_SELECTOR);
-      if ((await editor.count()) !== 1) throw new SubmitStageError("before_click", "意见编辑器数量不是 1");
-      this.session.markDirty(targetId, true);
+      let actionKind: "approve" | "read_only" = "approve";
       try {
-        await editor.fill(opinion, { timeout: 10_000 });
-        const back = await editor.innerText({ timeout: 5_000 });
-        if (editorEquivalent(back) !== editorEquivalent(normalizeOpinion(opinion))) {
-          await editor.fill("", { timeout: 5_000 }).catch(() => undefined);
-          throw new SubmitStageError("before_click", "编辑器回读与冻结意见不一致，已清空，未点击批准");
+        const approveCount = await page.getByRole("button", { name: APPROVE_BUTTON_RE }).count();
+        const readOnlyCount = approveCount === 0 ? await page.getByRole("button", { name: READ_ONLY_BUTTON_RE }).count() : 0;
+        if (approveCount === 1) {
+          actionKind = "approve";
+        } else if (approveCount === 0 && readOnlyCount === 1) {
+          actionKind = "read_only";
+        } else {
+          throw new SubmitStageError(
+            "before_click",
+            `未找到唯一的“批准/提交”或“已阅”按钮（approve=${approveCount}, read_only=${readOnlyCount}），未点击`,
+          );
         }
-        const count = await page.getByRole("button", { name: APPROVE_BUTTON_RE }).count();
-        if (count !== 1) throw new SubmitStageError("before_click", `“批准/提交”按钮数量为 ${count}，不唯一，未点击`);
+        if (actionKind === "approve") {
+          const ed = await this.waitEditor(page);
+          if (!ed.frame) throw new SubmitStageError("before_click", ed.reason);
+          const editor = ed.frame.locator(EDITOR_SELECTOR);
+          if ((await editor.count()) !== 1) throw new SubmitStageError("before_click", "意见编辑器数量不是 1");
+          this.session.markDirty(targetId, true);
+          await editor.fill(opinion, { timeout: 10_000 });
+          const back = await editor.innerText({ timeout: 5_000 });
+          if (editorEquivalent(back) !== editorEquivalent(normalizeOpinion(opinion))) {
+            await editor.fill("", { timeout: 5_000 }).catch(() => undefined);
+            throw new SubmitStageError("before_click", "编辑器回读与冻结意见不一致，已清空，未点击批准");
+          }
+        } else {
+          this.session.markDirty(targetId, true);
+          log.info("submitting circulated doc via read-only button (no opinion entered)", { request_id: requestId });
+        }
       } catch (e) {
         if (e instanceof SubmitStageError) throw e;
         throw new SubmitStageError("before_click", e instanceof Error ? e.message.split("\n")[0]! : String(e));
@@ -1378,7 +1415,7 @@ export class OaService implements SubmissionDriver {
       // 后台标签页的动画帧会被浏览器暂停，点击前的“稳定”检查可能一直等不到；先把本页切到前台
       await page.bringToFront().catch(() => undefined);
       onBeforeClick();
-      const btn = page.getByRole("button", { name: APPROVE_BUTTON_RE });
+      const btn = page.getByRole("button", { name: actionKind === "read_only" ? READ_ONLY_BUTTON_RE : APPROVE_BUTTON_RE });
       try {
         try {
           await btn.click({ timeout: 10_000, noWaitAfter: true });
@@ -1481,6 +1518,15 @@ export class OaService implements SubmissionDriver {
         });
         const evidence = { source: "getRequestLogList", matched_log_id: match?.log_id ?? null, matched_at: match?.at ?? null, still_actionable: read.actionable, operations: read.operations, checked_at };
         if (match && !read.actionable) return { result: "succeeded", evidence };
+        // 传阅件点击“已阅”后可能不产生带意见文字的签字日志，只记录本人已不可再办理
+        if (!read.actionable && !match) {
+          const readOnlyDone = read.opinions.some((o) => {
+            const sameUser = account ? o.user_id === account.id : false;
+            const t = oaTimeMs(o.at);
+            return sameUser && t !== null && t >= sinceMs - skew && (o.text.trim() === "" || /已阅|阅知/.test(o.operation ?? ""));
+          });
+          if (readOnlyDone) return { result: "succeeded", evidence: { ...evidence, read_only_done: true } };
+        }
         if (!match && read.actionable) return { result: "not_submitted", evidence };
         return { result: "unknown", evidence };
       }
