@@ -1,8 +1,8 @@
-// 共享现代 UI 基础组件：三套主题管理（默认晴空蓝）、Toast 栈、Modal / 确认弹窗、全局提醒中心。
+// 共享现代 UI 基础组件：五套主题管理（晴空蓝、温润纸墨、青黛竹韵、政务朱砂、静谧深色）、Toast 栈、Modal / 确认弹窗、全局提醒中心。
 // 所有动态文本均通过 textContent 写入，杜绝注入。
 (() => {
   "use strict";
-  const THEMES = ["frost", "sage", "dark"];
+  const THEMES = ["frost", "paper", "sage", "crimson", "dark"];
   const STORAGE_KEY = "oa_theme";
 
   function readTheme() {

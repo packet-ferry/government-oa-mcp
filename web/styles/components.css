@@ -151,34 +151,31 @@
   white-space: nowrap;
 }
 
-/* 主题快速切换器 */
-.theme-seg {
+/* 主题快速切换器（5色点） */
+.theme-dots {
   display: inline-flex;
   align-items: center;
-  padding: 2px;
-  border-radius: 9px;
-  background: var(--surface-2);
-  border: 1px solid var(--line);
-  gap: 2px;
-}
-.theme-opt {
+  gap: 6px;
   padding: 4px 8px;
-  border: 0;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 500;
-  cursor: pointer;
-  white-space: nowrap;
-  transition: background .15s ease, color .15s ease;
-}
-.theme-opt:hover { color: var(--fg); }
-.theme-opt.active {
+  border-radius: 999px;
   background: var(--surface);
-  color: var(--accent);
-  font-weight: 600;
-  box-shadow: var(--shadow-sm);
+  border: 1px solid var(--line);
+}
+.theme-dot {
+  width: 15px;
+  height: 15px;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--dot, var(--accent));
+  border: 2px solid var(--surface);
+  box-shadow: 0 0 0 1px rgba(128, 128, 128, 0.25);
+  cursor: pointer;
+  transition: transform .15s ease, box-shadow .15s ease;
+}
+.theme-dot:hover { transform: scale(1.15); }
+.theme-dot.active {
+  box-shadow: 0 0 0 2px var(--accent);
+  transform: scale(1.1);
 }
 
 /* 图标按钮与铃铛提醒 */
@@ -389,7 +386,7 @@
 /* 设置页外观卡片 */
 .theme-cards {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(168px, 1fr));
   gap: 10px;
   margin-top: 8px;
 }
@@ -420,12 +417,18 @@
   border-radius: 6px;
   border: 1px solid rgba(128, 128, 128, 0.25);
 }
-.sw-frost-bg { background: #f5f7fb; }
+.sw-frost-bg { background: #f8fafc; }
 .sw-frost-card { background: #ffffff; }
 .sw-frost-acc { background: #2563eb; }
+.sw-paper-bg { background: #f6f3ec; }
+.sw-paper-card { background: #fcfbf7; }
+.sw-paper-acc { background: #375a9e; }
 .sw-sage-bg { background: #f4f7f6; }
 .sw-sage-card { background: #ffffff; }
 .sw-sage-acc { background: #0f766e; }
+.sw-crimson-bg { background: #faf9f8; }
+.sw-crimson-card { background: #ffffff; }
+.sw-crimson-acc { background: #b91c1c; }
 .sw-dark-bg { background: #0b0e14; }
 .sw-dark-card { background: #131722; }
 .sw-dark-acc { background: #3b82f6; }
@@ -439,7 +442,7 @@
 
 @media (max-width: 960px) {
   .status-model, .status-sep { display: none; }
-  .theme-seg { display: none; }
+  .theme-dots { display: none; }
 }
 @media (max-width: 820px) {
   .top-bar { padding: 0 12px; }

@@ -62,10 +62,12 @@
       <span id="model" class="status-model"></span>
     </button>
 
-    <div class="theme-seg" role="group" aria-label="配色主题">
-      <button type="button" class="theme-opt active" data-theme-pick="frost">晴空蓝</button>
-      <button type="button" class="theme-opt" data-theme-pick="sage">青黛</button>
-      <button type="button" class="theme-opt" data-theme-pick="dark">深色</button>
+    <div class="theme-dots" role="group" aria-label="配色主题">
+      <button type="button" class="theme-dot active" data-theme-pick="frost" title="晴空蓝" aria-label="晴空蓝" style="--dot:#2563eb"></button>
+      <button type="button" class="theme-dot" data-theme-pick="paper" title="温润纸墨" aria-label="温润纸墨" style="--dot:#375a9e;--dot-bg:#f6f3ec"></button>
+      <button type="button" class="theme-dot" data-theme-pick="sage" title="青黛竹韵" aria-label="青黛竹韵" style="--dot:#0f766e"></button>
+      <button type="button" class="theme-dot" data-theme-pick="crimson" title="政务朱砂" aria-label="政务朱砂" style="--dot:#b91c1c"></button>
+      <button type="button" class="theme-dot" data-theme-pick="dark" title="静谧深色" aria-label="静谧深色" style="--dot:#131722"></button>
     </div>
 
     <button id="btn-notif" class="icon-btn" type="button" aria-label="提醒中心" title="提醒中心">
@@ -267,22 +269,32 @@
             <h3>界面外观</h3>
             <span class="settings-pill instant">即时生效 · 存于本浏览器</span>
           </div>
-          <p class="small muted">选择界面配色主题（默认：晴空蓝）。可随时在顶栏或此处一键切换。</p>
+          <p class="small muted">选择界面配色主题（默认：晴空蓝）。可随时在侧栏或此处一键切换。</p>
           <div class="theme-cards">
             <button type="button" class="theme-card active" data-theme-pick="frost">
               <div class="theme-swatches"><span class="swatch sw-frost-bg"></span><span class="swatch sw-frost-card"></span><span class="swatch sw-frost-acc"></span></div>
               <span class="theme-card-name">晴空蓝（默认）</span>
-              <span class="theme-card-desc">清爽瓷白底色 + 现代靛蓝强调</span>
+              <span class="theme-card-desc">极简纯白工作区 + 深蓝主色</span>
+            </button>
+            <button type="button" class="theme-card" data-theme-pick="paper">
+              <div class="theme-swatches"><span class="swatch sw-paper-bg"></span><span class="swatch sw-paper-card"></span><span class="swatch sw-paper-acc"></span></div>
+              <span class="theme-card-name">温润纸墨</span>
+              <span class="theme-card-desc">护眼暖米白纸张 + 沉稳靛蓝</span>
             </button>
             <button type="button" class="theme-card" data-theme-pick="sage">
               <div class="theme-swatches"><span class="swatch sw-sage-bg"></span><span class="swatch sw-sage-card"></span><span class="swatch sw-sage-acc"></span></div>
-              <span class="theme-card-name">温润青黛</span>
+              <span class="theme-card-name">青黛竹韵</span>
               <span class="theme-card-desc">自然雾白 + 护眼墨绿青黛</span>
+            </button>
+            <button type="button" class="theme-card" data-theme-pick="crimson">
+              <div class="theme-swatches"><span class="swatch sw-crimson-bg"></span><span class="swatch sw-crimson-card"></span><span class="swatch sw-crimson-acc"></span></div>
+              <span class="theme-card-name">政务朱砂</span>
+              <span class="theme-card-desc">极简白底 + 沉稳政务红点缀</span>
             </button>
             <button type="button" class="theme-card" data-theme-pick="dark">
               <div class="theme-swatches"><span class="swatch sw-dark-bg"></span><span class="swatch sw-dark-card"></span><span class="swatch sw-dark-acc"></span></div>
               <span class="theme-card-name">静谧深色</span>
-              <span class="theme-card-desc">深灰炭黑 + 柔和玻璃层次</span>
+              <span class="theme-card-desc">Linear 暗夜蓝黑 + 柔和对比</span>
             </button>
           </div>
         </section>
