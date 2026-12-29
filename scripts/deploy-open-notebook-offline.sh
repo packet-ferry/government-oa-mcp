@@ -1,10 +1,6 @@
 #!/usr/bin/env bash
-# 将 Open Notebook (lfnovo/open_notebook:v1-latest) 与 SurrealDB (surrealdb/surrealdb:v2)
-# 的 ARM64 镜像从 macOS 离线导入到 oa-linux，并完成初始化启动。
-#
-# 前置条件：
-#   1. 在 Parallels 中已将 oa-linux 内存扩容至 >= 4 GB
-#   2. macOS 本机已启动 Docker Desktop（或 OrbStack/Colima）
+# 使用 crane（无需 Mac Docker Desktop、无需 oa-linux sudo）将 Open Notebook 与 SurrealDB
+# 的 ARM64 镜像从 Docker Hub 离线导入到 oa-linux 并启动。
 #
 # 用法：
 #   bash scripts/deploy-open-notebook-offline.sh [oa@10.37.129.4]
@@ -16,15 +12,29 @@ SSH_OPTS=(-i "$SSH_KEY" -o BatchMode=yes -o ConnectTimeout=10)
 SURREAL_IMG="surrealdb/surrealdb:v2"
 NOTEBOOK_IMG="lfnovo/open_notebook:v1-latest"
 
+if ! command -v crane >/dev/null 2>&1; then
+  echo "请先安装 crane：brew install crane" >&2
+  exit 1
+fi
+
+TMP_DIR="$(mktemp -d)"
+trap 'rm -rf "$TMP_DIR"' EXIT
+mkdir -p "$TMP_DIR/docker-cfg"
+echo '{}' > "$TMP_DIR/docker-cfg/config.json"
+export DOCKER_CONFIG="$TMP_DIR/docker-cfg"
+
 echo "[1/4] 检查 oa-linux 内存与磁盘..."
 ssh "${SSH_OPTS[@]}" "$REMOTE" "free -h && df -h /"
 
-echo "[2/4] 在本机拉取 ARM64 镜像：$SURREAL_IMG & $NOTEBOOK_IMG"
-docker pull --platform linux/arm64 "$SURREAL_IMG"
-docker pull --platform linux/arm64 "$NOTEBOOK_IMG"
+echo "[2/4] 使用 crane 拉取并导入 ARM64 镜像：$SURREAL_IMG"
+crane pull --platform linux/arm64 "$SURREAL_IMG" "$TMP_DIR/surreal.tar"
+gzip -1 -c "$TMP_DIR/surreal.tar" | ssh "${SSH_OPTS[@]}" "$REMOTE" "gunzip | docker load"
+rm -f "$TMP_DIR/surreal.tar"
 
-echo "[3/4] 离线流式导入镜像到 $REMOTE ..."
-docker save "$SURREAL_IMG" "$NOTEBOOK_IMG" | gzip -1 | ssh "${SSH_OPTS[@]}" "$REMOTE" "gunzip | docker load"
+echo "[3/4] 使用 crane 拉取并导入 ARM64 镜像：$NOTEBOOK_IMG"
+crane pull --platform linux/arm64 "$NOTEBOOK_IMG" "$TMP_DIR/open-notebook.tar"
+gzip -1 -c "$TMP_DIR/open-notebook.tar" | ssh "${SSH_OPTS[@]}" "$REMOTE" "gunzip | docker load"
+rm -f "$TMP_DIR/open-notebook.tar"
 
 echo "[4/4] 在 $REMOTE 初始化持久化目录、.env 密钥并启动服务..."
 ssh "${SSH_OPTS[@]}" "$REMOTE" 'bash -s' <<'EOF'
@@ -38,8 +48,9 @@ if ! grep -q '^OPEN_NOTEBOOK_PASSWORD=' .env 2>/dev/null; then
   echo "OPEN_NOTEBOOK_PASSWORD=$(openssl rand -hex 16)" >> .env
 fi
 docker compose up -d surrealdb open-notebook
-sleep 5
+sleep 8
 docker ps --format 'table {{.Names}}\t{{.Image}}\t{{.Status}}'
-curl -sf http://127.0.0.1:5055/health || curl -sf http://127.0.0.1:5055/docs >/dev/null
+free -h
+curl -sf http://127.0.0.1:5055/health >/dev/null
 echo "[done] Open Notebook API (127.0.0.1:5055) 与 UI (127.0.0.1:8502) 已就绪。"
 EOF

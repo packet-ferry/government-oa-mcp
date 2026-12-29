@@ -63,7 +63,7 @@ describe("OpenNotebookClient", () => {
       "fetch",
       vi.fn(async (url: string) => {
         if (String(url).includes("/api/chat/context")) return Response.json({ context: { sources: ["source:s1"] } });
-        if (String(url).includes("/api/chat/execute/stream")) {
+        if (String(url).includes("/api/chat/execute")) {
           return new Response(stream, { status: 200, headers: { "content-type": "text/event-stream; charset=utf-8" } });
         }
         return Response.json({});

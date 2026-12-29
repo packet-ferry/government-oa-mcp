@@ -242,7 +242,9 @@ describe("NotebookService 业务编排", () => {
     );
     expect(marked).toBe(true);
 
-    const updatedDetail = await service.getSource(sourcesBefore[0]!.id);
+    const sourcesAfter = await service.listSources(defs.policy);
+    expect(sourcesAfter).toHaveLength(1);
+    const updatedDetail = await service.getSource(sourcesAfter[0]!.id);
     expect(updatedDetail.notebook_ids).toEqual([defs.policy]); // 原地保留不挪本
     expect(updatedDetail.title).toContain("【已被《2026年新版办法（灵住建发〔2026〕8号）》替代】");
     expect(updatedDetail.full_text).toContain("政策效力变更（已被替代）");

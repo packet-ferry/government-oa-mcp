@@ -333,13 +333,10 @@ export class OpenNotebookClient implements NotebookProvider {
     return mapSource(r, input.notebook_id);
   }
 
-  async updateSource(sourceId: string, patch: { title?: string; content?: string }): Promise<NotebookSource> {
+  async updateSource(sourceId: string, patch: { title?: string; content?: string; topics?: string[] }): Promise<NotebookSource> {
     const payload: Rec = {};
     if (patch.title !== undefined) payload["title"] = patch.title;
-    if (patch.content !== undefined) {
-      payload["full_text"] = patch.content;
-      payload["content"] = patch.content;
-    }
+    if (patch.topics !== undefined) payload["topics"] = patch.topics;
     const r = await this.json<Rec>(`/api/sources/${encodeURIComponent(sourceId)}`, {
       method: "PUT",
       body: JSON.stringify(payload),
@@ -526,26 +523,33 @@ export class OpenNotebookClient implements NotebookProvider {
       ...(contextPayload !== undefined ? { context: contextPayload } : {}),
     });
 
-    // 优先尝试流式接口，不支持 404/405 时自动回退同步 /api/chat/execute
-    let res = await this.request("/api/chat/execute/stream", {
+    const res = await this.request("/api/chat/execute", {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "text/event-stream, application/json" },
       body,
       signal,
     });
-    if (res.status === 404 || res.status === 405) {
-      res = await this.request("/api/chat/execute", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "text/event-stream, application/json" },
-        body,
-        signal,
-      });
-    }
     if (!res.ok) {
       const txt = (await res.text().catch(() => "")).slice(0, 300);
       throw new OaError("INTERNAL", `Open Notebook 对话失败（${res.status}）：${txt || res.statusText}`);
     }
     return this.readStreamOrJson(res, onDelta);
+  }
+
+  private async resolveDefaultChatModel(): Promise<string> {
+    try {
+      const defs = await this.json<Rec>("/api/models/defaults", { timeoutMs: 10_000 });
+      const id = str(defs["default_chat_model"] ?? defs["large_context_model"] ?? defs["default_transformation_model"]);
+      if (id) return id;
+    } catch {
+      /* fallback to model list */
+    }
+    const models = await this.json<unknown>("/api/models", { timeoutMs: 10_000 });
+    const list = Array.isArray(models) ? (models as Rec[]) : [];
+    const lang = list.find((m) => str(m["type"]).toLowerCase() === "language") ?? list[0];
+    const id = lang ? str(lang["id"]) : "";
+    if (!id) throw new OaError("CONFIG_INVALID", "Open Notebook 尚未配置默认对话模型，请先在后台设置模型与凭据");
+    return id;
   }
 
   async search(query: string, opts: { limit?: number; notebook_id?: string } = {}): Promise<NotebookSearchHit[]> {
@@ -581,10 +585,16 @@ export class OpenNotebookClient implements NotebookProvider {
     onDelta?: (chunk: string) => void,
     signal?: AbortSignal,
   ): Promise<{ answer: string; citations: KBCitation[] }> {
+    const modelId = await this.resolveDefaultChatModel();
     const res = await this.request("/api/search/ask", {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "text/event-stream, application/json" },
-      body: JSON.stringify({ question }),
+      body: JSON.stringify({
+        question,
+        strategy_model: modelId,
+        answer_model: modelId,
+        final_answer_model: modelId,
+      }),
       signal,
     });
     if (!res.ok) {
@@ -645,15 +655,30 @@ export class OpenNotebookClient implements NotebookProvider {
     episode_profile?: string;
     speaker_profile?: string;
   }): Promise<KBPodcastEpisode> {
+    let episodeProfile = input.episode_profile;
+    let speakerProfile = input.speaker_profile;
+    if (!episodeProfile) {
+      const eps = await this.json<unknown>("/api/episode-profiles", { timeoutMs: 10_000 }).catch(() => []);
+      const first = Array.isArray(eps) ? (eps[0] as Rec | undefined) : undefined;
+      episodeProfile = first ? str(first["name"] ?? first["id"]) : undefined;
+      if (!speakerProfile && first?.["speaker_config"]) speakerProfile = str(first["speaker_config"]);
+    }
+    if (!speakerProfile) {
+      const sps = await this.json<unknown>("/api/speaker-profiles", { timeoutMs: 10_000 }).catch(() => []);
+      const first = Array.isArray(sps) ? (sps[0] as Rec | undefined) : undefined;
+      speakerProfile = first ? str(first["name"] ?? first["id"]) : undefined;
+    }
+    if (!episodeProfile || !speakerProfile) {
+      throw new OaError("CONFIG_INVALID", "Open Notebook 尚未配置播客 Episode/Speaker Profile，请先在后台 Podcasts 设置默认主播配置");
+    }
     const r = await this.json<Rec>("/api/podcasts/generate", {
       method: "POST",
       body: JSON.stringify({
         episode_name: input.episode_name,
+        episode_profile: episodeProfile,
+        speaker_profile: speakerProfile,
         ...(input.notebook_id ? { notebook_id: input.notebook_id } : {}),
-        ...(input.source_ids?.length ? { source_ids: input.source_ids } : {}),
         ...(input.instructions ? { briefing_suffix: input.instructions } : {}),
-        ...(input.episode_profile ? { episode_profile: input.episode_profile } : {}),
-        ...(input.speaker_profile ? { speaker_profile: input.speaker_profile } : {}),
       }),
     });
     return mapPodcast({ ...r, name: r["name"] ?? input.episode_name, notebook_id: input.notebook_id });
