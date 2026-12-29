@@ -28,6 +28,54 @@ services:
       # 若使用云端或内网大模型，请通过环境变量或 .env 传入对应 API Key
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPEN_NOTEBOOK_PASSWORD: ${OPEN_NOTEBOOK_PASSWORD:-}
     volumes:
       - ./docker/data:/data
       - ./docker/config:/config
+
+  surrealdb:
+    image: surrealdb/surrealdb:v2
+    container_name: oa-surrealdb
+    restart: unless-stopped
+    network_mode: host
+    user: root
+    command:
+      - start
+      - --bind
+      - 127.0.0.1:8000
+      - --log
+      - warn
+      - --user
+      - root
+      - --pass
+      - ${SURREAL_PASSWORD:-root}
+      - rocksdb:/mydata/open_notebook.db
+    volumes:
+      - ./docker/data/surrealdb:/mydata
+
+  open-notebook:
+    image: lfnovo/open_notebook:v1-latest
+    container_name: oa-open-notebook
+    restart: unless-stopped
+    network_mode: host
+    depends_on:
+      - surrealdb
+    environment:
+      TZ: Asia/Shanghai
+      HTTPS_PROXY: http://127.0.0.1:7897
+      HTTP_PROXY: http://127.0.0.1:7897
+      NO_PROXY: 127.0.0.1,localhost,172.28.0.0/16,192.168.0.0/16,10.0.0.0/8
+      OPEN_NOTEBOOK_ENCRYPTION_KEY: ${OPEN_NOTEBOOK_ENCRYPTION_KEY:-}
+      OPEN_NOTEBOOK_PASSWORD: ${OPEN_NOTEBOOK_PASSWORD:-}
+      SURREAL_URL: ws://127.0.0.1:8000/rpc
+      SURREAL_USER: root
+      SURREAL_PASSWORD: ${SURREAL_PASSWORD:-root}
+      SURREAL_NAMESPACE: open_notebook
+      SURREAL_DATABASE: open_notebook
+      GOOGLE_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+    volumes:
+      - ./docker/data/open-notebook:/app/data

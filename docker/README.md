@@ -62,3 +62,15 @@ docker compose up -d
 
 ### 3. Google Docs 授权过期刷新
 Google OAuth 测试模式下的 `refresh_token` 可能在数天后失效（日志出现 `CLOUD_AUTH_REQUIRED`）。在 macOS 上执行 `scripts/google-authorize.mjs` 完成浏览器授权后，将生成的 `google-oauth.json` 同步到容器的 `/data/cloud/oauth.json`（`65534:65534`，`0600`）与 `/data/oa/secrets/google-oauth.json`（`0600`）即可恢复同步。
+
+### 4. 部署 Open Notebook 全能知识库底座（离线导入）
+1. 在 Parallels 中将 `OA-Linux` 内存扩容至 **≥ 4 GB**（建议 4 GB RAM）。
+2. 在 macOS 启动 Docker Desktop 后执行离线导入脚本：
+   ```bash
+   bash scripts/deploy-open-notebook-offline.sh oa@10.37.129.4
+   ```
+3. 在 `~/oa/docker/config/config.json` 中启用 `notebook.enabled: true`（`base_url: "http://127.0.0.1:5055"`、`ui_url: "http://127.0.0.1:8502"`），重启 `government-oa` 容器。
+4. 可在容器内运行存量迁移，或在工作台「知识库 → 存量迁移」一键同步已有 `kb_docs`：
+   ```bash
+   docker exec government-oa node --disable-warning=ExperimentalWarning scripts/migrate-kb-to-notebook.mjs
+   ```
