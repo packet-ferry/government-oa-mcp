@@ -67,6 +67,17 @@ export class AntigravityReviewer extends ClaudeCodeReviewer {
   }
 
   override async runScoped(scopeEnv: Record<string, string>, allowed: string[], prompt: string, system: string, schema: object, signal?: AbortSignal): Promise<CliResult> {
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      const res = await this.runScopedOnce(scopeEnv, allowed, prompt, system, schema, signal);
+      const transient = res.is_error && /failed to start conversation|empty conversation id/i.test(res.result ?? "");
+      if (!transient || attempt === 3 || signal?.aborted) return res;
+      log.warn("antigravity transient start failure, retrying", { attempt, error: res.result });
+      await new Promise((r) => setTimeout(r, attempt * 3_000));
+    }
+    throw new OaError("INTERNAL", "Antigravity 重试失败");
+  }
+
+  private async runScopedOnce(scopeEnv: Record<string, string>, allowed: string[], prompt: string, system: string, schema: object, signal?: AbortSignal): Promise<CliResult> {
     if(this.app.config.security.enabled) throw new OaError("POLICY_DENIED", "内部上下文禁止启动 Antigravity 云端批阅");
     const ag = this.app.config.llm.antigravity;
     const id = randomUUID();

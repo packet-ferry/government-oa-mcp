@@ -79,4 +79,27 @@ describe("LLM 适配层", () => {
   it("缺少 API Key 环境变量时报 CONFIG_INVALID", () => {
     expect(() => createLlm({ provider: "anthropic", model: "x", api_key_env: "NO_SUCH_KEY_ENV_XYZ", max_tokens: 10, timeout_ms: 1000 })).toThrowError(/未设置大模型 API Key/);
   });
+
+  it("toolChoice 映射到 Anthropic 与 OpenAI 兼容格式；无 toolCalls 的空 assistant 不发 null", async () => {
+    const a = createLlm({ provider: "anthropic", model: "claude-test", base_url: base, api_key_env: "TEST_LLM_KEY", max_tokens: 100, timeout_ms: 5000 });
+    await a.chat({ system: "sys", messages: history, tools, toolChoice: { name: "read_document" } });
+    expect(seen.at(-1)!.body["tool_choice"]).toEqual({ type: "tool", name: "read_document" });
+
+    const o = createLlm({ provider: "openai-compatible", model: "deepseek-test", base_url: base, api_key_env: "TEST_LLM_KEY", max_tokens: 100, timeout_ms: 5000, reasoning_effort: "medium" });
+    await o.chat({
+      system: "sys",
+      messages: [
+        { role: "user", content: "批阅 1" },
+        { role: "assistant", content: "" },
+        { role: "user", content: "继续" },
+      ],
+      tools,
+      toolChoice: { name: "read_document" },
+    });
+    const req = seen.at(-1)!;
+    expect(req.body["tool_choice"]).toEqual({ type: "function", function: { name: "read_document" } });
+    expect(req.body["reasoning_effort"]).toBe("medium");
+    const msgs = req.body["messages"] as { role: string; content: unknown }[];
+    expect(msgs[2]).toEqual({ role: "assistant", content: "" });
+  });
 });

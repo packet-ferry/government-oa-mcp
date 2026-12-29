@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { App } from "../app.js";
 import { OaError, toErrorPayload } from "../core/errors.js";
 import { log } from "../core/log.js";
-import type { ChatMessage, LlmClient, ToolDef } from "./llm.js";
+import type { ChatMessage, LlmClient, ToolChoice, ToolDef } from "./llm.js";
 
 import { ArchiveSchema, ARCHIVE_JSON, EMPTY_ARCHIVE, type Archive } from "../memory/archive-types.js";
 export { ArchiveSchema, ARCHIVE_JSON, EMPTY_ARCHIVE, type Archive };
@@ -232,6 +232,20 @@ function tryParseCardFromText(text: string): Card | null {
   return null;
 }
 
+function formatNoToolCallError(stop: string, text: string, outputTokens: number): string {
+  const s = stop.trim();
+  if (s === "length") {
+    return `模型输出被截断（finish_reason=length，输出 ${outputTokens} tokens），未完成 finish_card 调用；可调大 max_tokens 后重试`;
+  }
+  if (/content_filter|safety|recitation/i.test(s)) {
+    return `模型触发过滤或中止（finish_reason=${s}），未调用 finish_card`;
+  }
+  if (!text.trim()) {
+    return `模型返回空响应且未调用 finish_card（finish_reason=${s || "unknown"}，输出 ${outputTokens} tokens）`;
+  }
+  return `模型未调用 finish_card 完成本件（finish_reason=${s || "unknown"}）`;
+}
+
 /** 逐件批阅：返回卡片或失败原因。 */
 export async function reviewDocument(app: App, llm: LlmClient, requestId: string, title: string, opts: ReviewOptions, signal?: AbortSignal): Promise<ReviewResult> {
   const system = systemPrompt(app);
@@ -244,13 +258,13 @@ export async function reviewDocument(app: App, llm: LlmClient, requestId: string
   for (let step = 1; step <= opts.maxSteps; step++) {
     if (signal?.aborted) return { card: null, error: "已取消", steps: step - 1, usage, transcript: messages };
     let res;
+    const forcing = emptyRetries > 0;
+    const tools = forcing ? TOOLS.filter((t) => t.name === "finish_card") : TOOLS;
+    // Google Gemini OpenAI 兼容层在 tool_choice 指定具名 function 时偶发空回：
+    // 第 1 次重试用 "required"（工具池仅剩 finish_card），第 2 次起退回 "auto" 并允许纯 JSON 文本兜底。
+    const toolChoice: ToolChoice | undefined =
+      emptyRetries === 1 ? "required" : emptyRetries >= 2 ? "auto" : undefined;
     try {
-      const forcing = emptyRetries > 0;
-      const tools = forcing ? TOOLS.filter((t) => t.name === "finish_card") : TOOLS;
-      // Google Gemini OpenAI 兼容层在 tool_choice 指定具名 function 时偶发空回：
-      // 第 1 次重试用 "required"（工具池仅剩 finish_card），第 2 次起退回 "auto" 并允许纯 JSON 文本兜底。
-      const toolChoice =
-        emptyRetries === 1 ? ("required" as const) : emptyRetries >= 2 ? ("auto" as const) : undefined;
       res = await llm.chat({
         system,
         messages,
@@ -259,7 +273,20 @@ export async function reviewDocument(app: App, llm: LlmClient, requestId: string
         ...(toolChoice ? { toolChoice } : {}),
       });
     } catch (e) {
-      return { card: null, error: `大模型调用失败：${e instanceof Error ? e.message.slice(0, 200) : String(e)}`, steps: step, usage, transcript: messages };
+      if (toolChoice && /tool_choice/i.test(e instanceof Error ? e.message : String(e))) {
+        try {
+          res = await llm.chat({
+            system,
+            messages,
+            tools,
+            ...(lastStop === "length" ? { maxTokens: 32768 } : {}),
+          });
+        } catch (e2) {
+          return { card: null, error: `大模型调用失败：${e2 instanceof Error ? e2.message.slice(0, 200) : String(e2)}`, steps: step, usage, transcript: messages };
+        }
+      } else {
+        return { card: null, error: `大模型调用失败：${e instanceof Error ? e.message.slice(0, 200) : String(e)}`, steps: step, usage, transcript: messages };
+      }
     }
     lastStop = res.stop;
     usage.input += res.usage.input;
@@ -281,11 +308,12 @@ export async function reviewDocument(app: App, llm: LlmClient, requestId: string
         stop: res.stop,
         text_len: res.text.length,
         text_head: res.text.slice(0, 120),
+        out_usage: res.usage.output,
       });
       if (emptyRetries > maxEmptyRetries) {
         return {
           card: null,
-          error: `模型未调用 finish_card 完成本件（finish_reason=${lastStop || "unknown"}，文本 ${res.text.length} 字）`,
+          error: formatNoToolCallError(lastStop, res.text, res.usage.output),
           steps: step,
           usage,
           transcript: messages,

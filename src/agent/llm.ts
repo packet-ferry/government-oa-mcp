@@ -4,6 +4,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import OpenAI from "openai";
 import { readFileSync } from "node:fs";
 import { OaError } from "../core/errors.js";
+import { log } from "../core/log.js";
 
 export interface ToolDef {
   name: string;
@@ -32,7 +33,7 @@ export interface ChatResult {
   stop: string;
 }
 
-export type ToolChoice = "auto" | "required" | { type: "function"; name: string };
+export type ToolChoice = "auto" | "required" | { name: string };
 
 export interface LlmClient {
   readonly label: string;
@@ -46,6 +47,7 @@ export interface LlmConfig {
   api_key_env: string;
   max_tokens: number;
   timeout_ms: number;
+  reasoning_effort?: "low" | "medium" | "high";
 }
 
 let secretsFile: string | undefined;
@@ -109,13 +111,21 @@ export class AnthropicClient implements LlmClient {
         } else msgs.push({ role: "user", content: [block] });
       }
     }
+    const toolChoice =
+      req.toolChoice === "required"
+        ? ({ type: "any" } as const)
+        : req.toolChoice === "auto"
+          ? ({ type: "auto" } as const)
+          : req.toolChoice
+            ? ({ type: "tool", name: req.toolChoice.name } as const)
+            : undefined;
     const res = await this.client.messages.create({
       model: this.cfg.model,
       max_tokens: req.maxTokens ?? this.cfg.max_tokens,
       system: req.system,
       messages: msgs,
       tools: req.tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.parameters as Anthropic.Tool.InputSchema })),
-      ...(req.toolChoice ? { tool_choice: req.toolChoice === "required" ? { type: "any" as const } : req.toolChoice === "auto" ? { type: "auto" as const } : { type: "tool" as const, name: req.toolChoice.name } } : {}),
+      ...(toolChoice ? { tool_choice: toolChoice } : {}),
     });
     let text = "";
     const toolCalls: ToolCall[] = [];
@@ -142,18 +152,37 @@ export class OpenAiCompatibleClient implements LlmClient {
       else if (m.role === "assistant") {
         msgs.push({
           role: "assistant",
-          content: m.content || null,
+          content: m.toolCalls?.length ? m.content || null : m.content,
           ...(m.toolCalls?.length ? { tool_calls: m.toolCalls.map((c) => ({ id: c.id, type: "function" as const, function: { name: c.name, arguments: JSON.stringify(c.arguments) }, ...(c.extra ?? {}) })) } : {}),
         });
       } else msgs.push({ role: "tool", tool_call_id: m.toolCallId, content: m.content });
     }
-    const res = await this.client.chat.completions.create({
+    const toolChoice =
+      req.toolChoice === "required"
+        ? ("required" as const)
+        : req.toolChoice === "auto"
+          ? ("auto" as const)
+          : req.toolChoice
+            ? ({ type: "function" as const, function: { name: req.toolChoice.name } })
+            : undefined;
+    const reqBody = {
       model: this.cfg.model,
       max_tokens: req.maxTokens ?? this.cfg.max_tokens,
       messages: msgs,
       tools: req.tools.map((t) => ({ type: "function" as const, function: { name: t.name, description: t.description, parameters: t.parameters } })),
-      ...(req.toolChoice ? { tool_choice: req.toolChoice === "required" ? ("required" as const) : req.toolChoice === "auto" ? ("auto" as const) : { type: "function" as const, function: { name: req.toolChoice.name } } } : {}),
-    });
+      ...(toolChoice ? { tool_choice: toolChoice } : {}),
+    };
+    const effort = this.cfg.reasoning_effort;
+    let res: OpenAI.Chat.Completions.ChatCompletion;
+    try {
+      res = await this.client.chat.completions.create(effort ? ({ ...reqBody, reasoning_effort: effort } as OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming) : reqBody);
+    } catch (e) {
+      if (effort && /reasoning_effort/i.test(e instanceof Error ? e.message : String(e))) {
+        res = await this.client.chat.completions.create(reqBody);
+      } else {
+        throw e;
+      }
+    }
     const choice = res.choices[0];
     const msg = choice?.message;
     const toolCalls: ToolCall[] = [];
@@ -163,7 +192,13 @@ export class OpenAiCompatibleClient implements LlmClient {
       const ec = (c as unknown as { extra_content?: unknown }).extra_content;
       toolCalls.push({ id: c.id, name: c.function.name, arguments: parseArgs(c.function.arguments), ...(ec ? { extra: { extra_content: ec } } : {}) });
     }
-    return { text: msg?.content ?? "", toolCalls, usage: { input: res.usage?.prompt_tokens ?? 0, output: res.usage?.completion_tokens ?? 0 }, stop: String(choice?.finish_reason) };
+    const text = msg?.content ?? "";
+    const stop = String(choice?.finish_reason ?? "");
+    const usage = { input: res.usage?.prompt_tokens ?? 0, output: res.usage?.completion_tokens ?? 0 };
+    if (!text.trim() && toolCalls.length === 0) {
+      log.warn("llm empty response", { label: this.label, model: this.cfg.model, finish_reason: stop || null, in_usage: usage.input, out_usage: usage.output });
+    }
+    return { text, toolCalls, usage, stop };
   }
 }
 
