@@ -48,7 +48,7 @@
         ? "已入库"
         : c.archive_status === "excluded"
           ? "不入库"
-          : `${a.handling.map((h) => H[h]).join("、") || "未分类"}${a.tasks.length ? ` · ${a.tasks.length} 项事项` : ""}${uncertain ? " · ⚠️ 需核对" : ""}`;
+          : `${a.handling.map((h) => H[h]).join("、") || "未分类"}${a.tasks.length ? ` · ${a.tasks.length} 项事项` : ""}${a.task_links && a.task_links.length ? ` · 关联 ${a.task_links.length} 项旧督办` : ""}${uncertain ? " · ⚠️ 需核对" : ""}`;
     stateEl.classList.toggle("warn", uncertain && c.archive_status !== "committed");
     if (opened.has(c.card_id) || uncertain) box.open = true;
     box.ontoggle = () => (box.open ? opened.add(c.card_id) : opened.delete(c.card_id));
@@ -125,8 +125,8 @@
       body.appendChild(el("div", {}, el("h4", { text: "知识库中的相关文件" }), ul));
     }
 
-    // 关联已有督办事项（回文对账、催办合并）
-    const LA = { progress: "记进展", done: "记进展并办结", merge: "合并（催办/延期）" };
+    // 关联已有督办事项（回文对账、合并/部分合并）
+    const LA = { progress: "记进展", done: "记进展并办结", merge: "合并（催办/补充/延期）" };
     if (a.task_links && a.task_links.length) {
       body.appendChild(el("h4", { text: "关联已有督办事项" }));
       a.task_links.forEach((l, i) => {
@@ -135,6 +135,7 @@
         act.addEventListener("change", () => {
           l.action = act.value;
           dirty();
+          rerender();
         });
         const nd = el("input", { type: "date", value: l.new_deadline || "", disabled: !editable, class: "hl" });
         nd.addEventListener("input", () => {
@@ -147,17 +148,35 @@
           dirty();
           rerender();
         });
+        const mergeFields = [];
+        if (l.action === "merge") {
+          const mi = el("input", { value: l.merged_item || "", disabled: !editable, class: "grow", placeholder: "合并后更新的事项标题（留空保持原标题）" });
+          mi.addEventListener("input", () => {
+            l.merged_item = mi.value.trim() || null;
+            dirty();
+          });
+          const au = el("input", { value: (l.add_units || []).join("、"), disabled: !editable, class: "hl", placeholder: "补充责任单位" });
+          au.addEventListener("input", () => {
+            l.add_units = au.value.split(/[、,，\s]+/).filter(Boolean);
+            dirty();
+          });
+          mergeFields.push(
+            el("div", { class: "row wrap" }, el("label", { class: "small grow" }, "合并后标题 ", mi)),
+            el("div", { class: "row wrap" }, el("label", { class: "small" }, "补充单位 ", au)),
+          );
+        }
         body.appendChild(
           el(
             "div",
             { class: "task-edit link" },
             el("div", { text: `↳ ${l.item || l.task_id}` }),
             el("div", { class: "row wrap" }, act, el("label", { class: "small" }, "新截止日期 ", nd), rm),
+            ...mergeFields,
             l.note ? el("p", { class: "small muted", text: l.note }) : null,
           ),
         );
       });
-      body.appendChild(el("p", { class: "small muted", text: "提交成功后，会在这些事项下记进展（或办结、改期限），不新建事项。" }));
+      body.appendChild(el("p", { class: "small muted", text: "提交成功后，会在这些事项下记进展（或办结、合并更新标题/单位/期限），不新建重复事项。" }));
     }
 
     // 线索：项目、小区、企业

@@ -58,4 +58,46 @@ describe("记忆存储", () => {
     expect(Memory.problems({ ...EMPTY_ARCHIVE, tasks: [{ item: "x", units: [], direction: "up", deadline: null, deadline_text: null, quote: "", source: "", uncertain: true }] })).toHaveLength(2);
     expect(chunkText("甲".repeat(1500)).every((c) => c.length <= 600)).toBe(true);
   });
+
+  it("searchTasks 无关键词返回近期台账；merge 合并更新标题、单位与期限", () => {
+    const m = app.memory;
+    const base = m.commit(
+      { card_id: "c_m1", request_id: "2001", title: "老旧小区整治通知" },
+      { ...EMPTY_ARCHIVE, handling: ["task"], tasks: [{ item: "摸排老旧小区消防隐患", units: ["物业科"], direction: "down", deadline: "2026-05-01", deadline_text: null, quote: "q", source: "s", uncertain: false }] },
+      "u",
+    );
+    expect(base.tasks).toBe(1);
+    const listAll = m.searchTasks("", "2002");
+    expect(listAll.some((t) => t.item === "摸排老旧小区消防隐患")).toBe(true);
+    const target = listAll.find((t) => t.item === "摸排老旧小区消防隐患")!;
+    // 换词检索仍能通过近期台账召回（matched=false）
+    const fuzzy = m.searchTasks("住宅区更新", "2002");
+    expect(fuzzy.some((t) => t.task_id === target.task_id && !t.matched)).toBe(true);
+
+    // 合并并更新标题、补充单位、延长期限
+    m.commit(
+      { card_id: "c_m2", request_id: "2002", title: "老旧小区消防及电梯改造补充通知" },
+      {
+        ...EMPTY_ARCHIVE,
+        handling: ["task"],
+        task_links: [
+          {
+            task_id: target.task_id,
+            item: target.item,
+            action: "merge",
+            note: "纳入电梯改造排查",
+            new_deadline: "2026-06-15",
+            merged_item: "摸排老旧小区消防隐患并同步排查加装电梯需求",
+            add_units: ["房管所", "物业科"],
+          },
+        ],
+      },
+      "u",
+    );
+    const updated = m.task(target.task_id);
+    expect(updated.item).toBe("摸排老旧小区消防隐患并同步排查加装电梯需求");
+    expect(updated.units).toEqual(["物业科", "房管所"]);
+    expect(updated.deadline).toBe("2026-06-15");
+    expect(updated.progress.at(-1)?.text).toContain("合并/补充《老旧小区消防及电梯改造补充通知》");
+  });
 });

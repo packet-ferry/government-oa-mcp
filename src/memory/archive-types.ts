@@ -10,7 +10,7 @@ export const ArchiveSchema = z.object({
     .array(z.enum(["policy", "task", "meeting", "info"]))
     .max(4)
     .catch([]),
-  domains: z.array(z.string().max(20)).max(5).catch([]),
+  domains: z.array(z.string().max(40)).max(5).catch([]),
   policy: z
     .object({
       doc_no: optText(80),
@@ -80,6 +80,8 @@ export const ArchiveSchema = z.object({
         action: z.enum(["progress", "done", "merge"]).catch("progress"),
         note: z.string().max(300).catch(""),
         new_deadline: optDate,
+        merged_item: optText(300),
+        add_units: z.array(z.string().max(40)).max(8).optional().catch(undefined),
       }),
     )
     .max(5)
@@ -178,7 +180,8 @@ export const ARCHIVE_JSON = {
     },
     tasks: {
       type: "array",
-      description: "需要落实或报送的事项（仅与本局或分管单位相关的）",
+      description:
+        "需要落实或报送的事项（仅与本局或分管单位相关的）。默认整合为 1 条总督办事项：把同一主题下的排查、建台账、报总结等分步动作合并为一句话，责任单位合并列出，截止日期取最近的关键硬节点。仅当存在硬截止时间跨度极大且互不替代，或同文包含完全无关的两件事时，才允许拆为最多 2 条。已被 task_links 完全合并的事项不要再写进 tasks。",
       items: {
         type: "object",
         properties: {
@@ -246,20 +249,29 @@ export const ARCHIVE_JSON = {
     task_links: {
       type: "array",
       description:
-        "用 search_tasks 查到的已有督办事项与本件的关系：本件是该事项的办理回复/报送材料（progress 记进展，或 done 可办结）；本件是对该事项的催办、补充或延期通知（merge 合并，不新建事项，可给 new_deadline）。没有就空数组。被合并的事项不要再写进 tasks。",
+        "生成督办前必须先用 search_tasks 查阅未办结台账，判断本件是否与已有事项相关联：本件是该事项的办理回复/报送材料（progress 记进展，或 done 可办结）；本件与已有事项属同一工作线、可合并或部分合并，或为催办、补充、延期通知（merge 合并，不新建重复事项，可填 merged_item 融合新要求后的标题、add_units 补充责任单位、new_deadline 改期限）。没有关联就空数组。完全合并的事项不要再写进 tasks；部分合并时 tasks 仅保留无法并入的独立新事项。",
       items: {
         type: "object",
         properties: {
           task_id: { type: "string" },
-          item: { type: "string", description: "该事项内容（照抄）" },
+          item: { type: "string", description: "原事项内容（照抄）" },
           action: { type: "string", enum: ["progress", "done", "merge"] },
           note: {
             type: "string",
-            description: "进展说明，如 “房管所已报送巡查台账”",
+            description: "进展或合并说明，如 “融合补充通知要求，增加房管所”",
           },
           new_deadline: {
             type: ["string", "null"],
-            description: "延期后的截止日期 YYYY-MM-DD，没有为 null",
+            description: "变更后的截止日期 YYYY-MM-DD，不变为 null",
+          },
+          merged_item: {
+            type: ["string", "null"],
+            description: "仅 merge 时按需填写：融合新公文要求后更新的事项一句话描述；无需修改原描述则为 null",
+          },
+          add_units: {
+            type: "array",
+            items: { type: "string" },
+            description: "仅 merge 时按需填写：需要补充进原事项的责任单位列表，没有则空数组",
           },
         },
         required: ["task_id", "item", "action", "note", "new_deadline"],

@@ -53,8 +53,8 @@ export function buildReviewServer(app: App, requestId: string): McpServer {
     "search_tasks",
     {
       title: "检索督办台账",
-      description: "检索督办台账中未办结的事项（事项、责任单位、截止日期、来源公文），用于判断本件是否是某事项的回复，或催办、补充、延期通知。",
-      inputSchema: { query: z.string().min(1).max(200) },
+      description: "检索督办台账中未办结的事项（事项、责任单位、截止日期、来源公文），生成督办前调用，用于判断关联、回复或合并/部分合并；query 可选。",
+      inputSchema: { query: z.string().max(200).optional() },
       annotations: { readOnlyHint: true },
     },
     async (args) => text(await runTool(app, requestId, "search_tasks", args, cap)),

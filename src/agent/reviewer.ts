@@ -80,8 +80,8 @@ const TOOLS: ToolDef[] = [
   },
   {
     name: "search_tasks",
-    description: "检索督办台账中未办结的事项（事项、责任单位、截止日期、来源公文）。用于判断本件是否是某事项的办理回复、报送材料，或催办、补充、延期通知。",
-    parameters: { type: "object", properties: { query: { type: "string", description: "关键词，如事项名称、单位、项目名" } }, required: ["query"], additionalProperties: false },
+    description: "检索督办台账中未办结的事项（事项、责任单位、截止日期、来源公文）。生成督办前必须调用，用于判断本件是否与已有督办相关联（回复、催办、补充、延期或同一工作线可合并/部分合并）；query 传空或宽泛词也可列出近期未办结事项。",
+    parameters: { type: "object", properties: { query: { type: "string", description: "可选关键词，如事项名称、单位、项目名；留空返回近期未办结台账" } }, additionalProperties: false },
   },
   {
     name: "finish_card",
@@ -120,9 +120,9 @@ export function systemPrompt(app: App): string {
     "- 读取结果中的 completeness 不是 complete、或有“需复核”（如疑似手写）时，必须在 completeness_notes / needs_human_check 中如实写明，不得猜测补全。",
     "- 你只能读取当前这一件公文；无法提交、批准或登录，也不要建议用户把密码告诉你。",
     `- ${ctx.injection_notice}`,
-    `- 同时给出归档草稿 archive：处理方式可多选；业务领域从【${(ctx.domains ?? []).join("、")}】中选 1~3 个；政策性文件填 policy（文号、施行/有效期、废止的旧文件、3~5 条带出处的要点）；需落实或报送的事项逐条填 tasks（责任单位、截止日期、原文依据，向上级报送的 direction=up）；会议通知填 meeting；多场会议同时填 meetings，每场附 quote/source。日期必须有原文依据，拿不准留 null、uncertain=true 并写进 needs_human_check。`,
+    `- 同时给出归档草稿 archive：处理方式可多选；业务领域从【${(ctx.domains ?? []).join("、")}】中选 1~3 个；政策性文件填 policy（文号、施行/有效期、废止的旧文件、3~5 条带出处的要点）；需落实或报送的事项默认整合为 1 条总督办填进 tasks（同一主题下的分步动作合并为一句话、责任单位合并列出、截止日期取最近的关键硬节点，向上级报送的 direction=up；仅当存在硬截止时间跨度极大且互不替代，或同文包含完全无关的两件事时，才拆为最多 2 条）；会议通知填 meeting；多场会议同时填 meetings，每场附 quote/source。日期必须有原文依据，拿不准留 null、uncertain=true 并写进 needs_human_check。`,
     "- 可用 search_knowledge 查知识库中相关的旧政策，在 archive.related 中注明相关、补充、冲突或替代关系（没有就空数组）。",
-    "- 本件像是下级单位的回复、报送材料，或上级的催办、补充、延期通知时，用 search_tasks 查督办台账，在 archive.task_links 中关联已有事项（回复记 progress/done，催办延期记 merge 并且不要重复写进 tasks）。",
+    "- 只要本件可能涉及督办事项、回复报送或催办延期，生成督办前必须先用 search_tasks 查未办结台账（可传关键词或空串看近期台账），判断是否有相关联的历史督办，并在 archive.task_links 中关联：回复记 progress/done；同一工作线或催办/补充/延期记 merge（可填 merged_item 融合新要求、add_units 补充单位、new_deadline 改期限）。完全合并的不要再重复写进 tasks；部分合并时 tasks 仅保留无法并入的独立新事项。",
     "- archive.entities 列出本件涉及的具体项目、小区、企业名称（专有名称）。",
     "- 最后必须调用 finish_card 结束。",
   ].join("\n");
@@ -197,6 +197,7 @@ export async function runTool(app: App, requestId: string, name: string, args: R
       return clip(JSON.stringify({ cloud_policies: app.publish?.search(q) ?? [], local_history: app.content.search(q, {principalId:"reviewer",kind:"internal-model",capabilities:["internal:read"]}), results: r, ...(history.length ? { entity_history: history } : {}), note: r.length || history.length ? undefined : "知识库中没有相关文件" }), cap);
     }
     if (name === "search_tasks") {
+      if (app.googleTasks.listId) await app.googleTasks.syncFromRemote().catch(() => undefined);
       const q = typeof args["query"] === "string" ? (args["query"] as string) : "";
       const r = app.memory.searchTasks(q, requestId);
       return clip(JSON.stringify({ tasks: r, note: r.length ? undefined : "台账中没有相关的未办结事项" }), cap);
