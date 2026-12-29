@@ -249,10 +249,19 @@ export class OpenNotebookClient implements NotebookProvider {
   }
 
   async listSources(notebookId?: string): Promise<NotebookSource[]> {
-    const q = notebookId ? `?notebook_id=${encodeURIComponent(notebookId)}&limit=200` : "?limit=200";
-    const rows = await this.json<unknown>(`/api/sources${q}`);
-    const list = Array.isArray(rows) ? rows : Array.isArray((rows as Rec)?.["sources"]) ? ((rows as Rec)["sources"] as unknown[]) : [];
-    return list.filter((x): x is Rec => !!x && typeof x === "object").map((r) => mapSource(r, notebookId));
+    const out: NotebookSource[] = [];
+    const pageSize = 100; // Open Notebook enforces limit <= 100
+    for (let offset = 0; offset < 500; offset += pageSize) {
+      const q = notebookId
+        ? `?notebook_id=${encodeURIComponent(notebookId)}&limit=${pageSize}&offset=${offset}`
+        : `?limit=${pageSize}&offset=${offset}`;
+      const rows = await this.json<unknown>(`/api/sources${q}`);
+      const list = Array.isArray(rows) ? rows : Array.isArray((rows as Rec)?.["sources"]) ? ((rows as Rec)["sources"] as unknown[]) : [];
+      const mapped = list.filter((x): x is Rec => !!x && typeof x === "object").map((r) => mapSource(r, notebookId));
+      out.push(...mapped);
+      if (mapped.length < pageSize) break;
+    }
+    return out;
   }
 
   async getSource(sourceId: string): Promise<NotebookSourceDetail> {
@@ -498,29 +507,31 @@ export class OpenNotebookClient implements NotebookProvider {
     onDelta?: (chunk: string) => void,
     signal?: AbortSignal,
   ): Promise<{ answer: string; citations: KBCitation[] }> {
-    // 1. 若指定了勾选来源，先向 /api/chat/context 构建上下文（不可用时静默回退直接附带 context_config）
-    let contextPayload: unknown = undefined;
-    if (input.source_ids || input.note_ids) {
-      const contextConfig = {
-        sources: Object.fromEntries((input.source_ids ?? []).map((id) => [id, "full content"])),
-        notes: Object.fromEntries((input.note_ids ?? []).map((id) => [id, "full content"])),
-      };
+    // 1. 构建 Open Notebook /api/chat/execute 必需的 context 对象
+    const contextConfig = {
+      sources: Object.fromEntries((input.source_ids ?? []).map((id) => [id, "full content"])),
+      notes: Object.fromEntries((input.note_ids ?? []).map((id) => [id, "full content"])),
+    };
+    let contextPayload: Record<string, unknown> = { sources: [], notes: [] };
+    if ((input.source_ids?.length ?? 0) > 0 || (input.note_ids?.length ?? 0) > 0) {
       try {
         const ctxRes = await this.json<Rec>("/api/chat/context", {
           method: "POST",
           body: JSON.stringify({ notebook_id: input.notebook_id, context_config: contextConfig }),
           signal,
         });
-        contextPayload = ctxRes["context"] ?? ctxRes;
+        if (ctxRes["context"] && typeof ctxRes["context"] === "object") {
+          contextPayload = ctxRes["context"] as Record<string, unknown>;
+        }
       } catch {
-        contextPayload = contextConfig;
+        /* 保持空上下文兜底，避免 422 */
       }
     }
 
     const body = JSON.stringify({
       session_id: input.session_id,
       message: input.message,
-      ...(contextPayload !== undefined ? { context: contextPayload } : {}),
+      context: contextPayload,
     });
 
     const res = await this.request("/api/chat/execute", {
