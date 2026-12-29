@@ -28,6 +28,7 @@ import { OaService, validateRequestId } from "./oa/service.js";
 import { LoginService } from "./oa/login.js";
 import { ReviewServer } from "./review/server.js";
 import { Memory } from "./memory/store.js";
+import { NotebookService } from "./notebook/service.js";
 import { Store } from "./store/db.js";
 import { BrowserLease } from "./store/lease.js";
 import { prune } from "./store/retention.js";
@@ -52,6 +53,7 @@ export class App {
   readonly review: ReviewServer;
   readonly login: LoginService;
   readonly memory: Memory;
+  readonly notebook: NotebookService;
   readonly googleTasks: GoogleTasks;
   readonly content: ContentStore;
   readonly jobs: JobStore;
@@ -77,6 +79,7 @@ export class App {
     this.login = new LoginService(this.config, this.store, this.session, this.lease);
     this.review.login = this.login;
     this.memory = new Memory(this);
+    this.notebook = new NotebookService(this);
     this.googleTasks = new GoogleTasks(this);
     this.content = new ContentStore(this.store);
     this.jobs = new JobStore(this.store);

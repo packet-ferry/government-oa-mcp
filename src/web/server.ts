@@ -22,6 +22,7 @@ import { log } from "../core/log.js";
 import type { LoginStep } from "../oa/login.js";
 import type { Workbench, WorkbenchEvent } from "./workbench.js";
 import { Settings } from "./settings.js";
+import { handleKbGet, handleKbPost, KB_UPLOAD_BODY_LIMIT } from "./kb-routes.js";
 
 const STATIC_DIR = path.join(PROJECT_ROOT, "web");
 const STATIC: Record<string, string> = { "/": "index.html", "/app.js": "app.js", "/app.css": "app.css", "/memory.js": "memory.js", "/assistant.js": "assistant.js" };
@@ -254,7 +255,7 @@ export class WebServer {
           "Cache-Control": "no-store",
           "X-Frame-Options": "DENY",
           "Referrer-Policy": "no-referrer",
-          "Content-Security-Policy": "default-src 'self'; img-src 'self' blob: data:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'",
+          "Content-Security-Policy": "default-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'",
         });
         res.end(data);
         return;
@@ -273,10 +274,12 @@ export class WebServer {
     const limit =
       p === "/api/assistant/audio/gemini" || p === "/api/assistant/audio/local"
         ? GEMINI_AUDIO_BODY_LIMIT
-        : p === "/api/assistant/releases/prepare-oa-card" || p === "/api/assistant/releases/prepare"
-          ? RELEASE_BODY_LIMIT
-          : undefined;
-    if (who.kind === "local-native") return this.post(p, await body(req, limit), user, res, who.kind);
+        : /^\/api\/kb\/notebooks\/[^/]+\/sources\/file$/.test(p)
+          ? KB_UPLOAD_BODY_LIMIT
+          : p === "/api/assistant/releases/prepare-oa-card" || p === "/api/assistant/releases/prepare"
+            ? RELEASE_BODY_LIMIT
+            : undefined;
+    if (who.kind === "local-native") return this.post(p, await body(req, limit), user, req, res, who.kind);
     // 写操作：Origin + CSRF
     const token = String(req.headers["x-csrf-token"] ?? "");
     const expect = this.csrf.get(user);
@@ -286,7 +289,7 @@ export class WebServer {
       return this.json(res, 403, { error: { code: "CONFIRMATION_REQUIRED", message: "来源或 CSRF 校验失败，请刷新页面" } });
     }
     const b = await body(req, limit);
-    return this.post(p, b, user, res, who.kind);
+    return this.post(p, b, user, req, res, who.kind);
   }
 
   /**
@@ -299,9 +302,11 @@ export class WebServer {
     const v1Limit =
       p === "/api/v1/assistant/audio/gemini" || p === "/api/v1/assistant/audio/local"
         ? GEMINI_AUDIO_BODY_LIMIT
-        : p === "/api/v1/assistant/releases/prepare-oa-card" || p === "/api/v1/assistant/releases/prepare"
-          ? RELEASE_BODY_LIMIT
-          : undefined;
+        : /^\/api\/v1\/kb\/notebooks\/[^/]+\/sources\/file$/.test(p)
+          ? KB_UPLOAD_BODY_LIMIT
+          : p === "/api/v1/assistant/releases/prepare-oa-card" || p === "/api/v1/assistant/releases/prepare"
+            ? RELEASE_BODY_LIMIT
+            : undefined;
     const raw = method === "POST" ? await rawBody(req, v1Limit) : Buffer.alloc(0);
     const b = parseJson(raw);
     // 配对登记：凭一次性配对码，不需要设备签名
@@ -336,7 +341,7 @@ export class WebServer {
     if ((p.startsWith("/api/v1/settings") || p.startsWith("/api/v1/devices")) && this.app.config.security.enabled && !this.app.config.security.trusted_device_ids.includes(device.device_id)) {
       return this.json(res, 403, { error: { code: "POLICY_DENIED", message: "仅可信设备可修改工作台设置或管理设备" } });
     }
-    return this.post(p.replace("/api/v1/", "/api/"), b, user, res);
+    return this.post(p.replace("/api/v1/", "/api/"), b, user, req, res);
   }
 
   private async get(p: string, url: URL, user: string, req: http.IncomingMessage, res: http.ServerResponse, kind: "tailscale" | "local-native" | "local-web" = "tailscale"): Promise<void> {
@@ -422,6 +427,7 @@ export class WebServer {
       res.end(body);
       return;
     }
+    if (p.startsWith("/api/kb/") && (await handleKbGet(this.app, p, url, req, res))) return;
     let m = /^\/api\/kb\/([\w-]+)$/.exec(p);
     if (m) return this.json(res, 200, this.app.memory.read(m[1]!, Number(q.get("from") ?? 0), 20000));
     m = /^\/api\/batches\/([\w-]+)$/.exec(p);
@@ -465,7 +471,8 @@ export class WebServer {
     return this.json(res, 404, { error: { code: "INVALID_ARGUMENT", message: "未找到" } });
   }
 
-  private async post(p: string, b: Record<string, unknown>, user: string, res: http.ServerResponse, kind: "tailscale" | "local-native" | "local-web" = "tailscale"): Promise<void> {
+  private async post(p: string, b: Record<string, unknown>, user: string, req: http.IncomingMessage, res: http.ServerResponse, kind: "tailscale" | "local-native" | "local-web" = "tailscale"): Promise<void> {
+    if (p.startsWith("/api/kb/") && (await handleKbPost(this.app, p, b, user, req, res))) return;
     if (p === "/api/assistant/audio/local/save") {
       const pending = typeof b.save_id === "string" ? this.pendingTranscripts.get(b.save_id) : undefined;
       if (!pending || pending.user !== user || pending.expires < Date.now())

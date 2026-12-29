@@ -182,6 +182,20 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kb_fts USING fts5(text, content='kb_chunks', 
 CREATE TRIGGER IF NOT EXISTS kb_chunks_ai AFTER INSERT ON kb_chunks BEGIN INSERT INTO kb_fts(rowid, text) VALUES (new.chunk_id, new.text); END;
 CREATE TRIGGER IF NOT EXISTS kb_chunks_ad AFTER DELETE ON kb_chunks BEGIN INSERT INTO kb_fts(kb_fts, rowid, text) VALUES ('delete', old.chunk_id, old.text); END;
 
+CREATE TABLE IF NOT EXISTS kb_notebook_links (
+  link_id TEXT PRIMARY KEY,
+  doc_id TEXT,
+  request_id TEXT,
+  notebook_id TEXT NOT NULL,
+  source_id TEXT NOT NULL,
+  source_title TEXT NOT NULL,
+  synced_status TEXT NOT NULL DEFAULT 'active',
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS kb_notebook_links_doc ON kb_notebook_links(doc_id);
+CREATE INDEX IF NOT EXISTS kb_notebook_links_req ON kb_notebook_links(request_id);
+CREATE INDEX IF NOT EXISTS kb_notebook_links_src ON kb_notebook_links(source_id);
+
 CREATE TABLE IF NOT EXISTS tasks (
   task_id TEXT PRIMARY KEY,
   request_id TEXT NOT NULL,

@@ -532,9 +532,22 @@ export class Workbench {
       return this.card(cardId);
     }
     try {
-      this.app.memory.commit({ card_id: c.card_id, request_id: c.request_id, title: c.title }, c.archive, user);
+      const committed = this.app.memory.commit({ card_id: c.card_id, request_id: c.request_id, title: c.title }, c.archive, user);
       this.setCard(cardId, { archive_status: "committed" });
       if (this.app.googleTasks.listId) void this.app.googleTasks.publish().catch(() => undefined);
+      if (this.app.config.notebook.enabled) {
+        void this.app.notebook
+          .syncCommittedCard({
+            card_id: c.card_id,
+            request_id: c.request_id,
+            title: c.title,
+            summary: c.card?.summary,
+            opinion: c.final_opinion ?? c.draft_opinion ?? undefined,
+            archive: c.archive,
+            doc_id: committed.doc_id,
+          })
+          .catch((err) => log.warn("notebook auto-sync failed", { card_id: cardId, error: err instanceof Error ? err.message : String(err) }));
+      }
     } catch (e) {
       log.error("memory commit failed", { card_id: cardId, error: this.app.config.security.enabled ? "INTERNAL" : e instanceof Error ? e.message : String(e) });
       this.setCard(cardId, { error: `入库失败：${e instanceof Error ? e.message : String(e)}` });
@@ -542,11 +555,27 @@ export class Workbench {
     return this.card(cardId);
   }
 
-  /** 知识库问答（只读工具，回答带出处） */
+  /** 知识库问答（优先走 Open Notebook 全能语义底座；未启用或不可达时回退本机只读工具） */
   async askKnowledge(question: string, user: string): Promise<KbAnswer> {
     const q = question.trim();
     if (!q || q.length > 500) throw new OaError("INVALID_ARGUMENT", "问题不能为空且不超过 500 字");
     this.app.store.audit("kb_ask", { user, chars: q.length });
+    if (this.app.config.notebook.enabled) {
+      try {
+        const res = await this.app.notebook.ask({ question: q, mode: "policy_qa", global: true });
+        return {
+          answer: res.obsolete_warnings.length ? `${res.answer}\n\n⚠️ ${res.obsolete_warnings.join("\n")}` : res.answer,
+          citations: res.citations.map((c) => ({
+            doc_id: c.doc_id || `notebook:${c.source_id}`,
+            title: c.title,
+            location: c.location || (c.doc_no ? `${c.doc_no}` : "Open Notebook"),
+          })),
+          usage: { input: 0, output: 0 },
+        };
+      } catch (e) {
+        log.warn("notebook askKnowledge fallback to local", { error: e instanceof Error ? e.message : String(e) });
+      }
+    }
     const r = this.reviewer();
     if (r instanceof ClaudeCodeReviewer) return askKnowledgeClaudeCode(this.app, r, q);
     const llm = this.llmFactory ? this.llmFactory() : forContent(this.app.config, "unknown");
