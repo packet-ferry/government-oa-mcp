@@ -54,6 +54,16 @@ export const SettingsPatchSchema = z
       })
       .partial(),
     ocr: z.object({ paddle: z.object({ enabled: z.boolean(), max_pages_per_attachment: z.number().int().min(0).max(200) }).partial() }).partial(),
+    notebook: z.object({
+      enabled: z.boolean(),
+      base_url: z.string().url().max(300),
+      ui_url: z.string().url().max(300).or(z.literal("")),
+      password_env: z.string().regex(ENV_NAME).or(z.literal("")),
+      default_notebooks: z.object({
+        policy: z.string().min(1).max(60),
+        oa: z.string().min(1).max(60),
+      }).partial(),
+    }).partial(),
   })
   .partial()
   .strict();
@@ -114,6 +124,14 @@ export class Settings {
           enabled: c.cloud.enabled,
           collection: c.cloud.collection,
         },
+        notebook: {
+          enabled: c.notebook.enabled,
+          provider: c.notebook.provider,
+          base_url: c.notebook.base_url,
+          ui_url: c.notebook.ui_url,
+          password_env: c.notebook.password_env,
+          default_notebooks: c.notebook.default_notebooks,
+        },
         scheduler: { enabled: c.scheduler.enabled },
         reminders: {
           enabled: c.reminders.enabled,
@@ -141,6 +159,7 @@ export class Settings {
     }
     if (p.context) filePatch["context"] = p.context;
     if (p.ocr) filePatch["ocr"] = p.ocr;
+    if (p.notebook) filePatch["notebook"] = p.notebook;
     writeConfigPatch(filePatch);
     // 即时生效（与文件一致）
     const c = this.app.config;
@@ -157,6 +176,11 @@ export class Settings {
     }
     if (p.context) Object.assign(c.context, p.context);
     if (p.ocr?.paddle) Object.assign(c.ocr.paddle, p.ocr.paddle);
+    if (p.notebook) {
+      const { default_notebooks, ...restNb } = p.notebook;
+      Object.assign(c.notebook, restNb);
+      if (default_notebooks) Object.assign(c.notebook.default_notebooks, default_notebooks);
+    }
     this.app.store.audit("web_settings_update", { user, sections: Object.keys(filePatch) });
     return this.view();
   }

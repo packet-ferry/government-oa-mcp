@@ -192,9 +192,20 @@ export async function runTool(app: App, requestId: string, name: string, args: R
     }
     if (name === "search_knowledge") {
       const q = typeof args["query"] === "string" ? (args["query"] as string) : "";
+      const notebookHits = app.config.notebook?.enabled ? await app.notebook.hybridSearch(q, { limit: 8 }) : null;
       const r = app.memory.search(q, { include_inactive: true, limit: 6, exclude_request_id: requestId });
       const history = app.memory.entityHistory(app.memory.entitiesIn(q), requestId);
-      return clip(JSON.stringify({ cloud_policies: app.publish?.search(q) ?? [], local_history: app.content.search(q, {principalId:"reviewer",kind:"internal-model",capabilities:["internal:read"]}), results: r, ...(history.length ? { entity_history: history } : {}), note: r.length || history.length ? undefined : "知识库中没有相关文件" }), cap);
+      return clip(
+        JSON.stringify({
+          ...(notebookHits?.length ? { notebook_semantic: notebookHits } : {}),
+          cloud_policies: app.publish?.search(q) ?? [],
+          local_history: app.content.search(q, { principalId: "reviewer", kind: "internal-model", capabilities: ["internal:read"] }),
+          results: r,
+          ...(history.length ? { entity_history: history } : {}),
+          note: notebookHits?.length || r.length || history.length ? undefined : "知识库中没有相关文件",
+        }),
+        cap,
+      );
     }
     if (name === "search_tasks") {
       if (app.googleTasks.listId) await app.googleTasks.syncFromRemote().catch(() => undefined);

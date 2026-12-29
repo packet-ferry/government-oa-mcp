@@ -440,6 +440,13 @@ export class Memory {
             }
           }
         }
+        if (supersededDocs.length && this.app.config.notebook.enabled) {
+          for (const o of supersededDocs) {
+            void this.app.notebook
+              .markPolicyStatus(o, "superseded", { title: card.title, doc_no: p?.doc_no ?? null })
+              .catch((err) => log.warn("notebook mark superseded failed", { doc_id: o.doc_id, error: err instanceof Error ? err.message : String(err) }));
+          }
+        }
       }
       a.tasks.forEach((t, i) => {
         this.db
@@ -546,6 +553,11 @@ export class Memory {
       } catch (err) {
         log.warn("enqueue policy status notice failed", { doc_id: docId, error: err instanceof Error ? err.message : String(err) });
       }
+    }
+    if ((status === "superseded" || status === "repealed") && prev.status !== status && this.app.config.notebook.enabled) {
+      void this.app.notebook
+        .markPolicyStatus({ doc_id: prev.doc_id, title: prev.title, doc_no: prev.doc_no }, status)
+        .catch((err) => log.warn("notebook mark policy status failed", { doc_id: docId, error: err instanceof Error ? err.message : String(err) }));
     }
     return this.doc(docId);
   }
