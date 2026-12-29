@@ -175,9 +175,10 @@ export class Memory {
       const n = terms.filter((t) => meta.includes(t)).length;
       if (n) add(String(r["doc_id"]), 3 * n);
     }
+    const byId = new Map(all.map((x) => [String(x["doc_id"]), x]));
     const docs = [...hits.entries()]
       .map(([id, h]) => {
-        const r = all.find((x) => x["doc_id"] === id);
+        const r = byId.get(id);
         return r ? { doc: this.docRow(r), ...h } : null;
       })
       .filter((x): x is NonNullable<typeof x> => !!x)
@@ -301,7 +302,30 @@ export class Memory {
   }
 
   listMeetings(): Record<string, unknown>[] {
-    return this.db.prepare("SELECT * FROM meetings ORDER BY COALESCE(date, '') DESC LIMIT 200").all() as Record<string, unknown>[];
+    const legacy = this.db.prepare("SELECT * FROM meetings ORDER BY COALESCE(date, '') DESC LIMIT 200").all() as Record<string, unknown>[];
+    const seen = new Set(legacy.map((m) => `${m["date"] ?? ""}|${m["source_title"] ?? ""}`));
+    const events = this.db
+      .prepare("SELECT event_id, source_id, title, start_at, end_at, evidence_json FROM calendar_events ORDER BY COALESCE(start_at, '') DESC LIMIT 200")
+      .all() as { event_id: string; source_id: string; title: string; start_at: string | null; end_at: string | null; evidence_json: string | null }[];
+    const merged = [...legacy];
+    for (const ev of events) {
+      const date = ev.start_at ? ev.start_at.slice(0, 10) : null;
+      const key = `${date ?? ""}|${ev.title}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      merged.push({
+        request_id: ev.source_id,
+        source_title: ev.title,
+        time_text: ev.start_at,
+        date,
+        place: null,
+        requirements: null,
+        event_id: ev.event_id,
+      });
+    }
+    return merged
+      .sort((a, b) => String(b["date"] ?? "").localeCompare(String(a["date"] ?? "")))
+      .slice(0, 200);
   }
 
   /** 智能体用：检索未办结事项（关键词命中事项、单位、来源标题、依据） */
@@ -369,11 +393,29 @@ export class Memory {
           .run(docId, card.request_id, card.title, p?.doc_no ?? null, p?.issuer ?? null, p?.issued_date ?? null, p?.effective_date ?? null, p?.expiry_date ?? null, JSON.stringify(p?.supersedes ?? []), JSON.stringify(a.domains), JSON.stringify(p?.points ?? []), card.card_id, user, now, now);
         // 本文件声明废止/替代的旧文件：按文号或标题匹配，标为被替代
         const targets = [...(p?.supersedes ?? []), ...a.related.filter((r) => r.relation === "supersedes").map((r) => r.doc_id)];
+        const supersededDocs: { doc_id: string; title: string; doc_no: string | null }[] = [];
         for (const t of targets) {
           const key = t.trim();
           if (!key) continue;
-          const old = this.db.prepare("SELECT doc_id FROM kb_docs WHERE doc_id != ? AND (doc_id = ? OR doc_no = ? OR title LIKE ?)").all(docId, key, key, `%${key.replace(/[《》]/g, "")}%`) as { doc_id: string }[];
-          for (const o of old) this.db.prepare("UPDATE kb_docs SET status = 'superseded', superseded_by = ?, updated_at = ? WHERE doc_id = ?").run(docId, now, o.doc_id);
+          const old = this.db.prepare("SELECT doc_id, title, doc_no, status FROM kb_docs WHERE doc_id != ? AND (doc_id = ? OR doc_no = ? OR title LIKE ?)").all(docId, key, key, `%${key.replace(/[《》]/g, "")}%`) as { doc_id: string; title: string; doc_no: string | null; status: string }[];
+          for (const o of old) {
+            this.db.prepare("UPDATE kb_docs SET status = 'superseded', superseded_by = ?, updated_at = ? WHERE doc_id = ?").run(docId, now, o.doc_id);
+            if (o.status !== "superseded") supersededDocs.push({ doc_id: o.doc_id, title: o.title, doc_no: o.doc_no });
+          }
+        }
+        if (supersededDocs.length && this.app.publish) {
+          for (const o of supersededDocs) {
+            try {
+              this.app.publish.enqueuePolicyStatusNotice({
+                oldDoc: o,
+                status: "superseded",
+                newDoc: { title: card.title, doc_no: p?.doc_no ?? null },
+                at: today(),
+              });
+            } catch (err) {
+              log.warn("enqueue policy superseded notice failed", { doc_id: o.doc_id, error: err instanceof Error ? err.message : String(err) });
+            }
+          }
         }
       }
       a.tasks.forEach((t, i) => {
@@ -456,9 +498,20 @@ export class Memory {
   /** 手工修改文件状态（如“已废止”） */
   setDocStatus(docId: string, status: DocStatus, user: string): KbDoc {
     if (!["active", "superseded", "repealed"].includes(status)) throw new OaError("INVALID_ARGUMENT", "状态不正确");
-    this.doc(docId);
+    const prev = this.doc(docId);
     this.db.prepare("UPDATE kb_docs SET status = ?, updated_at = ? WHERE doc_id = ?").run(status, Date.now(), docId);
     this.app.store.audit("kb_status", { doc_id: docId, status, user });
+    if ((status === "superseded" || status === "repealed") && prev.status !== status && this.app.publish) {
+      try {
+        this.app.publish.enqueuePolicyStatusNotice({
+          oldDoc: { doc_id: prev.doc_id, title: prev.title, doc_no: prev.doc_no },
+          status,
+          at: today(),
+        });
+      } catch (err) {
+        log.warn("enqueue policy status notice failed", { doc_id: docId, error: err instanceof Error ? err.message : String(err) });
+      }
+    }
     return this.doc(docId);
   }
 
