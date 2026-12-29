@@ -320,4 +320,50 @@ final class DTODecodingTests: XCTestCase {
         XCTAssertTrue(g.authorized)
         XCTAssertEqual(g.sync_enabled, true)
     }
+
+    func testNotebookModelsDecode() throws {
+        let decoder = JSONDecoder()
+        let statusJson = """
+        {
+          "enabled": true,
+          "provider": "open-notebook",
+          "reachable": true,
+          "base_url": "http://127.0.0.1:5055",
+          "ui_url": "http://127.0.0.1:8502",
+          "cloud_docs_enabled": false,
+          "default_notebooks": {
+            "policy_id": "notebook:1",
+            "policy_name": "政策与办事依据",
+            "oa_id": "notebook:2",
+            "oa_name": "OA 公文与办理记录"
+          }
+        }
+        """
+        let st = try decoder.decode(NotebookStatusResponse.self, from: Data(statusJson.utf8))
+        XCTAssertTrue(st.enabled)
+        XCTAssertEqual(st.default_notebooks.policy_id, "notebook:1")
+
+        let askJson = """
+        {
+          "session_id": "chat:1",
+          "answer": "依据现行政策执行。",
+          "citations": [{
+            "index": 1,
+            "source_id": "source:1",
+            "title": "老旧小区改造办法",
+            "excerpt": "每平方米补助100元",
+            "doc_no": "灵住建发〔2024〕1号",
+            "doc_status": "superseded",
+            "is_obsolete": true
+          }],
+          "mode": "policy_qa",
+          "global": false,
+          "obsolete_warnings": ["引用 [1] 已失效"]
+        }
+        """
+        let ask = try decoder.decode(NotebookAskResult.self, from: Data(askJson.utf8))
+        XCTAssertEqual(ask.mode, .policyQA)
+        XCTAssertEqual(ask.citations.first?.obsolete, true)
+        XCTAssertEqual(ask.obsolete_warnings.count, 1)
+    }
 }

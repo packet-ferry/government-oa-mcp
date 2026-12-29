@@ -1462,6 +1462,102 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
         Data(#"{"docs":[]}"#.utf8)
     }
 
+    // MARK: - Smart Notebook Mock
+
+    func kbNotebookStatus() async throws -> NotebookStatusResponse {
+        NotebookStatusResponse(
+            enabled: true,
+            provider: "open-notebook",
+            reachable: true,
+            base_url: "http://127.0.0.1:5055",
+            ui_url: "http://127.0.0.1:8502",
+            cloud_docs_enabled: false,
+            default_notebooks: NotebookDefaultsDTO(policy_id: "notebook:1", policy_name: "政策与办事依据", oa_id: "notebook:2", oa_name: "OA 公文与办理记录"),
+            error: nil
+        )
+    }
+
+    func kbNotebooks() async throws -> NotebookListResponse {
+        NotebookListResponse(notebooks: [
+            NotebookSummary(id: "notebook:1", name: "政策与办事依据", description: "默认政策本", archived: false, source_count: 1, note_count: 1, is_default: "policy", created_at: nil, updated_at: nil),
+            NotebookSummary(id: "notebook:2", name: "OA 公文与办理记录", description: "默认公文本", archived: false, source_count: 0, note_count: 0, is_default: "oa", created_at: nil, updated_at: nil),
+        ])
+    }
+
+    func kbCreateNotebook(name: String, description: String) async throws -> NotebookSingleResponse {
+        NotebookSingleResponse(notebook: NotebookSummary(id: "notebook:new", name: name, description: description, archived: false, source_count: 0, note_count: 0, is_default: nil, created_at: nil, updated_at: nil))
+    }
+
+    func kbSources(notebookId: String?) async throws -> NotebookSourceListResponse {
+        NotebookSourceListResponse(sources: [
+            NotebookSource(id: "source:1", notebook_ids: [notebookId ?? "notebook:1"], title: "城镇燃气安全专项整治工作指引", source_type: "text", status: "ready", created_at: nil, updated_at: nil, doc_id: "kb_1", request_id: "req_1", doc_no: "住建安〔2026〕3号", issuer: "市住建局", effective_date: "2026-01-01", expiry_date: nil, doc_status: "active", superseded_by: nil, is_obsolete: false),
+        ])
+    }
+
+    func kbSourceDetail(_ sourceId: String) async throws -> NotebookSourceDetail {
+        NotebookSourceDetail(id: sourceId, notebook_ids: ["notebook:1"], title: "城镇燃气安全专项整治工作指引", source_type: "text", status: "ready", full_text: "第三条 餐饮场所须安装燃气泄漏报警装置。", topics: ["燃气安全"], insights: [], url: nil, doc_id: "kb_1", request_id: "req_1", doc_no: "住建安〔2026〕3号", issuer: "市住建局", effective_date: "2026-01-01", expiry_date: nil, doc_status: "active", superseded_by: nil, is_obsolete: false)
+    }
+
+    func kbAddTextSource(notebookId: String, title: String, content: String) async throws -> NotebookSourceSingleResponse {
+        NotebookSourceSingleResponse(source: NotebookSource(id: "source:new", notebook_ids: [notebookId], title: title, source_type: "text", status: "ready", created_at: nil, updated_at: nil, doc_id: nil, request_id: nil, doc_no: nil, issuer: nil, effective_date: nil, expiry_date: nil, doc_status: nil, superseded_by: nil, is_obsolete: false))
+    }
+
+    func kbAddUrlSource(notebookId: String, url: String, title: String?) async throws -> NotebookSourceSingleResponse {
+        try await kbAddTextSource(notebookId: notebookId, title: title ?? url, content: url)
+    }
+
+    func kbAddFileSource(notebookId: String, filename: String, mimeType: String, data: Data, title: String?) async throws -> NotebookSourceSingleResponse {
+        try await kbAddTextSource(notebookId: notebookId, title: title ?? filename, content: "")
+    }
+
+    func kbUnlinkSource(notebookId: String, sourceId: String) async throws -> OkResult { OkResult(ok: true) }
+
+    func kbSessions(notebookId: String) async throws -> KBSessionListResponse { KBSessionListResponse(sessions: []) }
+    func kbSessionDetail(_ sessionId: String) async throws -> KBChatSession {
+        KBChatSession(id: sessionId, notebook_id: "notebook:1", title: "测试对话", created_at: nil, updated_at: nil, messages: [])
+    }
+    func kbDeleteSession(_ sessionId: String) async throws -> OkResult { OkResult(ok: true) }
+
+    func kbChatStream(_ req: NotebookAskRequest, onDelta: @escaping @Sendable (String) -> Void) async throws -> NotebookAskResult {
+        let answer = "依据《城镇燃气安全专项整治工作指引》（住建安〔2026〕3号），餐饮场所须安装燃气泄漏报警装置。"
+        onDelta(answer)
+        return NotebookAskResult(
+            session_id: req.session_id ?? "chat:1",
+            answer: answer,
+            citations: [KBCitation(index: 1, source_id: "source:1", title: "城镇燃气安全专项整治工作指引", excerpt: "餐饮场所须安装燃气泄漏报警装置。", location: "第3条", doc_id: "kb_1", doc_no: "住建安〔2026〕3号", doc_status: "active", superseded_by: nil, is_obsolete: false)],
+            mode: KBScenarioMode(rawValue: req.mode) ?? .policyQA,
+            global: req.global,
+            obsolete_warnings: []
+        )
+    }
+
+    func kbNotes(notebookId: String?) async throws -> KBNoteListResponse {
+        KBNoteListResponse(notes: [KBNote(id: "note:1", notebook_id: notebookId, title: "燃气口径摘要", content: "须安装泄漏报警装置。", note_type: "ai", created_at: nil, updated_at: nil)])
+    }
+    func kbCreateNote(notebookId: String, title: String, content: String, noteType: String) async throws -> KBNoteSingleResponse {
+        KBNoteSingleResponse(note: KBNote(id: "note:new", notebook_id: notebookId, title: title, content: content, note_type: noteType, created_at: nil, updated_at: nil))
+    }
+    func kbUpdateNote(noteId: String, title: String?, content: String?) async throws -> KBNoteSingleResponse {
+        KBNoteSingleResponse(note: KBNote(id: noteId, notebook_id: "notebook:1", title: title ?? "笔记", content: content ?? "", note_type: "human", created_at: nil, updated_at: nil))
+    }
+    func kbDeleteNote(noteId: String) async throws -> OkResult { OkResult(ok: true) }
+    func kbPromoteNote(noteId: String, notebookId: String) async throws -> NotebookSourceSingleResponse {
+        try await kbAddTextSource(notebookId: notebookId, title: "【沉淀笔记】燃气口径摘要", content: "须安装泄漏报警装置。")
+    }
+
+    func kbPodcasts() async throws -> KBPodcastListResponse { KBPodcastListResponse(episodes: []) }
+    func kbGeneratePodcast(notebookId: String?, sourceIds: [String]?, episodeName: String, instructions: String?) async throws -> KBPodcastSingleResponse {
+        KBPodcastSingleResponse(episode: KBPodcastEpisode(id: "ep:1", name: episodeName, notebook_id: notebookId, status: "queued", audio_available: false, audio_url: nil, error: nil, created_at: nil))
+    }
+    func kbPodcastAudioData(episodeId: String) async throws -> Data { Data() }
+    func kbCreateTaskFromAnswer(_ req: KBToTaskRequest) async throws -> KBToTaskResponse {
+        let task = TaskRow(task_id: "t_kb_1", request_id: "kb_1", source_title: req.source_title ?? "知识库问答", item: req.item, units: req.units, direction: req.direction, deadline: req.deadline, deadline_text: nil, quote: req.quote, source: "知识库问答", status: "open", progress: [], created_at: 0, updated_at: 0, due: "later")
+        return KBToTaskResponse(task: task)
+    }
+    func kbMigrateToNotebook() async throws -> KBMigrationReport {
+        KBMigrationReport(total: 1, created: 1, updated: 0, skipped: 0, errors: [])
+    }
+
     // MARK: - R4 Tasks, Meetings, Weekly, Usage, Settings, Devices & Google Setup
 
     func tasks(status: String) async throws -> TaskList {

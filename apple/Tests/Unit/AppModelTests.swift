@@ -343,7 +343,7 @@ final class AppModelTests: XCTestCase {
             defaults.removePersistentDomain(forName: suiteName)
         }
 
-        XCTAssertEqual(OATab.allCases.map(\.rawValue), ["review", "tasks", "assistant", "kb", "weekly", "settings"])
+        XCTAssertEqual(OATab.allCases.map(\.rawValue), ["review", "tasks", "kb", "weekly", "settings"])
         XCTAssertEqual(OATab.allCases.map(\.accessibilityId), [
             "oa.tab.review", "oa.tab.tasks", "oa.tab.kb", "oa.tab.weekly", "oa.tab.settings",
         ])

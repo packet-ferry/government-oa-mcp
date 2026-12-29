@@ -121,6 +121,31 @@ protocol APIClientProtocol: Sendable {
     func kbExportMarkdown() async throws -> Data
     func kbExportJson() async throws -> Data
 
+    // Smart Notebook (Open Notebook)
+    func kbNotebookStatus() async throws -> NotebookStatusResponse
+    func kbNotebooks() async throws -> NotebookListResponse
+    func kbCreateNotebook(name: String, description: String) async throws -> NotebookSingleResponse
+    func kbSources(notebookId: String?) async throws -> NotebookSourceListResponse
+    func kbSourceDetail(_ sourceId: String) async throws -> NotebookSourceDetail
+    func kbAddTextSource(notebookId: String, title: String, content: String) async throws -> NotebookSourceSingleResponse
+    func kbAddUrlSource(notebookId: String, url: String, title: String?) async throws -> NotebookSourceSingleResponse
+    func kbAddFileSource(notebookId: String, filename: String, mimeType: String, data: Data, title: String?) async throws -> NotebookSourceSingleResponse
+    func kbUnlinkSource(notebookId: String, sourceId: String) async throws -> OkResult
+    func kbSessions(notebookId: String) async throws -> KBSessionListResponse
+    func kbSessionDetail(_ sessionId: String) async throws -> KBChatSession
+    func kbDeleteSession(_ sessionId: String) async throws -> OkResult
+    func kbChatStream(_ req: NotebookAskRequest, onDelta: @escaping @Sendable (String) -> Void) async throws -> NotebookAskResult
+    func kbNotes(notebookId: String?) async throws -> KBNoteListResponse
+    func kbCreateNote(notebookId: String, title: String, content: String, noteType: String) async throws -> KBNoteSingleResponse
+    func kbUpdateNote(noteId: String, title: String?, content: String?) async throws -> KBNoteSingleResponse
+    func kbDeleteNote(noteId: String) async throws -> OkResult
+    func kbPromoteNote(noteId: String, notebookId: String) async throws -> NotebookSourceSingleResponse
+    func kbPodcasts() async throws -> KBPodcastListResponse
+    func kbGeneratePodcast(notebookId: String?, sourceIds: [String]?, episodeName: String, instructions: String?) async throws -> KBPodcastSingleResponse
+    func kbPodcastAudioData(episodeId: String) async throws -> Data
+    func kbCreateTaskFromAnswer(_ req: KBToTaskRequest) async throws -> KBToTaskResponse
+    func kbMigrateToNotebook() async throws -> KBMigrationReport
+
     // R4 Tasks, Meetings, Weekly, Usage, Settings, Devices & Google Setup
     func tasks(status: String) async throws -> TaskList
     func tasks(status: String, direction: String?, unit: String?) async throws -> TaskList
@@ -650,6 +675,173 @@ final class APIClient: APIClientProtocol, @unchecked Sendable {
 
     func kbExportJson() async throws -> Data {
         try await getData("/kb/export.json")
+    }
+
+    // MARK: - Smart Notebook (Open Notebook)
+
+    private func encSeg(_ value: String) -> String {
+        var allowed = CharacterSet.urlPathAllowed
+        allowed.remove(charactersIn: "/:?#")
+        return value.addingPercentEncoding(withAllowedCharacters: allowed) ?? value
+    }
+
+    func kbNotebookStatus() async throws -> NotebookStatusResponse {
+        try await get("/kb/status")
+    }
+
+    func kbNotebooks() async throws -> NotebookListResponse {
+        try await get("/kb/notebooks")
+    }
+
+    func kbCreateNotebook(name: String, description: String) async throws -> NotebookSingleResponse {
+        try await post("/kb/notebooks", ["name": name, "description": description])
+    }
+
+    func kbSources(notebookId: String?) async throws -> NotebookSourceListResponse {
+        if let nbId = notebookId, !nbId.isEmpty {
+            return try await get("/kb/notebooks/\(encSeg(nbId))/sources")
+        }
+        return try await get("/kb/sources")
+    }
+
+    func kbSourceDetail(_ sourceId: String) async throws -> NotebookSourceDetail {
+        try await get("/kb/sources/\(encSeg(sourceId))")
+    }
+
+    func kbAddTextSource(notebookId: String, title: String, content: String) async throws -> NotebookSourceSingleResponse {
+        try await post("/kb/notebooks/\(encSeg(notebookId))/sources/text", ["title": title, "content": content], timeout: 120)
+    }
+
+    func kbAddUrlSource(notebookId: String, url: String, title: String?) async throws -> NotebookSourceSingleResponse {
+        var body: [String: Any] = ["url": url]
+        if let title, !title.isEmpty { body["title"] = title }
+        return try await post("/kb/notebooks/\(encSeg(notebookId))/sources/url", body, timeout: 120)
+    }
+
+    func kbAddFileSource(notebookId: String, filename: String, mimeType: String, data: Data, title: String?) async throws -> NotebookSourceSingleResponse {
+        var body: [String: Any] = [
+            "filename": filename,
+            "mime_type": mimeType,
+            "data_base64": data.base64EncodedString(),
+        ]
+        if let title, !title.isEmpty { body["title"] = title }
+        return try await post("/kb/notebooks/\(encSeg(notebookId))/sources/file", body, timeout: 300)
+    }
+
+    func kbUnlinkSource(notebookId: String, sourceId: String) async throws -> OkResult {
+        try await post("/kb/notebooks/\(encSeg(notebookId))/sources/unlink", ["source_id": sourceId])
+    }
+
+    func kbSessions(notebookId: String) async throws -> KBSessionListResponse {
+        let path = buildPath("/kb/sessions", query: [("notebook_id", notebookId)])
+        return try await get(path)
+    }
+
+    func kbSessionDetail(_ sessionId: String) async throws -> KBChatSession {
+        try await get("/kb/sessions/\(encSeg(sessionId))")
+    }
+
+    func kbDeleteSession(_ sessionId: String) async throws -> OkResult {
+        try await post("/kb/sessions/\(encSeg(sessionId))/delete", [:])
+    }
+
+    func kbChatStream(_ reqBody: NotebookAskRequest, onDelta: @escaping @Sendable (String) -> Void) async throws -> NotebookAskResult {
+        let raw = try JSONEncoder().encode(reqBody)
+        var req = try signedRequest("/api/v1/kb/chat", rawBody: raw, timeout: 300)
+        req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        let (bytes, response) = try await session.bytes(for: req)
+        guard let http = response as? HTTPURLResponse else {
+            throw APIError.network("无效响应")
+        }
+        let ct = (http.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased()
+        if !(200..<300).contains(http.statusCode) {
+            var errData = Data()
+            for try await b in bytes { errData.append(b) }
+            if let envelope = try? JSONDecoder().decode(APIErrorEnvelope.self, from: errData) {
+                throw APIError.server(code: envelope.error.code, message: envelope.error.message, status: http.statusCode)
+            }
+            throw APIError.server(code: "HTTP_\(http.statusCode)", message: "问答请求失败（\(http.statusCode)）", status: http.statusCode)
+        }
+        if !ct.contains("text/event-stream") {
+            var data = Data()
+            for try await b in bytes { data.append(b) }
+            return try JSONDecoder().decode(NotebookAskResult.self, from: data)
+        }
+        var accumulated = ""
+        var finalResult: NotebookAskResult?
+        let decoder = JSONDecoder()
+        for try await line in bytes.lines {
+            guard line.hasPrefix("data:") else { continue }
+            let payload = String(line.dropFirst(5)).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !payload.isEmpty, payload != "[DONE]", let d = payload.data(using: .utf8) else { continue }
+            if let ev = try? decoder.decode(NotebookSSEEvent.self, from: d) {
+                if ev.type == "delta", let text = ev.text {
+                    accumulated += text
+                    onDelta(text)
+                } else if ev.type == "done", let res = ev.result {
+                    finalResult = res
+                } else if ev.type == "error" {
+                    throw APIError.server(code: "INTERNAL", message: ev.message ?? "生成回答失败", status: 500)
+                }
+            }
+        }
+        if let finalResult { return finalResult }
+        return NotebookAskResult(
+            session_id: reqBody.session_id,
+            answer: accumulated,
+            citations: [],
+            mode: KBScenarioMode(rawValue: reqBody.mode) ?? .free,
+            global: reqBody.global,
+            obsolete_warnings: []
+        )
+    }
+
+    func kbNotes(notebookId: String?) async throws -> KBNoteListResponse {
+        let path = buildPath("/kb/notes", query: [("notebook_id", notebookId)])
+        return try await get(path)
+    }
+
+    func kbCreateNote(notebookId: String, title: String, content: String, noteType: String) async throws -> KBNoteSingleResponse {
+        try await post("/kb/notes", ["notebook_id": notebookId, "title": title, "content": content, "note_type": noteType])
+    }
+
+    func kbUpdateNote(noteId: String, title: String?, content: String?) async throws -> KBNoteSingleResponse {
+        var body: [String: Any] = [:]
+        if let title { body["title"] = title }
+        if let content { body["content"] = content }
+        return try await post("/kb/notes/\(encSeg(noteId))/update", body)
+    }
+
+    func kbDeleteNote(noteId: String) async throws -> OkResult {
+        try await post("/kb/notes/\(encSeg(noteId))/delete", [:])
+    }
+
+    func kbPromoteNote(noteId: String, notebookId: String) async throws -> NotebookSourceSingleResponse {
+        try await post("/kb/notes/\(encSeg(noteId))/promote", ["notebook_id": notebookId], timeout: 120)
+    }
+
+    func kbPodcasts() async throws -> KBPodcastListResponse {
+        try await get("/kb/podcasts")
+    }
+
+    func kbGeneratePodcast(notebookId: String?, sourceIds: [String]?, episodeName: String, instructions: String?) async throws -> KBPodcastSingleResponse {
+        var body: [String: Any] = ["episode_name": episodeName]
+        if let notebookId { body["notebook_id"] = notebookId }
+        if let sourceIds, !sourceIds.isEmpty { body["source_ids"] = sourceIds }
+        if let instructions, !instructions.isEmpty { body["instructions"] = instructions }
+        return try await post("/kb/podcasts/generate", body, timeout: 120)
+    }
+
+    func kbPodcastAudioData(episodeId: String) async throws -> Data {
+        try await getData("/kb/podcasts/\(encSeg(episodeId))/audio", timeout: 300)
+    }
+
+    func kbCreateTaskFromAnswer(_ req: KBToTaskRequest) async throws -> KBToTaskResponse {
+        try await postJSON("/kb/actions/to-task", body: req)
+    }
+
+    func kbMigrateToNotebook() async throws -> KBMigrationReport {
+        try await post("/kb/migrate", [:], timeout: 300)
     }
 
     // MARK: - R4 督办、周报、用量、设置、设备与 Google 集成
