@@ -182,7 +182,7 @@ export interface NotebookProvider {
   createTextSource(input: CreateSourceTextInput): Promise<NotebookSource>;
   createUrlSource(input: CreateSourceUrlInput): Promise<NotebookSource>;
   createFileSource(input: CreateSourceFileInput): Promise<NotebookSource>;
-  updateSource(sourceId: string, patch: { title?: string; content?: string }): Promise<NotebookSource>;
+  updateSource(sourceId: string, patch: { title?: string; content?: string; topics?: string[] }): Promise<NotebookSource>;
   linkSourceToNotebook(notebookId: string, sourceId: string): Promise<void>;
   unlinkSourceFromNotebook(notebookId: string, sourceId: string): Promise<void>;
   deleteSource(sourceId: string): Promise<void>;

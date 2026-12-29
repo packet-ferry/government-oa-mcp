@@ -351,7 +351,7 @@ export class NotebookService {
     return this.enrichSource(src);
   }
 
-  /** 原地标注失效政策：不挪动笔记本，仅更新来源标题加前缀并在正文顶部追加失效声明。 */
+  /** 原地标注失效政策：不挪动笔记本，在原笔记本重建带失效横幅的新版本（同步更新向量索引）并替换旧来源映射。 */
   async markPolicyStatus(
     oldDoc: { doc_id: string; title: string; doc_no?: string | null },
     status: "superseded" | "repealed",
@@ -363,10 +363,17 @@ export class NotebookService {
     const detail = await this.provider.getSource(link.source_id);
     const nextTitle = formatObsoleteTitle(detail.title || oldDoc.title, status, newDoc);
     const nextContent = prependObsoleteBanner(detail.full_text || "", status, today(), newDoc);
-    await this.provider.updateSource(link.source_id, { title: nextTitle, content: nextContent });
+    const targetNotebooks = detail.notebook_ids.length ? detail.notebook_ids : [link.notebook_id];
+    const primaryNb = targetNotebooks[0]!;
+    // Open Notebook 的 PUT /api/sources/{id} 仅改标题/标签，因此重建带失效横幅的文本源以同步向量，再挂回原笔记本并删除旧源
+    const created = await this.provider.createTextSource({ notebook_id: primaryNb, title: nextTitle, content: nextContent });
+    for (const nbId of targetNotebooks.slice(1)) {
+      await this.provider.linkSourceToNotebook(nbId, created.id).catch(() => undefined);
+    }
+    await this.provider.deleteSource(link.source_id).catch(() => undefined);
     this.db
-      .prepare("UPDATE kb_notebook_links SET source_title = ?, synced_status = ?, updated_at = ? WHERE link_id = ?")
-      .run(nextTitle, status, Date.now(), link.link_id);
+      .prepare("UPDATE kb_notebook_links SET source_id = ?, source_title = ?, synced_status = ?, updated_at = ? WHERE link_id = ?")
+      .run(created.id, nextTitle, status, Date.now(), link.link_id);
     return true;
   }
 
