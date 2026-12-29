@@ -1,13 +1,13 @@
 import SwiftUI
 
 enum KBSubTab: String, CaseIterable, Hashable {
+    case notebook
     case local
-    case cloud
 
     var label: String {
         switch self {
-        case .local: return "政策检索与问答"
-        case .cloud: return "Google Docs 云端分卷"
+        case .notebook: return "智能笔记本"
+        case .local: return "政策台账"
         }
     }
 }
@@ -16,7 +16,7 @@ struct KnowledgeBaseView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.oaTokens) private var tokens
 
-    @State private var subTab: KBSubTab = .local
+    @State private var subTab: KBSubTab = .notebook
 
     // Local KB
     @State private var statusFilter = "active"
@@ -41,10 +41,10 @@ struct KnowledgeBaseView: View {
             VStack(spacing: 0) {
                 topBar
 
-                if subTab == .local {
-                    localKBContent
+                if subTab == .notebook {
+                    KBNotebookChatView()
                 } else {
-                    cloudVolumesContent
+                    localKBContent
                 }
             }
         }
@@ -68,24 +68,23 @@ struct KnowledgeBaseView: View {
                     Text("知识库")
                         .font(OATypography.sectionTitle)
                         .foregroundStyle(tokens.fg)
-                    Text("本机政策全文检索问答与 Google Docs 云端分卷同步")
+                    Text("Open Notebook 全能知识问答、OA 全量查询与政策台账")
                         .font(OATypography.meta)
                         .foregroundStyle(tokens.muted)
                 }
                 Spacer()
-                Button("刷新") {
-                    Task {
-                        if subTab == .local { await loadLocalKB() }
-                        else { await loadCloudVolumes() }
+                if subTab == .local {
+                    Button("刷新") {
+                        Task { await loadLocalKB() }
                     }
+                    .buttonStyle(OAGhostButtonStyle(compact: true))
                 }
-                .buttonStyle(OAGhostButtonStyle(compact: true))
             }
 
             OASegmentedPicker(
                 options: [
+                    OASegmentedOption(value: KBSubTab.notebook, label: KBSubTab.notebook.label, accessibilityId: "oa.kb.tab.notebook"),
                     OASegmentedOption(value: KBSubTab.local, label: KBSubTab.local.label, count: docs.count, accessibilityId: "oa.kb.tab.local"),
-                    OASegmentedOption(value: KBSubTab.cloud, label: KBSubTab.cloud.label, count: volumes.count, accessibilityId: "oa.kb.tab.cloud"),
                 ],
                 selection: $subTab,
                 compact: true
