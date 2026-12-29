@@ -32,6 +32,9 @@ export class PublishStore {
  CREATE TABLE IF NOT EXISTS policy_documents(document_id TEXT PRIMARY KEY,title TEXT NOT NULL,revision TEXT NOT NULL,synced_at INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS policy_chunks(chunk_id INTEGER PRIMARY KEY,document_id TEXT NOT NULL,text TEXT NOT NULL);
  CREATE VIRTUAL TABLE IF NOT EXISTS policy_fts USING fts5(text,tokenize='trigram');
+ CREATE TRIGGER IF NOT EXISTS policy_chunks_ai AFTER INSERT ON policy_chunks BEGIN INSERT INTO policy_fts(rowid,text) VALUES(new.chunk_id,new.text); END;
+ CREATE TRIGGER IF NOT EXISTS policy_chunks_ad AFTER DELETE ON policy_chunks BEGIN DELETE FROM policy_fts WHERE rowid=old.chunk_id; END;
+ INSERT INTO policy_fts(rowid,text) SELECT chunk_id,text FROM policy_chunks WHERE chunk_id NOT IN (SELECT rowid FROM policy_fts);
  CREATE TABLE IF NOT EXISTS sync_lock(id INTEGER PRIMARY KEY CHECK(id=1),token TEXT NOT NULL,expires_at INTEGER NOT NULL);
  `);
   }
@@ -79,15 +82,84 @@ export class PublishStore {
       )
       .all();
   }
+  enqueuePolicyStatusNotice(input: {
+    oldDoc: { doc_id: string; title: string; doc_no: string | null };
+    status: "superseded" | "repealed";
+    newDoc?: { title: string; doc_no: string | null };
+    at: string;
+  }) {
+    const action = input.status === "superseded" ? "已被替代" : "已废止";
+    const oldRef = input.oldDoc.doc_no ? `《${input.oldDoc.title}》（${input.oldDoc.doc_no}）` : `《${input.oldDoc.title}》`;
+    const newRef = input.newDoc
+      ? input.newDoc.doc_no
+        ? `《${input.newDoc.title}》（${input.newDoc.doc_no}）`
+        : `《${input.newDoc.title}》`
+      : null;
+    const payload: ReleasePayload = {
+      collection: "政策与办事依据",
+      title: `【政策效力变更】${input.oldDoc.title}（${action}）`,
+      time: input.at,
+      domains: ["政策效力变更"],
+      source: "本地政策库自动同步",
+      keywords: [action, ...(input.oldDoc.doc_no ? [input.oldDoc.doc_no] : [])],
+      text: newRef
+        ? `原文件 ${oldRef} 已于 ${input.at} 标记为“${action}”，替代文件为 ${newRef}。后续引用或答复口径请以新文件为准，勿再沿用旧文规定。`
+        : `原文件 ${oldRef} 已于 ${input.at} 标记为“${action}”。后续引用或答复口径请勿再沿用该文件规定。`,
+    };
+    const id = `policy_notice_${digest(`${input.oldDoc.doc_id}:${input.status}:${newRef ?? ""}`)}`;
+    const hash = digest(JSON.stringify(payload));
+    this.publish(id, payload, hash);
+    return this.enqueue(id, "政策与办事依据");
+  }
   search(q: string) {
-    if (!q.trim()) return [];
-    return this.db
-      .prepare(
-        "SELECT c.chunk_id,d.document_id,d.title,d.synced_at,c.text FROM policy_chunks c JOIN policy_documents d USING(document_id) WHERE instr(c.text,?)>0 LIMIT 20",
-      )
-      .all(q.slice(0, 200))
-      .map((r) => ({
-        ...r,
+    const trimmed = q.trim().slice(0, 200);
+    if (!trimmed) return [];
+    const terms = trimmed
+      .split(/[\s,，、;；。.?？!！]+/)
+      .map((t) => t.replace(/"/g, "").trim())
+      .filter(Boolean)
+      .slice(0, 8);
+    if (!terms.length) return [];
+    const long = terms.filter((t) => [...t].length >= 3);
+    const short = terms.filter((t) => [...t].length < 3);
+    const hits = new Map<
+      number,
+      { score: number; row: { chunk_id: number; document_id: string; title: string; synced_at: number; text: string } }
+    >();
+    const add = (
+      r: { chunk_id: number; document_id: string; title: string; synced_at: number; text: string },
+      score: number,
+    ) => {
+      const cur = hits.get(r.chunk_id);
+      if (cur) cur.score += score;
+      else hits.set(r.chunk_id, { score, row: r });
+    };
+    if (long.length) {
+      const match = long.map((t) => `"${t}"`).join(" OR ");
+      const rows = this.db
+        .prepare(
+          "SELECT c.chunk_id,d.document_id,d.title,d.synced_at,c.text,bm25(policy_fts) AS rank FROM policy_fts JOIN policy_chunks c ON c.chunk_id=policy_fts.rowid JOIN policy_documents d USING(document_id) WHERE policy_fts MATCH ? ORDER BY rank LIMIT 40",
+        )
+        .all(match) as { chunk_id: number; document_id: string; title: string; synced_at: number; text: string; rank: number }[];
+      for (const r of rows) add(r, 1 + Math.min(5, -r.rank));
+    }
+    for (const t of short) {
+      const rows = this.db
+        .prepare(
+          "SELECT c.chunk_id,d.document_id,d.title,d.synced_at,c.text FROM policy_chunks c JOIN policy_documents d USING(document_id) WHERE instr(c.text,?)>0 LIMIT 40",
+        )
+        .all(t) as { chunk_id: number; document_id: string; title: string; synced_at: number; text: string }[];
+      for (const r of rows) add(r, 0.5);
+    }
+    return [...hits.values()]
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 20)
+      .map(({ row: r }) => ({
+        chunk_id: r.chunk_id,
+        document_id: r.document_id,
+        title: r.title,
+        synced_at: r.synced_at,
+        text: r.text,
         doc_id: `cloud:${r.document_id}`,
         location: `chunk:${r.chunk_id}`,
       }));

@@ -33,6 +33,11 @@ async function main() {
       new GoogleDrive(auth, c.folder_id),
       c.max_utf16_units,
       c.chunk_units,
+      (ev) => {
+        process.stdout.write(
+          `[cloud] 已创建新分卷：${ev.collection}—第 ${ev.seq} 卷，请挂入 NotebookLM：${ev.url}\n`,
+        );
+      },
     );
   let stopped = false;
   for (const sig of ["SIGINT", "SIGTERM"] as const)
