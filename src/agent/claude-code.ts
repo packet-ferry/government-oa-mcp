@@ -10,7 +10,7 @@ import { PROJECT_ROOT } from "../core/config.js";
 import { OaError } from "../core/errors.js";
 import { log } from "../core/log.js";
 import type { ChatMessage } from "./llm.js";
-import { ARCHIVE_JSON, CardSchema, systemPrompt, type ReviewResult } from "./reviewer.js";
+import { ARCHIVE_JSON, ArchiveSchema, CardSchema, systemPrompt, type Archive, type ReviewResult } from "./reviewer.js";
 
 const MCP_NAME = "oa";
 const ALLOWED = ["read_document", "read_attachment", "search_attachment", "search_knowledge", "search_tasks"].map((t) => `mcp__${MCP_NAME}__${t}`);
@@ -40,7 +40,15 @@ export const CARD_JSON_SCHEMA = {
 
 const ASK_JSON_SCHEMA = {
   type: "object",
-  properties: { answer: { type: "string" }, revised_opinion: { type: ["string", "null"], description: "如需修改拟办意见则给出新草稿，否则 null" } },
+  properties: {
+    answer: { type: "string" },
+    revised_opinion: { type: ["string", "null"], description: "如需修改拟办意见则给出新草稿，否则 null" },
+    revised_tasks: {
+      type: ["array", "null"],
+      description: "仅当用户想法同时改变了督办责任单位、截止日期或增减事项时，给出调整后的完整督办列表；未涉及督办变动则为 null",
+      items: ARCHIVE_JSON.properties.tasks.items,
+    },
+  },
   required: ["answer", "revised_opinion"],
 };
 
@@ -185,14 +193,16 @@ export class ClaudeCodeReviewer {
     }
   }
 
-  async ask(requestId: string, prior: ChatMessage[], question: string): Promise<{ answer: string; revised_opinion: string | null; usage: { input: number; output: number } }> {
+  async ask(requestId: string, prior: ChatMessage[], question: string): Promise<{ answer: string; revised_opinion: string | null; revised_tasks: Archive["tasks"] | null; usage: { input: number; output: number } }> {
     const context = prior.map((m) => `${m.role === "user" ? "用户" : "助手"}：${"content" in m ? m.content : ""}`).join("\n");
-    const system = `${systemPrompt(this.app).replace("- 最后必须调用 finish_card 结束。", "")}\n现在用户在追问这件公文（request_id=${requestId}）。简洁回答；如需修改拟办意见，在 revised_opinion 中给出新草稿，否则为 null。`;
-    const prompt = `此前的上下文：\n${context}\n\n用户的问题：${question}`;
+    const system = `${systemPrompt(this.app).replace("- 最后必须调用 finish_card 结束。", "")}\n现在用户在追问或指导修改这件公文（request_id=${requestId}）。简洁回答；如需根据用户想法修改拟办意见，在 revised_opinion 中给出新草稿，否则为 null；若用户的想法同时改变了督办责任单位、截止期限或需增减事项，在 revised_tasks 中给出调整后的完整督办列表（否则为 null）。`;
+    const prompt = `此前的上下文：\n${context}\n\n用户的问题或修改想法：${question}`;
     const r = await this.run(requestId, prompt, system, ASK_JSON_SCHEMA);
-    const so = (r.structured_output ?? {}) as { answer?: unknown; revised_opinion?: unknown };
+    const so = (r.structured_output ?? {}) as { answer?: unknown; revised_opinion?: unknown; revised_tasks?: unknown };
     if (r.is_error || typeof so.answer !== "string") throw new OaError("INTERNAL", `${this.cliName} 未给出有效回答：${String(r.result ?? "").slice(0, 200)}`);
     const rev = typeof so.revised_opinion === "string" && so.revised_opinion.trim() ? so.revised_opinion.trim().slice(0, 2000) : null;
-    return { answer: so.answer, revised_opinion: rev, usage: this.usage(r) };
+    const parsedTasks = so.revised_tasks != null ? ArchiveSchema.shape.tasks.safeParse(so.revised_tasks) : null;
+    const revised_tasks = parsedTasks?.success ? parsedTasks.data : null;
+    return { answer: so.answer, revised_opinion: rev, revised_tasks, usage: this.usage(r) };
   }
 }

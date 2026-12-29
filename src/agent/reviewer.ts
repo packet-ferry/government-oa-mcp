@@ -357,27 +357,43 @@ export async function askAboutDocument(
   history: ChatMessage[],
   question: string,
   opts: ReviewOptions,
-): Promise<{ answer: string; revised_opinion: string | null; usage: { input: number; output: number }; transcript: ChatMessage[] }> {
+): Promise<{ answer: string; revised_opinion: string | null; revised_tasks: Archive["tasks"] | null; usage: { input: number; output: number }; transcript: ChatMessage[] }> {
   const tools: ToolDef[] = [
     ...TOOLS.filter((t) => t.name !== "finish_card"),
-    { name: "revise_opinion", description: "提出修改后的拟办意见草稿（只是草稿，需用户在网页上确认）", parameters: { type: "object", properties: { opinion: { type: "string" } }, required: ["opinion"] } },
+    {
+      name: "revise_opinion",
+      description: "提出修改后的拟办意见草稿（只是草稿，需用户在网页上确认）。若用户的修改想法同时改变了督办责任单位、截止期限或事项内容，可一并传入调整后的完整 tasks 数组。",
+      parameters: {
+        type: "object",
+        properties: {
+          opinion: { type: "string" },
+          tasks: ARCHIVE_JSON.properties.tasks,
+        },
+        required: ["opinion"],
+      },
+    },
   ];
-  const system = `${systemPrompt(app)}\n现在用户在追问这件公文（request_id=${requestId}），请简洁回答；如需修改拟办意见，调用 revise_opinion。`;
+  const system = `${systemPrompt(app)}\n现在用户在追问这件公文（request_id=${requestId}），请简洁回答；如需根据用户想法修改拟办意见，调用 revise_opinion（若同时涉及督办责任单位、期限或事项调整，一并传入 tasks）。`;
   const messages: ChatMessage[] = [...history, { role: "user", content: question }];
   const usage = { input: 0, output: 0 };
   let revised: string | null = null;
+  let revisedTasks: Archive["tasks"] | null = null;
   let used = 0;
   for (let step = 1; step <= opts.maxSteps; step++) {
     const res = await llm.chat({ system, messages, tools });
     usage.input += res.usage.input;
     usage.output += res.usage.output;
     messages.push({ role: "assistant", content: res.text, ...(res.toolCalls.length ? { toolCalls: res.toolCalls } : {}) });
-    if (res.toolCalls.length === 0) return { answer: res.text, revised_opinion: revised, usage, transcript: messages };
+    if (res.toolCalls.length === 0) return { answer: res.text, revised_opinion: revised, revised_tasks: revisedTasks, usage, transcript: messages };
     for (const call of res.toolCalls) {
       let out: string;
       if (call.name === "revise_opinion") {
         const op = typeof call.arguments["opinion"] === "string" ? (call.arguments["opinion"] as string).trim() : "";
         if (op && op.length <= 2000) revised = op;
+        if (call.arguments["tasks"] !== undefined) {
+          const parsedTasks = ArchiveSchema.shape.tasks.safeParse(call.arguments["tasks"]);
+          if (parsedTasks.success) revisedTasks = parsedTasks.data;
+        }
         out = JSON.stringify({ ok: !!op, note: "草稿已记录，需用户确认" });
       } else if (call.name === "finish_card") out = JSON.stringify({ error: "追问中不可用" });
       else {
