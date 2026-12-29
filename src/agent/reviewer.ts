@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { App } from "../app.js";
 import { OaError, toErrorPayload } from "../core/errors.js";
 import { log } from "../core/log.js";
-import type { ChatMessage, LlmClient, ToolDef } from "./llm.js";
+import type { ChatMessage, LlmClient, ToolChoice, ToolDef } from "./llm.js";
 
 import { ArchiveSchema, ARCHIVE_JSON, EMPTY_ARCHIVE, type Archive } from "../memory/archive-types.js";
 export { ArchiveSchema, ARCHIVE_JSON, EMPTY_ARCHIVE, type Archive };
@@ -208,6 +208,20 @@ export async function runTool(app: App, requestId: string, name: string, args: R
   }
 }
 
+function formatNoToolCallError(stop: string, text: string, outputTokens: number): string {
+  const s = stop.trim();
+  if (s === "length") {
+    return `模型输出被截断（finish_reason=length，输出 ${outputTokens} tokens），未完成 finish_card 调用；可调大 max_tokens 后重试`;
+  }
+  if (/content_filter|safety|recitation/i.test(s)) {
+    return `模型触发过滤或中止（finish_reason=${s}），未调用 finish_card`;
+  }
+  if (!text.trim()) {
+    return `模型返回空响应且未调用 finish_card（finish_reason=${s || "unknown"}，输出 ${outputTokens} tokens）`;
+  }
+  return `模型未调用 finish_card 完成本件（finish_reason=${s || "unknown"}）`;
+}
+
 /** 逐件批阅：返回卡片或失败原因。 */
 export async function reviewDocument(app: App, llm: LlmClient, requestId: string, title: string, opts: ReviewOptions, signal?: AbortSignal): Promise<ReviewResult> {
   const system = systemPrompt(app);
@@ -215,21 +229,36 @@ export async function reviewDocument(app: App, llm: LlmClient, requestId: string
   const usage = { input: 0, output: 0 };
   let used = 0;
   let nudged = false;
+  let forceToolChoice: ToolChoice | undefined;
   for (let step = 1; step <= opts.maxSteps; step++) {
     if (signal?.aborted) return { card: null, error: "已取消", steps: step - 1, usage, transcript: messages };
     let res;
     try {
-      res = await llm.chat({ system, messages, tools: TOOLS });
+      res = await llm.chat({ system, messages, tools: TOOLS, ...(forceToolChoice ? { toolChoice: forceToolChoice } : {}) });
     } catch (e) {
-      return { card: null, error: `大模型调用失败：${e instanceof Error ? e.message.slice(0, 200) : String(e)}`, steps: step, usage, transcript: messages };
+      if (forceToolChoice && /tool_choice/i.test(e instanceof Error ? e.message : String(e))) {
+        forceToolChoice = undefined;
+        try {
+          res = await llm.chat({ system, messages, tools: TOOLS });
+        } catch (e2) {
+          return { card: null, error: `大模型调用失败：${e2 instanceof Error ? e2.message.slice(0, 200) : String(e2)}`, steps: step, usage, transcript: messages };
+        }
+      } else {
+        return { card: null, error: `大模型调用失败：${e instanceof Error ? e.message.slice(0, 200) : String(e)}`, steps: step, usage, transcript: messages };
+      }
     }
+    forceToolChoice = undefined;
     usage.input += res.usage.input;
     usage.output += res.usage.output;
-    messages.push({ role: "assistant", content: res.text, ...(res.toolCalls.length ? { toolCalls: res.toolCalls } : {}) });
+    if (res.text || res.toolCalls.length) {
+      messages.push({ role: "assistant", content: res.text, ...(res.toolCalls.length ? { toolCalls: res.toolCalls } : {}) });
+    }
     if (res.toolCalls.length === 0) {
-      if (nudged) return { card: null, error: "模型未调用 finish_card 完成本件", steps: step, usage, transcript: messages };
+      log.warn("review no tool call", { request_id: requestId, step, nudged, stop: res.stop, text_len: res.text.length, out_usage: res.usage.output });
+      if (nudged) return { card: null, error: formatNoToolCallError(res.stop, res.text, res.usage.output), steps: step, usage, transcript: messages };
       nudged = true;
-      messages.push({ role: "user", content: "请调用 finish_card 给出本件结果。" });
+      forceToolChoice = used > 0 ? { name: "finish_card" } : "required";
+      messages.push({ role: "user", content: used > 0 ? "请立即调用 finish_card 输出本件最终结果。" : "请调用 read_document 读取本件，或调用 finish_card 给出结果。" });
       continue;
     }
     for (const call of res.toolCalls) {
