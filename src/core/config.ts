@@ -116,6 +116,7 @@ export const ConfigSchema = z.object({
     /** API Key 所在的环境变量名（Key 本身不写入配置文件） */
     api_key_env: z.string(),
     max_tokens: z.number().int().positive(),
+    reasoning_effort: z.enum(["low", "medium", "high"]).optional(),
     timeout_ms: z.number().int().positive(),
     max_steps: z.number().int().positive(),
     tool_result_chars: z.number().int().positive(),
@@ -236,6 +237,7 @@ export function defaultConfig(): Config {
       model: "claude-sonnet-5-5",
       api_key_env: "ANTHROPIC_API_KEY",
       max_tokens: 16384,
+      reasoning_effort: "medium",
       timeout_ms: 120_000,
       max_steps: 14,
       tool_result_chars: 12_000,

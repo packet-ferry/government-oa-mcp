@@ -22,6 +22,8 @@ export const SettingsPatchSchema = z
         model: z.string().max(100),
         base_url: z.string().url().max(300).or(z.literal("")),
         api_key_env: z.string().regex(ENV_NAME),
+        max_tokens: z.number().int().min(1024).max(65536),
+        reasoning_effort: z.enum(["low", "medium", "high"]),
         max_steps: z.number().int().min(3).max(40),
         tool_result_chars: z.number().int().min(2000).max(40000),
         total_chars: z.number().int().min(10000).max(300000),
@@ -46,7 +48,7 @@ export const SettingsPatchSchema = z
       .object({
         role: z.string().min(1).max(100),
         supervised_units: z.array(z.string().min(1).max(30)).min(1).max(20),
-        domains: z.array(z.string().min(1).max(20)).min(1).max(30),
+        domains: z.array(z.string().min(1).max(40)).min(1).max(30),
         style_rules: z.array(z.string().min(1).max(300)).max(30),
         default_opinion_when_no_task: z.string().min(1).max(100),
       })

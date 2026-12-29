@@ -328,20 +328,43 @@ export class Memory {
       .slice(0, 200);
   }
 
-  /** 智能体用：检索未办结事项（关键词命中事项、单位、来源标题、依据） */
-  searchTasks(query: string, excludeRequestId?: string) {
+  /** 智能体用：检索未办结事项（关键词命中优先，同时附带近期未办结台账，避免换词漏召回） */
+  searchTasks(query = "", excludeRequestId?: string) {
     const terms = query.split(/[\s,，、;；]+/).map((t) => t.trim()).filter((t) => [...t].length >= 2).slice(0, 10);
-    if (!terms.length) return [];
-    return this.listTasks({ status: "open" })
-      .filter((t) => t.request_id !== excludeRequestId)
-      .map((t) => {
-        const hay = `${t.item} ${t.units.join(" ")} ${t.source_title} ${t.quote ?? ""}`;
-        return { t, n: terms.filter((x) => hay.includes(x)).length };
-      })
+    const open = this.listTasks({ status: "open" }).filter((t) => t.request_id !== excludeRequestId);
+    const format = (t: TaskRow, matched: boolean) => ({
+      task_id: t.task_id,
+      item: t.item,
+      units: t.units,
+      direction: t.direction,
+      deadline: t.deadline,
+      source_title: t.source_title,
+      status: t.status,
+      last_progress: t.progress.at(-1)?.text ?? null,
+      matched,
+    });
+    if (!terms.length) {
+      return [...open]
+        .sort((a, b) => b.updated_at - a.updated_at)
+        .slice(0, 20)
+        .map((t) => format(t, false));
+    }
+    const scored = open.map((t) => {
+      const hay = `${t.item} ${t.units.join(" ")} ${t.source_title} ${t.quote ?? ""}`;
+      return { t, n: terms.filter((x) => hay.includes(x)).length };
+    });
+    const matched = scored
       .filter((x) => x.n > 0)
-      .sort((a, b) => b.n - a.n)
-      .slice(0, 10)
-      .map(({ t }) => ({ task_id: t.task_id, item: t.item, units: t.units, direction: t.direction, deadline: t.deadline, source_title: t.source_title, status: t.status, last_progress: t.progress.at(-1)?.text ?? null }));
+      .sort((a, b) => b.n - a.n || b.t.updated_at - a.t.updated_at)
+      .slice(0, 15)
+      .map((x) => format(x.t, true));
+    const matchedIds = new Set(matched.map((x) => x.task_id));
+    const rest = open
+      .filter((t) => !matchedIds.has(t.task_id))
+      .sort((a, b) => b.updated_at - a.updated_at)
+      .slice(0, Math.max(0, 20 - matched.length))
+      .map((t) => format(t, false));
+    return [...matched, ...rest];
   }
 
   /** 线索：这些名称此前出现在哪些已入库公文中 */
@@ -426,18 +449,30 @@ export class Memory {
           )
           .run(`t_${randomUUID().slice(0, 8)}`, card.request_id, card.title, i + 1, t.item, JSON.stringify(t.units), t.direction, t.deadline ?? null, t.deadline_text ?? null, t.quote, t.source, user, now, now);
       });
-      // 已有事项：回复记进展/办结，催办合并改期限。同一来源公文只记一次（幂等）
+      // 已有事项：回复记进展/办结，合并/补充改标题、单位与期限。同一来源公文只记一次（幂等）
       for (const l of a.task_links ?? []) {
         const r = this.db.prepare("SELECT * FROM tasks WHERE task_id = ?").get(l.task_id) as Record<string, unknown> | undefined;
         if (!r) continue;
         const t = this.taskRow(r);
         if (t.progress.some((p) => p.src === card.request_id)) continue;
-        const verb = { progress: "办理回复", done: "办理回复（办结）", merge: "催办/补充通知" }[l.action];
-        const note = `${verb}《${card.title}》${l.note ? `：${l.note}` : ""}${l.action === "merge" && l.new_deadline ? `；截止日期改为 ${l.new_deadline}` : ""}`;
+        const verb = { progress: "办理回复", done: "办理回复（办结）", merge: "合并/补充" }[l.action];
+        const mergedItem = l.action === "merge" ? l.merged_item?.trim().slice(0, 300) : "";
+        const itemChanged = !!mergedItem && mergedItem !== t.item;
+        const nextItem = itemChanged ? mergedItem : t.item;
+        const addUnits = l.action === "merge" && l.add_units?.length ? l.add_units.map((u) => u.trim()).filter(Boolean) : [];
+        const nextUnits = [...new Set([...t.units, ...addUnits])].slice(0, 8);
+        const unitsAdded = nextUnits.filter((u) => !t.units.includes(u));
+        const changes = [
+          l.note || "",
+          itemChanged ? `事项更新为：${nextItem}` : "",
+          unitsAdded.length ? `补充单位：${unitsAdded.join("、")}` : "",
+          l.action === "merge" && l.new_deadline ? `截止日期改为 ${l.new_deadline}` : "",
+        ].filter(Boolean).join("；");
+        const note = `${verb}《${card.title}》${changes ? `：${changes}` : ""}`;
         const progress = [...t.progress, { at: now, by: user, text: note, src: card.request_id }];
         const status = l.action === "done" ? "done" : t.status === "open" && l.action === "progress" ? "doing" : t.status;
         const deadline = l.action === "merge" && l.new_deadline ? l.new_deadline : t.deadline;
-        this.db.prepare("UPDATE tasks SET progress_json = ?, status = ?, deadline = ?, updated_at = ? WHERE task_id = ?").run(JSON.stringify(progress), status, deadline, now, t.task_id);
+        this.db.prepare("UPDATE tasks SET item = ?, units_json = ?, progress_json = ?, status = ?, deadline = ?, updated_at = ? WHERE task_id = ?").run(nextItem, JSON.stringify(nextUnits), JSON.stringify(progress), status, deadline, now, t.task_id);
       }
       for (const e of a.entities ?? []) {
         this.db.prepare("INSERT OR IGNORE INTO entities(name, type, created_at) VALUES (?, ?, ?)").run(e.name.trim(), e.type, now);
