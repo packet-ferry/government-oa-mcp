@@ -34,6 +34,7 @@ export class PublishStore {
  CREATE VIRTUAL TABLE IF NOT EXISTS policy_fts USING fts5(text,tokenize='trigram');
  CREATE TRIGGER IF NOT EXISTS policy_chunks_ai AFTER INSERT ON policy_chunks BEGIN INSERT INTO policy_fts(rowid,text) VALUES(new.chunk_id,new.text); END;
  CREATE TRIGGER IF NOT EXISTS policy_chunks_ad AFTER DELETE ON policy_chunks BEGIN DELETE FROM policy_fts WHERE rowid=old.chunk_id; END;
+ CREATE TRIGGER IF NOT EXISTS policy_chunks_au AFTER UPDATE ON policy_chunks BEGIN DELETE FROM policy_fts WHERE rowid=old.chunk_id; INSERT INTO policy_fts(rowid,text) VALUES(new.chunk_id,new.text); END;
  INSERT INTO policy_fts(rowid,text) SELECT chunk_id,text FROM policy_chunks WHERE chunk_id NOT IN (SELECT rowid FROM policy_fts);
  CREATE TABLE IF NOT EXISTS sync_lock(id INTEGER PRIMARY KEY CHECK(id=1),token TEXT NOT NULL,expires_at INTEGER NOT NULL);
  `);

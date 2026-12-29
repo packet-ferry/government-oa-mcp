@@ -263,4 +263,19 @@ describe("cloud & memory optimizations", () => {
     const list = app.memory.listMeetings();
     expect(list.map((m) => m["source_title"])).toEqual(["燃气隐患复核专题会", "物业百日攻坚推进会"]);
   });
+
+  it("keeps policy_fts synchronized on in-place UPDATE of policy_chunks", () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "oa-fts-au-test-"));
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+    const store = new PublishStore(dir);
+    cleanups.push(() => store.close());
+    store.db.prepare("INSERT INTO policy_documents(document_id, title, revision, synced_at) VALUES('d1', '测试政策', 'r1', ?)").run(Date.now());
+    store.db.prepare("INSERT INTO policy_chunks(chunk_id, document_id, text) VALUES(1, 'd1', '老旧小区改造奖补标准为每平方米100元')").run();
+
+    expect(store.search("奖补标准").length).toBe(1);
+    store.db.prepare("UPDATE policy_chunks SET text = '加装电梯专项补助标准为每台15万元' WHERE chunk_id = 1").run();
+
+    expect(store.search("奖补标准").length).toBe(0);
+    expect(store.search("专项补助").length).toBe(1);
+  });
 });
