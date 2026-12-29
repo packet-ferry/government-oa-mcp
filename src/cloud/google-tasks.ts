@@ -18,10 +18,26 @@ interface RemoteTask {
 const base = "https://tasks.googleapis.com/tasks/v1";
 const label = "政务督办";
 const marker = (id: string) => `[government-oa:${id}]`;
+const verKey = (id: string) => `google_task_ver:${id}`;
+
+function formatTaskNotes(task: TaskRow): string {
+  const tag = marker(task.task_id);
+  const progress = (task.progress ?? []).slice(-5).map((p) => `- ${p.text}`);
+  const details = [
+    task.units.length ? `责任单位：${task.units.join("、")}` : "",
+    task.deadline_text ? `原期限：${task.deadline_text}` : "",
+    task.source_title ? `来源：${task.source_title}` : "",
+    task.status === "doing" ? "状态：办理中" : "",
+    progress.length ? `进展：\n${progress.join("\n")}` : "",
+  ].filter(Boolean).join("\n");
+  return `${tag}\n${details}`.slice(0, 8000);
+}
 
 export class GoogleTasks {
   private auth: GoogleAuth;
   private publishing?: Promise<number>;
+  private syncing?: Promise<number>;
+  private lastSyncAt = 0;
 
   constructor(private app: App) {
     this.auth = new GoogleAuth(path.join(app.config.data_dir, "secrets", "google-tasks-oauth.json"));
@@ -90,13 +106,24 @@ export class GoogleTasks {
   }
 
   private async exportOpen(id: string): Promise<number> {
-    const pending = this.app.memory.listTasks({ status: "open" }).filter((task) =>
+    const all = this.app.memory.listTasks({ status: "all" });
+    const pending = all.filter((task) =>
+      task.due !== "closed" &&
       !this.db.prepare("SELECT 1 FROM meta WHERE key=? AND value<>'pending'").get(`google_task:${task.task_id}`));
-    if (!pending.length) return 0;
-    const remote = await this.remote(id);
+    const dirty = all.filter((task) => {
+      const mapping = this.db.prepare("SELECT value FROM meta WHERE key=?").get(`google_task:${task.task_id}`) as { value: string } | undefined;
+      if (!mapping || mapping.value === "pending") return false;
+      const ver = this.db.prepare("SELECT value FROM meta WHERE key=?").get(verKey(task.task_id)) as { value: string } | undefined;
+      return (task.updated_at ?? 0) > Number(ver?.value ?? 0);
+    });
+    if (!pending.length && !dirty.length) return 0;
+
+    const remote = pending.length ? await this.remote(id) : [];
     const save = this.db.prepare("UPDATE meta SET value=? WHERE key=? AND value='pending'");
     const reserve = this.db.prepare("INSERT OR IGNORE INTO meta VALUES (?, 'pending')");
+    const saveVer = this.db.prepare("INSERT OR REPLACE INTO meta VALUES (?, ?)");
     let count = 0;
+
     for (const task of pending) {
       const key = `google_task:${task.task_id}`;
       const tag = marker(task.task_id);
@@ -105,21 +132,16 @@ export class GoogleTasks {
       if (found[0]) {
         reserve.run(key);
         save.run(found[0].id, key);
+        saveVer.run(verKey(task.task_id), String(task.updated_at ?? 0));
         count++;
         continue;
       }
       if (!reserve.run(key).changes) throw new OaError("SYNC_UNCERTAIN", "上次创建结果待核对，请检查 Google Tasks 清单");
-      const details = [
-        task.units.length ? `责任单位：${task.units.join("、")}` : "",
-        task.deadline_text ? `原期限：${task.deadline_text}` : "",
-        task.source_title ? `来源：${task.source_title}` : "",
-        task.status === "doing" ? "迁移前状态：办理中" : "",
-      ].filter(Boolean).join("\n");
       let created: RemoteTask;
       try {
         created = await this.request<RemoteTask>(this.route(id), "POST", {
           title: task.item.slice(0, 300),
-          notes: `${tag}\n${details.slice(0, 8000)}`,
+          notes: formatTaskNotes(task),
           ...(task.deadline ? { due: `${task.deadline}T00:00:00.000Z` } : {}),
         });
       } catch (err) {
@@ -129,10 +151,71 @@ export class GoogleTasks {
         throw err;
       }
       save.run(created.id, key);
+      saveVer.run(verKey(task.task_id), String(task.updated_at ?? 0));
       count++;
       await delay(350);
     }
+
+    for (const task of dirty) {
+      const mapping = this.db.prepare("SELECT value FROM meta WHERE key=?").get(`google_task:${task.task_id}`) as { value: string } | undefined;
+      if (!mapping || mapping.value === "pending") continue;
+      const route = `${this.route(id)}/${encodeURIComponent(mapping.value)}`;
+      await this.request<RemoteTask>(route, "PATCH", {
+        title: task.item.slice(0, 300),
+        notes: formatTaskNotes(task),
+        status: task.status === "done" || task.status === "cancelled" ? "completed" : "needsAction",
+        due: task.deadline ? `${task.deadline}T00:00:00.000Z` : null,
+      });
+      saveVer.run(verKey(task.task_id), String(task.updated_at ?? 0));
+      count++;
+      await delay(200);
+    }
+
     return count;
+  }
+
+  private hasLocalTasksTable(): boolean {
+    return Boolean(this.db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='tasks'").get());
+  }
+
+  /** 将远端 Google Tasks 的状态（完成/重开、改期、改标题）校准回本地台账；本地有未推送合并修改时优先保留本地。 */
+  private reconcileRemote(remoteTasks: RemoteTask[]): number {
+    if (!this.hasLocalTasksTable()) return 0;
+    let updated = 0;
+    const now = Date.now();
+    for (const r of remoteTasks) {
+      const tagLine = r.notes?.split("\n").find((line) => /^\[government-oa:[^\]]+\]$/.test(line.trim()));
+      if (!tagLine) continue;
+      const taskId = tagLine.trim().slice("[government-oa:".length, -1);
+      const local = this.db.prepare("SELECT task_id, item, deadline, status, updated_at FROM tasks WHERE task_id = ?").get(taskId) as
+        | { task_id: string; item: string; deadline: string | null; status: string; updated_at: number }
+        | undefined;
+      if (!local) continue;
+      const ver = this.db.prepare("SELECT value FROM meta WHERE key=?").get(verKey(taskId)) as { value: string } | undefined;
+      if (local.updated_at > Number(ver?.value ?? 0)) continue;
+      const remoteStatus = r.status === "completed" ? "done" : local.status === "done" || local.status === "cancelled" ? "open" : local.status;
+      const remoteDeadline = r.due ? r.due.slice(0, 10) : null;
+      const remoteItem = (r.title || "").trim().slice(0, 300) || local.item;
+      if (remoteStatus === local.status && remoteDeadline === (local.deadline ?? null) && remoteItem === local.item) continue;
+      this.db.prepare("UPDATE tasks SET item = ?, status = ?, deadline = ?, updated_at = ? WHERE task_id = ?").run(remoteItem, remoteStatus, remoteDeadline, now, taskId);
+      this.db.prepare("INSERT OR REPLACE INTO meta VALUES (?, ?)").run(verKey(taskId), String(now));
+      updated++;
+    }
+    this.lastSyncAt = Date.now();
+    return updated;
+  }
+
+  /** 从 Google Tasks 拉取远端状态并校准本地台账（默认 15 秒防抖）。 */
+  async syncFromRemote(opts: { force?: boolean } = {}): Promise<number> {
+    const id = this.listId;
+    if (!id || this.app.config.security.enabled) return 0;
+    if (!opts.force && Date.now() - this.lastSyncAt < 15_000) return 0;
+    if (!this.syncing) {
+      this.syncing = (async () => this.reconcileRemote(await this.remote(id)))().finally(() => {
+        this.syncing = undefined;
+      });
+    }
+    return this.syncing;
   }
 
   async tasks(options: Parameters<App["memory"]["listTasks"]>[0] = {}): Promise<TaskRow[]> {
@@ -148,7 +231,9 @@ export class GoogleTasks {
     }
     const day = today();
     const soon = new Date(Date.parse(day) + 3 * 86400000).toISOString().slice(0, 10);
-    const result = (await this.remote(id)).map((task): TaskRow => {
+    const remoteRows = await this.remote(id);
+    this.reconcileRemote(remoteRows);
+    const result = remoteRows.map((task): TaskRow => {
       const origin = mapped.get(task.id);
       const deadline = task.due?.slice(0, 10) ?? null;
       const done = task.status === "completed";

@@ -534,6 +534,7 @@ export class Workbench {
     try {
       this.app.memory.commit({ card_id: c.card_id, request_id: c.request_id, title: c.title }, c.archive, user);
       this.setCard(cardId, { archive_status: "committed" });
+      if (this.app.googleTasks.listId) void this.app.googleTasks.publish().catch(() => undefined);
     } catch (e) {
       log.error("memory commit failed", { card_id: cardId, error: this.app.config.security.enabled ? "INTERNAL" : e instanceof Error ? e.message : String(e) });
       this.setCard(cardId, { error: `入库失败：${e instanceof Error ? e.message : String(e)}` });
