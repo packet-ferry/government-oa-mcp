@@ -33,6 +33,51 @@
     return data;
   }
 
+  async function apiStream(path, bodyObj, opts = {}, retried = false) {
+    const r = await fetch(path, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "text/event-stream",
+        "X-CSRF-Token": csrf,
+      },
+      body: JSON.stringify(bodyObj ?? {}),
+      signal: opts.signal,
+    });
+    if (r.status === 403 && !retried) {
+      const s = await fetch("/api/session").then((x) => x.json());
+      csrf = s.csrf;
+      return apiStream(path, bodyObj, opts, true);
+    }
+    const ct = (r.headers.get("content-type") || "").toLowerCase();
+    if (!r.ok) {
+      const data = ct.includes("json") ? await r.json().catch(() => null) : null;
+      throw new Error((data && data.error && data.error.message) || `请求失败（${r.status}）`);
+    }
+    if (!ct.includes("text/event-stream") || !r.body) {
+      const data = await r.json();
+      opts.onEvent?.({ type: "done", result: data });
+      return data;
+    }
+    const reader = r.body.getReader();
+    const dec = new TextDecoder();
+    let buf = "";
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      const lines = buf.split(/\r?\n/);
+      buf = lines.pop() ?? "";
+      for (const line of lines) {
+        if (!line.startsWith("data:")) continue;
+        const raw = line.slice(5).trim();
+        if (!raw) continue;
+        const ev = JSON.parse(raw);
+        opts.onEvent?.(ev);
+      }
+    }
+  }
+
   function toast(msg, isErr) {
     if (window.OAUI && window.OAUI.toast) {
       window.OAUI.toast(msg, isErr ? "bad" : "ok");
@@ -674,6 +719,7 @@
 
   window.OA = {
     api,
+    apiStream,
     toast,
     $,
     reloadBatch: () => (batchId ? loadBatch(batchId) : Promise.resolve()),

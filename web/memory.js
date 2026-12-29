@@ -556,7 +556,7 @@
 
   // ---------- 页签 ----------
   let view = "review";
-  let kbTab = "local";
+  let kbTab = "notebook";
   let weeklyTab = "report";
   function show(v) {
     view = v;
@@ -565,7 +565,8 @@
     if (v === "tasks") loadTasks();
     if (v === "kb") {
       if (kbTab === "cloud") loadCloudVolumes();
-      else loadKb();
+      else if (kbTab === "local") loadKb();
+      else window.OAKB?.load();
     }
     if (v === "weekly") {
       if (weeklyTab === "usage") loadUsage();
@@ -589,10 +590,12 @@
   function showKbTab(tab) {
     kbTab = tab;
     document.querySelectorAll("[data-kb-tab]").forEach((b) => b.classList.toggle("active", b.dataset.kbTab === tab));
+    $("#kb-pane-notebook")?.classList.toggle("hidden", tab !== "notebook");
     $("#kb-pane-local")?.classList.toggle("hidden", tab !== "local");
     $("#kb-pane-cloud")?.classList.toggle("hidden", tab !== "cloud");
     if (tab === "cloud") void loadCloudVolumes();
-    else void loadKb();
+    else if (tab === "local") void loadKb();
+    else void window.OAKB?.load();
   }
 
   async function loadCloudVolumes() {

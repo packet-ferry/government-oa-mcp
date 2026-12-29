@@ -9,6 +9,7 @@
 <link rel="stylesheet" href="/styles/review.css">
 <link rel="stylesheet" href="/styles/assistant.css">
 <link rel="stylesheet" href="/styles/tasks-weekly.css">
+<link rel="stylesheet" href="/styles/kb.css">
 <link rel="stylesheet" href="/app.css">
 </head>
 <body class="v-review">
@@ -172,18 +173,75 @@
   <section id="view-kb" class="view-kb panel">
     <div class="kb-subbar">
       <div class="seg-group" role="tablist" aria-label="知识库视图">
-        <button type="button" class="seg-tab active" data-kb-tab="local">政策检索与问答</button>
-        <button type="button" class="seg-tab" data-kb-tab="cloud">Google Docs 云端分卷</button>
+        <button type="button" class="seg-tab active" data-kb-tab="notebook">智能笔记本</button>
+        <button type="button" class="seg-tab" data-kb-tab="local">政策台账</button>
+        <button type="button" class="seg-tab hidden" data-kb-tab="cloud">Google Docs 云端分卷</button>
       </div>
-      <div class="row wrap" style="margin:0;">
+      <div class="kb-toolbar-right">
+        <span id="kb-nb-status" class="kb-status-pill"><span class="kb-dot"></span><span>检测中…</span></span>
+        <button type="button" id="kb-nb-migrate" class="ghost small-btn hidden">存量迁移</button>
+        <a id="kb-nb-native" class="btn-link hidden" href="#" target="_blank" rel="noopener noreferrer">Open Notebook 后台</a>
         <a class="btn-link" href="/api/kb/export.md">导出 Markdown</a>
         <a class="btn-link" href="/api/kb/export.json">导出 JSON</a>
       </div>
     </div>
 
-    <div id="kb-pane-local">
+    <div id="kb-pane-notebook">
+      <div id="kb-nb-banner" class="kb-banner hidden"></div>
+      <div id="kb-workbench" class="kb-workbench">
+        <aside class="kb-pane kb-pane-left" aria-label="笔记本与来源">
+          <div class="kb-pane-head">
+            <div class="kb-pane-row">
+              <select id="kb-nb-select" class="kb-nb-select" aria-label="选择笔记本"></select>
+              <button type="button" id="kb-nb-new" class="ghost small-btn" title="新建专题笔记本">+ 本</button>
+              <button type="button" id="kb-nb-refresh" class="ghost small-btn" title="刷新">↻</button>
+            </div>
+            <div class="kb-pane-row">
+              <button type="button" id="kb-src-add" class="small-btn grow">+ 添加来源（PDF/Word/链接/文本）</button>
+            </div>
+            <div class="kb-src-tools">
+              <span id="kb-src-count">0 份</span>
+              <span class="kb-src-quick">
+                <button type="button" id="kb-src-all" class="kb-link-btn">全选</button>
+                <button type="button" id="kb-src-active" class="kb-link-btn">仅有效</button>
+                <button type="button" id="kb-src-none" class="kb-link-btn">清空</button>
+              </span>
+            </div>
+          </div>
+          <div id="kb-src-list" class="kb-pane-body"></div>
+        </aside>
+
+        <section class="kb-pane kb-pane-center" aria-label="多轮全能问答">
+          <div class="kb-pane-head">
+            <div id="kb-session-bar" class="kb-pane-row"></div>
+            <div id="kb-mode-bar" class="kb-mode-bar"></div>
+          </div>
+          <div id="kb-chat-stream" class="kb-pane-body kb-chat-stream"></div>
+          <form id="kb-chat-form" class="kb-composer">
+            <textarea id="kb-chat-input" placeholder="输入问题开始问答（Enter 发送，Shift+Enter 换行）…" maxlength="2000"></textarea>
+            <div class="kb-composer-foot">
+              <span class="small muted">回答自动关联本地政策效力状态，引用可点击溯源</span>
+              <button type="submit" id="kb-chat-send">发送</button>
+            </div>
+          </form>
+        </section>
+
+        <aside class="kb-pane kb-pane-right" aria-label="溯源、笔记与播客">
+          <div class="kb-pane-head">
+            <div class="kb-right-tabs" role="tablist">
+              <button type="button" class="kb-right-tab active" data-kb-right-tab="evidence">原文溯源</button>
+              <button type="button" class="kb-right-tab" data-kb-right-tab="notes">笔记沉淀</button>
+              <button type="button" class="kb-right-tab" data-kb-right-tab="podcasts">音频播客</button>
+            </div>
+          </div>
+          <div id="kb-right-body" class="kb-pane-body"></div>
+        </aside>
+      </div>
+    </div>
+
+    <div id="kb-pane-local" class="hidden">
       <form id="kb-ask-form" class="row wrap">
-        <input id="kb-question" class="grow" placeholder="向知识库提问，如：老旧小区改造的补助标准是多少？" maxlength="500">
+        <input id="kb-question" class="grow" placeholder="向政策库快速提问，如：老旧小区改造的补助标准是多少？" maxlength="500">
         <button type="submit">提问</button>
       </form>
       <div id="kb-answer" class="kb-answer hidden"></div>
@@ -534,6 +592,7 @@
 
 <script src="/js/ui.js"></script>
 <script src="/js/review.js"></script>
+<script src="/js/kb.js"></script>
 <script src="/memory.js"></script>
 <script src="/app.js"></script>
 <script src="/assistant.js"></script>
