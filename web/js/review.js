@@ -27,6 +27,7 @@
   const docCache = new Map(); // card_id -> /api/cards/:id/document response
   const attState = new Map(); // card_id -> { attId, pages, cursor, data }
   const msgCache = new Map(); // card_id -> messages[]
+  const rewriteCache = new Map(); // card_id -> { answer, revised_opinion, revised_tasks }
 
   function isActionable(c) {
     return c.status === "ready" || c.status === "submit_failed";
@@ -524,7 +525,57 @@
     }
   }
 
-  function appendChatBubble(stream, role, text, revisedOpinion, onAdopt) {
+  function splitSuggestedOpinion(text) {
+    const marker = "\n\n【建议意见】";
+    const idx = String(text || "").lastIndexOf(marker);
+    if (idx === -1) return { body: text, revisedOpinion: null };
+    return {
+      body: text.slice(0, idx),
+      revisedOpinion: text.slice(idx + marker.length).trim() || null,
+    };
+  }
+
+  async function adoptSuggestion(c, nextOpinion, nextTasks = null) {
+    const prevOpinion = currentOpinion(c);
+    const prevArchive = c.archive ? JSON.parse(JSON.stringify(c.archive)) : null;
+    const prevExcluded = c.archive_status === "excluded";
+    try {
+      await saveCardOpinion(c, nextOpinion);
+      const syncTasks = Array.isArray(nextTasks) && c.archive && !prevExcluded;
+      if (syncTasks) {
+        const nextArchive = JSON.parse(JSON.stringify(c.archive));
+        nextArchive.tasks = nextTasks;
+        if (nextTasks.length && !nextArchive.handling.includes("task")) nextArchive.handling.push("task");
+        const updated = await window.OA.api(`/api/cards/${c.card_id}/archive`, {
+          body: { archive: nextArchive, excluded: false },
+        });
+        c.archive = updated.archive;
+        c.archive_status = updated.archive_status;
+      }
+      rewriteCache.delete(c.card_id);
+      if (activeCardId === c.card_id) renderDetail(c);
+      window.OAUI.toast(syncTasks ? "已采用建议意见并同步更新督办草稿" : "已采用并保存建议意见", "ok", {
+        actionLabel: "撤销",
+        onAction: () => {
+          void (async () => {
+            await saveCardOpinion(c, prevOpinion);
+            if (syncTasks && prevArchive) {
+              const restored = await window.OA.api(`/api/cards/${c.card_id}/archive`, {
+                body: { archive: prevArchive, excluded: prevExcluded },
+              });
+              c.archive = restored.archive;
+              c.archive_status = restored.archive_status;
+              if (activeCardId === c.card_id) renderDetail(c);
+            }
+          })();
+        },
+      });
+    } catch (e) {
+      window.OA.toast(e.message, true);
+    }
+  }
+
+  function appendChatBubble(stream, role, text, revisedOpinion, onAdopt, revisedTasks = null) {
     const bubble = document.createElement("div");
     bubble.className = `chat-bubble ${role}`;
     const who = document.createElement("div");
@@ -538,8 +589,8 @@
       btn.type = "button";
       btn.className = "ghost small-btn";
       btn.style.marginTop = "8px";
-      btn.textContent = "✓ 一键采用建议意见";
-      btn.addEventListener("click", () => onAdopt(revisedOpinion));
+      btn.textContent = Array.isArray(revisedTasks) ? "✓ 一键采用意见并更新督办" : "✓ 一键采用建议意见";
+      btn.addEventListener("click", () => onAdopt(revisedOpinion, revisedTasks));
       bubble.append(btn);
     }
     stream.append(bubble);
@@ -554,25 +605,14 @@
     form.className = "row";
     const input = document.createElement("input");
     input.className = "grow";
-    input.placeholder = "就这件公文提问，如：哪条涉及房管所？截止日期原文在哪？";
+    input.placeholder = "就这件公文提问或提出修改意见想法，如：改由房管所牵头、限周五前报送";
     const send = document.createElement("button");
     send.type = "submit";
     send.textContent = "发送";
     form.append(input, send);
     pane.append(stream, form);
 
-    const adopt = async (nextOpinion) => {
-      const prev = currentOpinion(c);
-      try {
-        await saveCardOpinion(c, nextOpinion);
-        window.OAUI.toast("已采用并保存建议意见", "ok", {
-          actionLabel: "撤销",
-          onAction: () => void saveCardOpinion(c, prev),
-        });
-      } catch (e) {
-        window.OA.toast(e.message, true);
-      }
-    };
+    const adopt = (nextOpinion, nextTasks) => void adoptSuggestion(c, nextOpinion, nextTasks);
 
     try {
       const msgs = msgCache.has(c.card_id) ? msgCache.get(c.card_id) : (await window.OA.api(`/api/cards/${c.card_id}/messages`)).messages;
@@ -580,10 +620,17 @@
       if (!msgs.length) {
         const empty = document.createElement("p");
         empty.className = "small muted";
-        empty.textContent = "暂无追问记录。可直接询问职责归属、原文出处或请助手调整意见措辞。";
+        empty.textContent = "暂无追问记录。可直接询问职责归属、原文出处或请助手根据你的想法重写拟办意见。";
         stream.append(empty);
       } else {
-        for (const m of msgs) appendChatBubble(stream, m.role, m.content);
+        for (const m of msgs) {
+          if (m.role === "assistant") {
+            const parsed = splitSuggestedOpinion(m.content);
+            appendChatBubble(stream, m.role, m.content, parsed.revisedOpinion, isActionable(c) ? adopt : null);
+          } else {
+            appendChatBubble(stream, m.role, m.content);
+          }
+        }
       }
     } catch (e) {
       const p = document.createElement("p");
@@ -608,9 +655,10 @@
       try {
         const r = await window.OA.api(`/api/cards/${c.card_id}/ask`, { body: { question: q } });
         pending.remove();
-        appendChatBubble(stream, "assistant", r.answer, r.revised_opinion, isActionable(c) ? adopt : null);
+        const bubbleText = r.answer + (r.revised_opinion ? `\n\n【建议意见】${r.revised_opinion}` : "");
+        appendChatBubble(stream, "assistant", bubbleText, r.revised_opinion, isActionable(c) ? adopt : null, r.revised_tasks);
         const cached = msgCache.get(c.card_id) || [];
-        cached.push({ role: "user", content: q }, { role: "assistant", content: r.answer });
+        cached.push({ role: "user", content: q }, { role: "assistant", content: bubbleText });
         msgCache.set(c.card_id, cached);
       } catch (err) {
         pending.textContent = err.message;
@@ -919,6 +967,98 @@
     rightBtns.append(chkWrap, submitOneBtn);
     cFoot.append(leftBtns, rightBtns);
     composer.append(cTop, ta, cFoot);
+
+    if (editable) {
+      const rwBar = document.createElement("div");
+      rwBar.className = "composer-rewrite";
+      const rwInput = document.createElement("input");
+      rwInput.type = "text";
+      rwInput.className = "grow";
+      rwInput.placeholder = "输入想法让助手重写拟办意见，如：改由房管所牵头、限周五前报送";
+      const rwBtn = document.createElement("button");
+      rwBtn.type = "button";
+      rwBtn.className = "ghost small-btn";
+      rwBtn.textContent = "按想法重写";
+      const runRewrite = async () => {
+        const idea = rwInput.value.trim();
+        if (!idea) return;
+        rwBtn.disabled = true;
+        rwBtn.textContent = "重写中…";
+        try {
+          const prompt = `请根据我的以下想法重新拟定本件公文的拟办意见（如涉及责任单位或截止时间变化，请一并调整督办草稿）：${idea}`;
+          const r = await window.OA.api(`/api/cards/${c.card_id}/ask`, { body: { question: prompt } });
+          rwInput.value = "";
+          const bubbleText = r.answer + (r.revised_opinion ? `\n\n【建议意见】${r.revised_opinion}` : "");
+          if (msgCache.has(c.card_id)) {
+            msgCache.get(c.card_id).push({ role: "user", content: prompt }, { role: "assistant", content: bubbleText });
+          }
+          rewriteCache.set(c.card_id, r);
+          if (activeCardId === c.card_id) renderDetail(c);
+        } catch (e) {
+          window.OA.toast(e.message, true);
+          rwBtn.disabled = false;
+          rwBtn.textContent = "按想法重写";
+        }
+      };
+      rwBtn.addEventListener("click", () => void runRewrite());
+      rwInput.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          void runRewrite();
+        }
+      });
+      rwBar.append(rwInput, rwBtn);
+      composer.append(rwBar);
+
+      const preview = rewriteCache.get(c.card_id);
+      if (preview) {
+        const boxRw = document.createElement("div");
+        boxRw.className = "rewrite-preview";
+        if (preview.answer) {
+          const ans = document.createElement("div");
+          ans.className = "small muted";
+          ans.textContent = preview.answer;
+          boxRw.append(ans);
+        }
+        if (preview.revised_opinion) {
+          const opBox = document.createElement("div");
+          opBox.className = "rewrite-opinion";
+          opBox.textContent = preview.revised_opinion;
+          boxRw.append(opBox);
+        }
+        if (Array.isArray(preview.revised_tasks)) {
+          const tInfo = document.createElement("div");
+          tInfo.className = "small";
+          tInfo.textContent = preview.revised_tasks.length
+            ? `同步调整督办草稿（${preview.revised_tasks.length} 项）：${preview.revised_tasks.map((t) => `${t.item}${t.units?.length ? `（${t.units.join("、")}）` : ""}${t.deadline ? ` [${t.deadline}]` : ""}`).join("；")}`
+            : "同步清空督办草稿（无须督办事项）";
+          boxRw.append(tInfo);
+        }
+        const acts = document.createElement("div");
+        acts.className = "row wrap";
+        acts.style.margin = "4px 0 0";
+        if (preview.revised_opinion) {
+          const adoptBtn = document.createElement("button");
+          adoptBtn.type = "button";
+          adoptBtn.className = "small-btn";
+          adoptBtn.textContent = Array.isArray(preview.revised_tasks) ? "✓ 采用意见并同步督办" : "✓ 采用并保存";
+          adoptBtn.addEventListener("click", () => void adoptSuggestion(c, preview.revised_opinion, preview.revised_tasks));
+          acts.append(adoptBtn);
+        }
+        const closeBtn = document.createElement("button");
+        closeBtn.type = "button";
+        closeBtn.className = "ghost small-btn";
+        closeBtn.textContent = "收起";
+        closeBtn.addEventListener("click", () => {
+          rewriteCache.delete(c.card_id);
+          renderDetail(c);
+        });
+        acts.append(closeBtn);
+        boxRw.append(acts);
+        composer.append(boxRw);
+      }
+    }
+
     head.append(composer);
     box.append(head);
 

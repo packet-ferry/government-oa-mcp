@@ -52,7 +52,7 @@ export interface WorkbenchEvent {
 export interface Reviewer {
   readonly label: string;
   review(requestId: string, title: string, signal?: AbortSignal): Promise<ReviewResult>;
-  ask(requestId: string, prior: ChatMessage[], question: string): Promise<{ answer: string; revised_opinion: string | null; usage: { input: number; output: number } }>;
+  ask(requestId: string, prior: ChatMessage[], question: string): Promise<{ answer: string; revised_opinion: string | null; revised_tasks?: Archive["tasks"] | null; usage: { input: number; output: number } }>;
 }
 
 class LlmReviewer implements Reviewer {
@@ -69,7 +69,7 @@ class LlmReviewer implements Reviewer {
   }
   async ask(requestId: string, prior: ChatMessage[], question: string) {
     const r = await askAboutDocument(this.app, this.llm, requestId, prior, question, this.opts());
-    return { answer: r.answer, revised_opinion: r.revised_opinion, usage: r.usage };
+    return { answer: r.answer, revised_opinion: r.revised_opinion, revised_tasks: r.revised_tasks, usage: r.usage };
   }
 }
 
@@ -342,14 +342,14 @@ export class Workbench {
     return this.app.store.db.prepare("SELECT role, content, created_at FROM web_messages WHERE card_id = ? ORDER BY id").all(cardId) as never;
   }
 
-  /** 追问：基于该件卡片上下文回答；模型可提出修改后的意见草稿（不自动替换，需用户采纳）。 */
-  async ask(cardId: string, question: string, user: string): Promise<{ answer: string; revised_opinion: string | null }> {
+  /** 追问：基于该件卡片上下文回答；模型可提出修改后的意见草稿及督办调整（不自动替换，需用户采纳）。 */
+  async ask(cardId: string, question: string, user: string): Promise<{ answer: string; revised_opinion: string | null; revised_tasks: Archive["tasks"] | null }> {
     const c = this.card(cardId);
     const q = question.trim().slice(0, 2000);
     if (!q) throw new OaError("INVALID_ARGUMENT", "问题不能为空");
     const prior: ChatMessage[] = [
-      { role: "user", content: `这件公文（request_id=${c.request_id}，标题“${c.title}”）此前的批阅结果如下：${JSON.stringify(c.card)}；当前拟办意见：${c.final_opinion ?? ""}` },
-      { role: "assistant", content: "已了解这件公文的批阅结果。" },
+      { role: "user", content: `这件公文（request_id=${c.request_id}，标题“${c.title}”）此前的批阅结果如下：${JSON.stringify(c.card)}；当前拟办意见：${c.final_opinion ?? ""}；当前归档督办草稿：${JSON.stringify(c.archive?.tasks ?? [])}` },
+      { role: "assistant", content: "已了解这件公文的批阅结果与当前草稿。" },
     ];
     for (const m of this.messages(cardId).slice(-10)) prior.push(m.role === "user" ? { role: "user", content: m.content } : { role: "assistant", content: m.content });
     this.app.store.db.prepare("INSERT INTO web_messages(card_id, role, content, created_by, created_at) VALUES (?, 'user', ?, ?, ?)").run(cardId, q, user, Date.now());
@@ -357,7 +357,7 @@ export class Workbench {
     const answer = r.answer || (r.revised_opinion ? "已给出修改后的意见草稿。" : "（无回答）");
     this.app.store.db.prepare("INSERT INTO web_messages(card_id, role, content, created_by, created_at) VALUES (?, 'assistant', ?, NULL, ?)").run(cardId, answer + (r.revised_opinion ? `\n\n【建议意见】${r.revised_opinion}` : ""), Date.now());
     this.emit({ type: "card", card_id: cardId, batch_id: c.batch_id, status: c.status });
-    return { answer, revised_opinion: r.revised_opinion };
+    return { answer, revised_opinion: r.revised_opinion, revised_tasks: r.revised_tasks ?? null };
   }
 
   /**

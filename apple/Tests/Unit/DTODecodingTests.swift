@@ -23,7 +23,15 @@ final class DTODecodingTests: XCTestCase {
             "points": [{ "text": "要点1", "source": "正文", "location": "第1条" }]
           },
           "task_links": [
-            { "task_id": "t_1", "item": "旧事项", "action": "progress", "note": "已推进", "new_deadline": null }
+            {
+              "task_id": "t_1",
+              "item": "旧事项",
+              "action": "merge",
+              "note": "已合并",
+              "new_deadline": "2026-12-20",
+              "merged_item": "合并后的总督办事项",
+              "add_units": ["房管所"]
+            }
           ],
           "entities": [{ "name": "阳光小区", "type": "community" }],
           "related": [{ "doc_id": "kb_1", "title": "旧文件", "relation": "supplements", "note": "补充" }],
@@ -36,6 +44,8 @@ final class DTODecodingTests: XCTestCase {
         XCTAssertTrue(decoded.hasUncheckedTasks)
         XCTAssertEqual(decoded.policy?.doc_no, "政办发〔2026〕1号")
         XCTAssertEqual(decoded.task_links?.first?.task_id, "t_1")
+        XCTAssertEqual(decoded.task_links?.first?.merged_item, "合并后的总督办事项")
+        XCTAssertEqual(decoded.task_links?.first?.add_units, ["房管所"])
         XCTAssertEqual(decoded.entities?.first?.name, "阳光小区")
         XCTAssertEqual(decoded.related?.first?.doc_id, "kb_1")
         XCTAssertEqual(decoded.extra["custom_unknown_flag"]?.stringValue, "keep_me")
@@ -45,6 +55,18 @@ final class DTODecodingTests: XCTestCase {
         let roundTripped = try decoder.decode(Archive.self, from: reencoded)
         XCTAssertEqual(roundTripped.extra["custom_unknown_flag"]?.stringValue, "keep_me")
         XCTAssertEqual(roundTripped.extra["custom_nested"]?.objectValue?["count"]?.intValue, 42)
+        let askJson = """
+        {
+          "answer": "已按要求调整。",
+          "revised_opinion": "请房管所牵头抓紧落实。",
+          "revised_tasks": [
+            { "item": "牵头落实排查", "units": ["房管所"], "direction": "down", "deadline": "2026-12-25", "uncertain": false }
+          ]
+        }
+        """
+        let ask = try decoder.decode(AskAnswer.self, from: Data(askJson.utf8))
+        XCTAssertEqual(ask.revised_opinion, "请房管所牵头抓紧落实。")
+        XCTAssertEqual(ask.revised_tasks?.first?.units, ["房管所"])
     }
 
     func testReviewDocumentAndAttachmentAndExtractedBundleDecode() throws {
