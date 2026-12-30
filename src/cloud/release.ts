@@ -118,8 +118,12 @@ export class ReleaseService {
     const v = this.content.readVersion(version, ctx);
     if (v.data_class === "restricted" || v.data_class === "unknown")
       throw new OaError("POLICY_DENIED", "涉密或未分级原件禁止直接发布");
+    const targetCollection =
+      payload?.collection ?? this.collectionFor(v.kind, v.source_id, (v as unknown as { metadata_json?: string }).metadata_json);
+    if (targetCollection === "会议与录音记录")
+      throw new OaError("POLICY_DENIED", "「会议与录音记录」由外部录音 App 负责写入，本工作台仅提供查询，不支持写入");
     const p = validate({
-      ...payload, collection: payload?.collection ?? this.collectionFor(v.kind, v.source_id, (v as unknown as { metadata_json?: string }).metadata_json),
+      ...payload, collection: targetCollection,
     }),
       id = `release_${randomUUID()}`,
       hash = digest(JSON.stringify(p));
@@ -188,8 +192,13 @@ export class ReleaseService {
       text: v.chunks.map((c) => String(c.raw_text)).join("\n"),
     });
     const id = `release_${digest(v.version_id)}`;
-    this.publish.publish(id, payload, digest(JSON.stringify(payload)));
     const existing = this.publish.db.prepare("SELECT collection FROM sync_jobs WHERE release_id=? LIMIT 1").get(id);
-    return this.publish.enqueue(id, existing ? String(existing.collection) : this.collectionFor(v.kind, v.source_id, (v as unknown as { metadata_json?: string }).metadata_json));
+    const targetCollection = existing
+      ? String(existing.collection)
+      : this.collectionFor(v.kind, v.source_id, (v as unknown as { metadata_json?: string }).metadata_json);
+    if (targetCollection === "会议与录音记录")
+      throw new OaError("POLICY_DENIED", "「会议与录音记录」由外部录音 App 负责写入，本工作台仅提供查询，不支持写入");
+    this.publish.publish(id, payload, digest(JSON.stringify(payload)));
+    return this.publish.enqueue(id, targetCollection);
   }
 }
