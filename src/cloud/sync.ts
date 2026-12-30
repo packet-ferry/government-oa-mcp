@@ -74,6 +74,7 @@ export interface VolumeCreatedEvent {
 }
 export interface VolumeSyncedEvent {
   collection: string;
+  seq: number;
   volumeId: string;
   documentId: string;
 }
@@ -240,6 +241,7 @@ export class CloudSync {
             try {
               await this.onVolumeSynced({
                 collection: j.collection,
+                seq: vol.seq,
                 volumeId: vol.volume_id,
                 documentId,
               });

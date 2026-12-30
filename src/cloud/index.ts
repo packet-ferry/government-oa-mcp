@@ -24,6 +24,31 @@ async function main() {
   if (!file)
     throw new Error("OA_CLOUD_CONFIG must name the separate cloud config");
   const c = Schema.parse(JSON.parse(readFileSync(file, "utf8")));
+  const postBridge = async (route: string, body: Record<string, unknown>) => {
+    const port = process.env.NOTEBOOKLM_BRIDGE_PORT || "5056";
+    const token = process.env.NOTEBOOKLM_BRIDGE_TOKEN || "";
+    const url = `http://127.0.0.1:${port}${route}`;
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 20_000);
+    try {
+      const res = await fetch(url, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify(body),
+        signal: ctrl.signal,
+      });
+      if (!res.ok) return null;
+      return (await res.json().catch(() => null)) as Record<string, unknown> | null;
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
   const store = new PublishStore(c.publish_dir),
     auth = new GoogleAuth(c.credentials_path),
     docs = new GoogleDocs(auth),
@@ -34,40 +59,44 @@ async function main() {
       c.max_utf16_units,
       c.chunk_units,
       (ev) => {
+        const title = `${ev.collection}—第 ${ev.seq} 卷`;
         process.stdout.write(
-          `[cloud] 已创建新分卷：${ev.collection}—第 ${ev.seq} 卷，请挂入 NotebookLM：${ev.url}\n`,
+          `[cloud] 已创建新分卷：${title}（${ev.url}），正在自动挂入 NotebookLM...\n`,
         );
+        void postBridge("/sources/attach-drive", {
+          drive_document_id: ev.documentId,
+          title,
+          collection: ev.collection,
+        }).then((data) => {
+          if (data?.ok) {
+            process.stdout.write(
+              `[cloud] 已自动挂入 NotebookLM：${title}（notebook=${String(data.notebook_id ?? "")}, source=${String(data.source_id ?? "")}）\n`,
+            );
+          }
+        });
       },
       async (ev) => {
-        const port = process.env.NOTEBOOKLM_BRIDGE_PORT || "5056";
-        const token = process.env.NOTEBOOKLM_BRIDGE_TOKEN || "";
-        const url = `http://127.0.0.1:${port}/sources/refresh-by-drive`;
-        try {
-          const ctrl = new AbortController();
-          const timer = setTimeout(() => ctrl.abort(), 15_000);
-          try {
-            const res = await fetch(url, {
-              method: "POST",
-              headers: {
-                "Content-Type": "application/json",
-                ...(token ? { Authorization: `Bearer ${token}` } : {}),
-              },
-              body: JSON.stringify({ drive_document_id: ev.documentId }),
-              signal: ctrl.signal,
-            });
-            if (res.ok) {
-              const data = (await res.json().catch(() => ({}))) as { matched?: number; refreshed?: unknown[] };
-              if (data.matched) {
-                process.stdout.write(
-                  `[cloud] 已自动触发 NotebookLM 刷新分卷 ${ev.collection}（doc=${ev.documentId}，命中 ${data.matched} 个来源）\n`,
-                );
-              }
-            }
-          } finally {
-            clearTimeout(timer);
-          }
-        } catch {
-          /* 桥接服务未启动或未登录时静默跳过 */
+        const data = await postBridge("/sources/refresh-by-drive", {
+          drive_document_id: ev.documentId,
+        });
+        const matched = Number(data?.matched ?? 0);
+        if (matched > 0) {
+          process.stdout.write(
+            `[cloud] 已自动触发 NotebookLM 刷新分卷 ${ev.collection}—第 ${ev.seq} 卷（doc=${ev.documentId}，命中 ${matched} 个来源）\n`,
+          );
+          return;
+        }
+        // 漏挂自愈：若该分卷尚未挂入 NotebookLM，自动补挂
+        const title = `${ev.collection}—第 ${ev.seq} 卷`;
+        const attached = await postBridge("/sources/attach-drive", {
+          drive_document_id: ev.documentId,
+          title,
+          collection: ev.collection,
+        });
+        if (attached?.ok) {
+          process.stdout.write(
+            `[cloud] 检测到分卷尚未挂载，已自动补挂到 NotebookLM：${title}（notebook=${String(attached.notebook_id ?? "")}）\n`,
+          );
         }
       },
     );

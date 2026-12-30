@@ -600,6 +600,66 @@ class NotebookLMBridge:
                 errors.append(f"{s['id']}: {exc}")
         return {"ok": len(errors) == 0, "matched": len(matched), "refreshed": refreshed, "errors": errors}
 
+    async def attach_drive_document(
+        self,
+        drive_document_id: str,
+        title: str,
+        collection: str | None = None,
+        notebook_id: str | None = None,
+    ) -> dict[str, Any]:
+        doc_id = drive_document_id.strip()
+        if not doc_id:
+            raise ValueError("缺少 drive_document_id")
+        all_sources = await self.list_sources(None, bypass_cache=True)
+        existing = next((s for s in all_sources if s.get("drive_document_id") == doc_id), None)
+        if existing:
+            nb_id = (existing.get("notebook_ids") or [None])[0]
+            return {
+                "ok": True,
+                "already_attached": True,
+                "notebook_id": nb_id,
+                "source_id": existing["id"],
+                "title": existing.get("title") or title,
+            }
+
+        target_nb = (notebook_id or os.environ.get("NOTEBOOKLM_TARGET_NOTEBOOK_ID", "")).strip() or None
+        if not target_nb and collection:
+            # 优先挂到已包含同系列分卷的笔记本（如「住建局知识库」）
+            col_prefix = collection.strip()
+            for s in all_sources:
+                if s.get("drive_document_id") and str(s.get("title") or "").startswith(col_prefix):
+                    cand = (s.get("notebook_ids") or [None])[0]
+                    if cand:
+                        target_nb = cand
+                        break
+        if not target_nb:
+            # 次选：挂到包含任何 Google Docs 分卷的笔记本，否则回退到首个自有笔记本
+            for s in all_sources:
+                if s.get("drive_document_id"):
+                    cand = (s.get("notebook_ids") or [None])[0]
+                    if cand:
+                        target_nb = cand
+                        break
+        if not target_nb:
+            nbs = await self.list_notebooks(bypass_cache=True)
+            if not nbs:
+                raise RuntimeError("未找到可挂载的目标 Google NotebookLM 笔记本")
+            target_nb = nbs[0]["id"]
+
+        clean_title = (title or doc_id).strip()[:200]
+        src = await self.with_retry(lambda c: c.sources.add_drive(target_nb, doc_id, clean_title, wait=False))
+        self._invalidate_caches(target_nb)
+        item = serialize_source(src, target_nb)
+        self._source_to_nb[item["id"]] = target_nb
+        self._source_titles[item["id"]] = item["title"]
+        return {
+            "ok": True,
+            "already_attached": False,
+            "notebook_id": target_nb,
+            "source_id": item["id"],
+            "title": item["title"],
+        }
+
     async def delete_source(self, source_id: str, notebook_id: str | None = None) -> None:
         nb_id = await self._resolve_source_notebook(source_id, notebook_id)
         await self.with_retry(lambda c: c.sources.delete(nb_id, source_id))
@@ -1167,6 +1227,20 @@ class BridgeHandler(BaseHTTPRequestHandler):
             if method == "POST" and path == "/sources/refresh-by-drive":
                 b = self._read_json()
                 res = RUNNER.run(BRIDGE.refresh_by_drive_document_id(str(b.get("drive_document_id") or "")), timeout=90.0)
+                self._send_json(200, res)
+                return
+
+            if method == "POST" and path == "/sources/attach-drive":
+                b = self._read_json()
+                res = RUNNER.run(
+                    BRIDGE.attach_drive_document(
+                        drive_document_id=str(b.get("drive_document_id") or ""),
+                        title=str(b.get("title") or ""),
+                        collection=b.get("collection"),
+                        notebook_id=b.get("notebook_id"),
+                    ),
+                    timeout=90.0,
+                )
                 self._send_json(200, res)
                 return
 
