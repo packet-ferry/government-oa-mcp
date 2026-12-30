@@ -77,7 +77,10 @@
     if (nativeBtn) {
       const showNative = Boolean(st.enabled && st.ui_url);
       nativeBtn.classList.toggle("hidden", !showNative);
-      if (showNative) nativeBtn.href = st.ui_url;
+      if (showNative) {
+        nativeBtn.href = st.ui_url;
+        nativeBtn.textContent = isNlm ? "打开 Gemini Notebook" : "Open Notebook 后台";
+      }
     }
     if (migrateBtn) migrateBtn.classList.toggle("hidden", !st.enabled || !st.reachable || isNlm);
 
@@ -177,6 +180,25 @@
       item.append(main);
 
       if (!isGlobal()) {
+        if (state.status?.provider === "notebooklm" && s.source_type === "link") {
+          const refBtn = el("button", { type: "button", class: "kb-src-del", title: "从 Google Docs/链接同步最新内容", text: "↻" });
+          refBtn.addEventListener("click", async (e) => {
+            e.stopPropagation();
+            refBtn.disabled = true;
+            try {
+              await window.OA.api(`/api/kb/sources/${encodeURIComponent(s.id)}/refresh`, {
+                body: { notebook_id: state.activeNotebookId },
+              });
+              window.OA.toast(`已触发同步：${s.title}`);
+              await loadNotebookData();
+            } catch (err) {
+              window.OA.toast(err.message, true);
+            } finally {
+              refBtn.disabled = false;
+            }
+          });
+          item.append(refBtn);
+        }
         const del = el("button", { type: "button", class: "kb-src-del", title: "从此笔记本移除", text: "✕" });
         del.addEventListener("click", async (e) => {
           e.stopPropagation();
