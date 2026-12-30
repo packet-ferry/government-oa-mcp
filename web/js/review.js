@@ -1425,7 +1425,7 @@
       ["doc", "原文与附件", ""],
       ["chat", "追问助手", ""],
       ["archive", "归档与督办", hasArchiveWarning(c) ? "warn" : ""],
-      ["publish", "发布到 Docs", ""],
+      ["publish", "归入政策库", ""],
     ];
     for (const [key, label, warnTone] of tabs) {
       const btn = document.createElement("button");

@@ -6,9 +6,12 @@ import { App } from "../../src/app.js";
 import { defaultConfig } from "../../src/core/config.js";
 import {
   assembleOaPublishText,
+  assemblePolicyPublishText,
+  buildOaHandlingRecordPayload,
   extractOaCardForRelease,
   formatExtractionUnits,
   formatFormBody,
+  formatPolicyFormBody,
 } from "../../src/content/oa-publish.js";
 import { assistantRequest } from "../../src/web/assistant.js";
 import { WebServer } from "../../src/web/server.js";
@@ -327,5 +330,83 @@ describe("OA 发布到 Google Docs：正文与附件识别拼装", () => {
     await expect(
       assistantRequest(strictApp, "POST", "/assistant/releases/extract-oa-card", { card_id: "c_strict" }, "tester@example.com"),
     ).rejects.toThrow("不允许从批阅卡片发布");
+  });
+
+  it("新规则：OA 办理记录仅写轻量台账、政策入库清洗 OA 杂项并带效力状态、会议与录音记录只读禁止写入", async () => {
+    const oaPayload = buildOaHandlingRecordPayload({
+      request_id: "320001",
+      title: "关于老旧小区改造进度督查的通知",
+      sender: "市政府办",
+      received_at: "2026-12-30",
+      summary: "要求本周五前报送老旧小区改造进度。",
+      opinion: "请房管所按期汇总报送。",
+      archive: {
+        domains: ["住房保障"],
+        handling: ["task"],
+        tasks: [{ item: "汇总老旧小区改造进度", units: ["房管所"], direction: "down", deadline: "2027-01-03", deadline_text: null, quote: "本周五前报送", source: "正文", uncertain: false }],
+        meetings: [],
+        policy: null,
+        entities: [],
+        task_links: [],
+        related: [],
+      },
+      attachments: [{ name: "改造进度统计表.xlsx", pages: 3 }],
+    });
+    expect(oaPayload.collection).toBe("OA 公文与办理记录");
+    expect(oaPayload.text).toContain("OA 编号：320001");
+    expect(oaPayload.text).toContain("【批阅摘要】");
+    expect(oaPayload.text).toContain("【批办意见】\n请房管所按期汇总报送。");
+    expect(oaPayload.text).toContain("【督办事项】");
+    expect(oaPayload.text).toContain("【附件目录】\n1. 改造进度统计表.xlsx（3 页）");
+    expect(oaPayload.text).not.toContain("【公文正文】");
+
+    const cleanPolicyForm = formatPolicyFormBody({
+      fields: {
+        title: { label: "标题", value: "重复标题", source: "api" },
+        sender: { label: "来文单位", value: "自治区住建厅", source: "api" },
+      },
+      other_fields: { 来文字号: "0", 打印次数: "0", 当前节点: "批办", 文号: "宁建发〔2026〕88号" },
+      form_text: "流程表单\n批 准\n退 回\n短信提醒\n第一条 为规范住宅专项维修资金使用，制定本办法。",
+    });
+    expect(cleanPolicyForm).not.toContain("打印次数");
+    expect(cleanPolicyForm).not.toContain("流程表单");
+    expect(cleanPolicyForm).not.toContain("批 准");
+    expect(cleanPolicyForm).toContain("文号：宁建发〔2026〕88号");
+    expect(cleanPolicyForm).toContain("第一条 为规范住宅专项维修资金使用");
+
+    const policyText = assemblePolicyPublishText({
+      policyMeta: { doc_no: "宁建发〔2026〕88号", issuer: "自治区住建厅", effective_date: "2026-12-01", status: "active" },
+      policyFormText: cleanPolicyForm,
+      attachments: [
+        {
+          attachment_id: "a1",
+          name: "维修资金办法.ofd",
+          field: "正文",
+          downloadable: true,
+          format: "ofd",
+          expected_pages: 5,
+          unit_count: 5,
+          completeness: "complete",
+          completeness_reasons: [],
+          warnings: [],
+          chars: 20,
+          text: "完整政策附件正文条款。",
+        },
+      ],
+    });
+    expect(policyText).toContain("【政策要素】");
+    expect(policyText).toContain("效力状态：现行有效");
+    expect(policyText).toContain("完整政策附件正文条款。");
+
+    const app = createApp("non_sensitive");
+    // 1) enqueueOaHandlingRecord 幂等入队到「OA 公文与办理记录」
+    const job1 = app.publish!.enqueueOaHandlingRecord("320001", oaPayload) as { job_id: string };
+    const job2 = app.publish!.enqueueOaHandlingRecord("320001", oaPayload) as { job_id: string };
+    expect(job1.job_id).toBe(job2.job_id);
+
+    // 2) 「会议与录音记录」写入接口必须被拒绝
+    await expect(
+      assistantRequest(app, "POST", "/assistant/releases/prepare-transcript", { version_id: "v_any" }, "tester@example.com"),
+    ).rejects.toThrow("外部录音 App");
   });
 });

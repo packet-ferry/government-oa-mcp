@@ -83,6 +83,14 @@ export class PublishStore {
       )
       .all();
   }
+  /** 批办公文自动写入「OA 公文与办理记录」轻量台账（按 requestId + 内容哈希幂等去重）。 */
+  enqueueOaHandlingRecord(requestId: string, payload: ReleasePayload) {
+    const normalized: ReleasePayload = { ...payload, collection: "OA 公文与办理记录" };
+    const hash = digest(JSON.stringify(normalized));
+    const id = `oa_record_${digest(`${requestId}:${hash}`)}`;
+    this.publish(id, normalized, hash);
+    return this.enqueue(id, "OA 公文与办理记录");
+  }
   enqueuePolicyStatusNotice(input: {
     oldDoc: { doc_id: string; title: string; doc_no: string | null };
     status: "superseded" | "repealed";

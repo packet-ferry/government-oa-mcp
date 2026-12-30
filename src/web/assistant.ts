@@ -227,7 +227,7 @@ export async function assistantRequest(
     if (p === "/assistant/releases/extract-oa-card") {
       if (!app.releases) throw new OaError("CONFIG_INVALID", "云发布未启用");
       const card = app.store.db.prepare(
-        "SELECT card_id,request_id,title,status,archive_status,card_json,received_at,final_opinion FROM web_cards WHERE card_id=?",
+        "SELECT card_id,request_id,title,sender,status,archive_status,card_json,archive_json,received_at,draft_opinion,final_opinion FROM web_cards WHERE card_id=?",
       ).get(str(b.card_id)) as OaCardForRelease | undefined;
       if (!card?.card_json || !["ready", "submit_failed", "submitted"].includes(String(card.status)))
         throw new OaError("INVALID_ARGUMENT", "请先完成该件公文的批阅");
@@ -273,20 +273,7 @@ export async function assistantRequest(
       return app.releases.prepareRelease(versionId, payload.data, ctx);
     }
     if (p === "/assistant/releases/prepare-transcript") {
-      if (!app.releases) throw new OaError("CONFIG_INVALID", "云发布未启用");
-      const version = app.content.readVersion(str(b.version_id), ctx);
-      if (version.kind !== "audio" && version.kind !== "feishu-minutes")
-        throw new OaError("INVALID_ARGUMENT", "此入口仅用于录音和妙记逐字稿");
-      const { title, time, source } = publicationDefaults(version);
-      const fields = b.metadata === undefined
-        ? { title, time, source, domains: [], keywords: [] }
-        : TranscriptPublication.safeParse(b.metadata);
-      if ("success" in fields && !fields.success)
-        throw new OaError("INVALID_ARGUMENT", "发布字段格式或长度不符合要求，请核对标题、分类和关键词");
-      return app.releases.prepareRelease(version.version_id, {
-        ...("success" in fields ? fields.data : fields),
-        text: version.chunks.map(chunk => String(chunk.raw_text)).join("\n"),
-      }, ctx);
+      throw new OaError("POLICY_DENIED", "「会议与录音记录」由外部录音 App 负责写入，本工作台仅提供查询，不支持写入");
     }
     if (p === "/assistant/releases/prepare") {
       if (!app.releases) throw new OaError("CONFIG_INVALID", "云发布未启用");

@@ -12,6 +12,7 @@ import { weeklyData, weeklyFacts, type WeeklyData } from "../memory/report.js";
 import { askKnowledgeClaudeCode, askKnowledgeLlm, type KbAnswer } from "../memory/qa.js";
 import { ClaudeCodeReviewer } from "../agent/claude-code.js";
 import { AntigravityReviewer } from "../agent/antigravity.js";
+import { buildOaHandlingRecordPayload } from "../content/oa-publish.js";
 import { OaError } from "../core/errors.js";
 import { LOGIN_MSG } from "../oa/service.js";
 import { log } from "../core/log.js";
@@ -473,7 +474,7 @@ export class Workbench {
     return this.card(cardId);
   }
 
-  /** 提交成功：记录“草稿 → 定稿”（学习批示习惯用），再入库。 */
+  /** 提交成功：记录“草稿 → 定稿”（学习批示习惯用），再入库，并自动将轻量经办记录写入「OA 公文与办理记录」。 */
   private onSubmitted(cardId: string, user: string): void {
     const c = this.card(cardId);
     if (c.draft_opinion && c.final_opinion) {
@@ -482,6 +483,57 @@ export class Workbench {
         .run(c.card_id, c.request_id, c.title, c.draft_opinion, c.final_opinion, c.draft_opinion.trim() === c.final_opinion.trim() ? 0 : 1, Date.now());
     }
     this.commitArchive(cardId, user);
+    this.autoPublishOaRecord(cardId);
+  }
+
+  /** 将已批办的公文自动以轻量台账格式写入 Google Docs「OA 公文与办理记录」（仅含基础信息、摘要、批办意见、督办与附件目录，不含表单与附件全文）。 */
+  private autoPublishOaRecord(cardId: string): void {
+    if (!this.app.publish) return;
+    if (this.app.config.security.processing_mode !== "non_sensitive") return;
+    try {
+      const c = this.card(cardId);
+      if (c.status !== "submitted" || c.archive_status === "excluded") return;
+      const attRows = this.app.store.db
+        .prepare("SELECT name, sha256 FROM attachment_sources WHERE request_id = ? ORDER BY rowid")
+        .all(c.request_id) as { name: string; sha256: string | null }[];
+      const seenNames = new Set<string>();
+      const attachments: { name: string; pages?: number | null }[] = [];
+      for (const row of attRows) {
+        if (!row.name || seenNames.has(row.name)) continue;
+        seenNames.add(row.name);
+        let pages: number | null = null;
+        if (row.sha256) {
+          const ex = this.app.store.db
+            .prepare("SELECT result_json FROM extractions WHERE sha256 = ? ORDER BY created_at DESC LIMIT 1")
+            .get(row.sha256) as { result_json?: string } | undefined;
+          if (ex?.result_json) {
+            try {
+              const parsed = JSON.parse(ex.result_json) as { expected_pages?: unknown };
+              if (typeof parsed.expected_pages === "number" && parsed.expected_pages > 0) pages = parsed.expected_pages;
+            } catch {
+              /* ignore */
+            }
+          }
+        }
+        attachments.push({ name: row.name, pages });
+      }
+      const payload = buildOaHandlingRecordPayload({
+        request_id: c.request_id,
+        title: c.title,
+        sender: c.sender,
+        received_at: c.received_at,
+        summary: c.card?.summary ?? null,
+        opinion: c.final_opinion ?? c.draft_opinion ?? null,
+        archive: c.archive,
+        attachments,
+      });
+      this.app.publish.enqueueOaHandlingRecord(c.request_id, payload);
+    } catch (err) {
+      log.warn("auto-publish OA handling record failed", {
+        card_id: cardId,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
   }
 
   /** 根据最近的意见修改记录，请模型总结批示习惯（只返回建议，用户勾选后才写入规则）。 */
@@ -535,6 +587,7 @@ export class Workbench {
       const committed = this.app.memory.commit({ card_id: c.card_id, request_id: c.request_id, title: c.title }, c.archive, user);
       this.setCard(cardId, { archive_status: "committed" });
       if (this.app.googleTasks.listId) void this.app.googleTasks.publish().catch(() => undefined);
+      this.autoPublishOaRecord(cardId);
       if (this.app.config.notebook.enabled) {
         void this.app.notebook
           .syncCommittedCard({

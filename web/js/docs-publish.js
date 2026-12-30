@@ -107,13 +107,38 @@
     return ["完整性未知", "unknown"];
   }
 
-  function assembleOaDraftText(bundle, sel) {
+  const POLICY_STATUS_LABELS = {
+    active: "现行有效",
+    expired: "已过有效期",
+    superseded: "已被替代",
+    repealed: "已废止",
+  };
+
+  function assembleOaDraftText(bundle, sel, policyMeta) {
     const sections = [];
-    if (sel.summary && bundle.summary_text && bundle.summary_text.trim()) {
-      sections.push("【批阅摘要】\n" + bundle.summary_text.trim());
+    if (policyMeta) {
+      const metaLines = [];
+      if (policyMeta.doc_no && policyMeta.doc_no.trim() && policyMeta.doc_no.trim() !== "0") {
+        metaLines.push("发文字号：" + policyMeta.doc_no.trim());
+      }
+      if (policyMeta.issuer && policyMeta.issuer.trim()) {
+        metaLines.push("发文机关：" + policyMeta.issuer.trim());
+      }
+      if (policyMeta.effective_date && policyMeta.effective_date.trim()) {
+        metaLines.push("生效日期：" + policyMeta.effective_date.trim());
+      }
+      if (policyMeta.expiry_date && policyMeta.expiry_date.trim()) {
+        metaLines.push("有效期至：" + policyMeta.expiry_date.trim());
+      }
+      metaLines.push("效力状态：" + (POLICY_STATUS_LABELS[policyMeta.status] || "现行有效"));
+      sections.push("【政策要素】\n" + metaLines.join("\n"));
     }
-    if (sel.form && bundle.form && bundle.form.text && bundle.form.text.trim()) {
-      sections.push("【公文正文】\n" + bundle.form.text.trim());
+    if (sel.summary && bundle.summary_text && bundle.summary_text.trim()) {
+      sections.push("【政策要点】\n" + bundle.summary_text.trim());
+    }
+    const formText = (bundle.form && (bundle.form.policy_text || bundle.form.text)) || "";
+    if (sel.form && formText.trim()) {
+      sections.push("【政策正文】\n" + formText.trim());
     }
     (bundle.attachments || []).forEach((att, idx) => {
       if (!sel.attachments.has(att.attachment_id)) return;
@@ -135,17 +160,18 @@
     const box = document.createElement("details");
     box.open = true;
     const heading = document.createElement("summary");
-    heading.textContent = "整理并发布到 Google Docs";
+    heading.textContent = "手动归入《政策与办事依据》";
     const note = document.createElement("p");
     note.className = "small muted";
-    note.textContent = "将自动识别公文正文与全部附件并拼入发布正文（支持超长多附件自动分块与分卷）；请核对完整度与敏感信息后再同步。";
+    note.textContent =
+      "提示：本件批办提交后会自动将轻量经办记录写入《OA 公文与办理记录》。若本文件属于政策、规章制度或办事依据，请在此核对效力状态与完整正文/附件全文，手动归入《政策与办事依据》（自动过滤 OA 流程杂项）。";
 
     const extractBox = document.createElement("div");
     extractBox.className = "oa-pub-extract";
     const extractHead = document.createElement("div");
     extractHead.className = "oa-pub-extract-head";
     const extractTitle = document.createElement("strong");
-    extractTitle.textContent = "正文与附件识别";
+    extractTitle.textContent = "政策正文与全部附件文本化";
     const extractBtn = button("重新识别正文与附件", () => void runExtract(true), "ghost small-btn");
     extractHead.append(extractTitle, extractBtn);
     const extractStatus = document.createElement("p");
@@ -164,7 +190,7 @@
     let revision = 0;
     let extracted = null;
     let extracting = false;
-    const selection = { summary: true, form: true, attachments: new Set() };
+    const selection = { summary: false, form: true, attachments: new Set() };
 
     const statsEl = document.createElement("p");
     statsEl.className = "small muted";
@@ -177,11 +203,11 @@
     const updateTextStats = () => {
       const len = content.value.length;
       const blocks = Math.max(1, Math.ceil(len / 50000));
-      statsEl.textContent = `当前发布正文：${len.toLocaleString("zh-CN")} 字（预计分 ${blocks} 块写入 Google Docs）`;
+      statsEl.textContent = `当前入库全文：${len.toLocaleString("zh-CN")} 字（预计分 ${blocks} 块写入《政策与办事依据》）`;
       const hasSensitive = SENSITIVE_HINT_RE.test(content.value);
       warnEl.hidden = !hasSensitive;
       warnEl.textContent = hasSensitive
-        ? "提示：正文疑似包含内网地址、本地路径或凭据线索，生成发布预览时将被安全策略拦截，请先在上方删改脱敏。"
+        ? "提示：正文疑似包含内网地址、本地路径或凭据线索，生成预览时将被安全策略拦截，请先在上方删改脱敏。"
         : "";
     };
 
@@ -191,34 +217,53 @@
       updateTextStats();
     };
 
-    const collectionLabel = document.createElement("label");
-    collectionLabel.className = "field";
-    collectionLabel.textContent = "发布集合";
-    const collection = document.createElement("select");
-    for (const name of ["政策与办事依据", "OA 公文与办理记录"]) {
-      const option = document.createElement("option");
-      option.value = option.textContent = name;
-      collection.append(option);
+    const targetCollection = "政策与办事依据";
+    const colBadge = document.createElement("p");
+    colBadge.className = "small";
+    colBadge.style.margin = "0 0 8px";
+    colBadge.textContent = "目标集合：政策与办事依据（完整正文 + 全部附件全文 + 效力状态）";
+    fields.append(colBadge);
+
+    const policyStatusWrap = document.createElement("label");
+    policyStatusWrap.className = "field";
+    policyStatusWrap.textContent = "政策效力状态";
+    const policyStatus = document.createElement("select");
+    for (const [val, label] of Object.entries(POLICY_STATUS_LABELS)) {
+      const opt = document.createElement("option");
+      opt.value = val;
+      opt.textContent = label;
+      policyStatus.append(opt);
     }
-    collection.value = card.archive?.handling?.includes("policy") ? "政策与办事依据" : "OA 公文与办理记录";
-    collection.onchange = changed;
-    collectionLabel.append(collection);
-    fields.append(collectionLabel);
-    const title = field(fields, "标题", card.title, changed);
-    const time = field(fields, "时间", card.received_at, changed);
-    const source = field(fields, "来源", card.sender || "OA 公文", changed);
+    policyStatus.value = "active";
+    policyStatus.onchange = () => { applyAssembled(); };
+    policyStatusWrap.append(policyStatus);
+    fields.append(policyStatusWrap);
+
+    const initPolicy = card.archive?.policy || {};
+    const title = field(fields, "政策标题", card.title, changed);
+    const docNo = field(fields, "发文字号", initPolicy.doc_no || "", () => applyAssembled());
+    const source = field(fields, "发文机关", initPolicy.issuer || card.sender || "", () => applyAssembled());
+    const time = field(fields, "成文/生效日期", initPolicy.effective_date || (card.received_at || "").slice(0, 10), () => applyAssembled());
+    const expiryDate = field(fields, "有效期至（可选）", initPolicy.expiry_date || "", () => applyAssembled());
     const domains = field(fields, "业务分类（顿号分隔）", (card.archive?.domains ?? []).join("、"), changed);
-    const keywords = field(fields, "关键词（顿号分隔）", "", changed);
-    const summary = card.card.summary;
-    const initial = card.status === "submitted" && card.final_opinion ? summary + "\n\n已提交意见：\n" + card.final_opinion : summary;
-    const content = field(fields, "发布正文（含正文与附件）", initial, changed, "textarea");
+    const keywords = field(fields, "关键词（顿号分隔）", initPolicy.doc_no || "", changed);
+    const initial = "";
+    const content = field(fields, "政策入库全文（不含 OA 流程杂项，含完整正文与附件）", initial, changed, "textarea");
     content.rows = 12;
     fields.append(statsEl, warnEl);
     updateTextStats();
 
+    const currentPolicyMeta = () => ({
+      doc_no: docNo.value,
+      issuer: source.value,
+      effective_date: time.value,
+      expiry_date: expiryDate.value,
+      status: policyStatus.value,
+    });
+
     const applyAssembled = () => {
       if (!extracted) return;
-      const next = assembleOaDraftText(extracted, selection);
+      const next = assembleOaDraftText(extracted, selection, currentPolicyMeta());
       content.value = next || initial;
       changed();
     };
@@ -312,8 +357,16 @@
 
     const hydrateBundle = (bundle) => {
       extracted = bundle;
-      selection.summary = Boolean(bundle.summary_text && bundle.summary_text.trim());
-      selection.form = Boolean(bundle.form && bundle.form.chars > 0);
+      if (bundle.policy_meta) {
+        if (!docNo.value && bundle.policy_meta.doc_no) docNo.value = bundle.policy_meta.doc_no;
+        if (!source.value && bundle.policy_meta.issuer) source.value = bundle.policy_meta.issuer;
+        if (!time.value && bundle.policy_meta.effective_date) time.value = bundle.policy_meta.effective_date;
+        if (!expiryDate.value && bundle.policy_meta.expiry_date) expiryDate.value = bundle.policy_meta.expiry_date;
+        if (!keywords.value && bundle.policy_meta.doc_no) keywords.value = bundle.policy_meta.doc_no;
+      }
+      selection.summary = false;
+      const pFormText = (bundle.form && (bundle.form.policy_text || bundle.form.text)) || "";
+      selection.form = Boolean(pFormText.trim());
       selection.attachments = new Set(
         (bundle.attachments || [])
           .filter((a) => a.chars > 0)
@@ -322,11 +375,11 @@
       const attCount = (bundle.attachments || []).length;
       const okCount = (bundle.attachments || []).filter((a) => a.completeness === "complete").length;
       if (attCount === 0) {
-        extractStatus.textContent = "已识别公文正文（该公文无附件），并自动填入下方发布正文。";
+        extractStatus.textContent = "已清洗提取政策正文（无附件），并自动填入下方入库全文。";
       } else if (bundle.completeness === "complete") {
-        extractStatus.textContent = `已完整识别公文正文与全部 ${attCount} 个附件，并自动填入下方发布正文。`;
+        extractStatus.textContent = `已完整识别政策正文与全部 ${attCount} 个附件文本，并自动填入下方入库全文。`;
       } else {
-        extractStatus.textContent = `已识别公文正文与 ${okCount}/${attCount} 个完整附件；部分附件未完整读取，请核对下方标记。`;
+        extractStatus.textContent = `已识别政策正文与 ${okCount}/${attCount} 个完整附件；部分附件未完整读取，请核对下方标记。`;
       }
       renderParts(bundle);
       applyAssembled();
@@ -334,20 +387,20 @@
 
     const cacheKey = `${card.card_id}:${card.status}`;
     const items = (input) => input.value.split(/[、，,]/).map((x) => x.trim()).filter(Boolean);
-    const prepare = button("预览发布内容", async () => {
+    const prepare = button("预览政策入库内容", async () => {
       const stamp = revision;
       prepare.disabled = true;
       preview.replaceChildren();
-      stateEl.textContent = "正在生成发布预览…";
+      stateEl.textContent = "正在生成入库预览…";
       try {
         const reply = await api("releases/prepare-oa-card", {
           card_id: card.card_id,
           ...(extracted?.version_id ? { version_id: extracted.version_id } : {}),
           payload: {
-            collection: collection.value,
+            collection: targetCollection,
             title: title.value,
             time: time.value,
-            source: source.value,
+            source: source.value || "政策文件",
             domains: items(domains),
             keywords: items(keywords),
             text: content.value,
