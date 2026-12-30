@@ -38,6 +38,232 @@
     return n;
   }
 
+  /**
+   * 安全的纯 DOM Markdown 渲染器（绝不使用 innerHTML，兼容中文紧贴加粗、嵌套列表、表格、代码块及可点击引用 [1]/[1-3]）。
+   */
+  function renderInlineMd(text, citeByIndex) {
+    const frag = document.createDocumentFragment();
+    // 匹配行内代码、加粗、斜体、以及可点击引用 [1] / [1-3] / [1, 2]
+    const re = /`([^`\n]+)`|\*\*([^*\n]+?)\*\*|\*([^*\n]+?)\*|\[(\d+(?:\s*[-–,，]\s*\d+)*)\]/g;
+    let last = 0;
+    let m;
+    while ((m = re.exec(text)) !== null) {
+      if (m.index > last) frag.append(document.createTextNode(text.slice(last, m.index)));
+      if (m[1] !== undefined) {
+        frag.append(el("code", { class: "kb-md-code", text: m[1] }));
+      } else if (m[2] !== undefined) {
+        const strong = document.createElement("strong");
+        strong.append(renderInlineMd(m[2], citeByIndex));
+        frag.append(strong);
+      } else if (m[3] !== undefined) {
+        const em = document.createElement("em");
+        em.append(renderInlineMd(m[3], citeByIndex));
+        frag.append(em);
+      } else if (m[4] !== undefined) {
+        const rawNums = m[4];
+        const nums = [];
+        for (const seg of rawNums.split(/[,，]/)) {
+          const range = seg.trim().match(/^(\d+)\s*[-–]\s*(\d+)$/);
+          if (range) {
+            const a = Number(range[1]);
+            const b = Number(range[2]);
+            if (b >= a && b - a <= 15) {
+              for (let k = a; k <= b; k++) nums.push(k);
+            }
+          } else if (/^\d+$/.test(seg.trim())) {
+            nums.push(Number(seg.trim()));
+          }
+        }
+        const matched = citeByIndex ? nums.filter((n) => citeByIndex.has(n)) : [];
+        if (matched.length) {
+          for (const n of matched) {
+            const c = citeByIndex.get(n);
+            const btn = el("button", {
+              type: "button",
+              class: `kb-inline-cite${c.is_obsolete ? " obsolete" : ""}`,
+              title: `${c.title}${c.doc_no ? `（${c.doc_no}）` : ""}`,
+              text: String(n),
+            });
+            btn.addEventListener("click", () => void openSourceEvidence(c.source_id, c));
+            frag.append(btn);
+          }
+        } else {
+          frag.append(document.createTextNode(m[0]));
+        }
+      }
+      last = re.lastIndex;
+    }
+    if (last < text.length) frag.append(document.createTextNode(text.slice(last)));
+    return frag;
+  }
+
+  function renderMarkdown(mdText, citations) {
+    const root = document.createDocumentFragment();
+    const citeByIndex = new Map();
+    if (Array.isArray(citations)) {
+      for (const c of citations) citeByIndex.set(Number(c.index), c);
+    }
+    const lines = String(mdText || "").replace(/\r\n?/g, "\n").split("\n");
+    let i = 0;
+
+    const isTableSep = (line) => /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|?\s*$/.test(line);
+    const splitTableRow = (line) => {
+      const trimmed = line.trim().replace(/^\|/, "").replace(/\|$/, "");
+      return trimmed.split("|").map((cell) => cell.trim());
+    };
+    const isListLine = (line) => /^(\s*)([-*•]|\d+[.、)])\s+(.*)$/.exec(line);
+
+    while (i < lines.length) {
+      const line = lines[i];
+      if (!line.trim()) {
+        i++;
+        continue;
+      }
+
+      // 1. 围栏代码块
+      if (/^\s*```/.test(line)) {
+        const codeLines = [];
+        i++;
+        while (i < lines.length && !/^\s*```/.test(lines[i])) {
+          codeLines.push(lines[i]);
+          i++;
+        }
+        if (i < lines.length) i++;
+        const pre = el("pre", { class: "kb-md-pre" }, el("code", { text: codeLines.join("\n") }));
+        root.append(pre);
+        continue;
+      }
+
+      // 2. 分割线
+      if (/^\s*(?:---+|\*\*\*+|___+)\s*$/.test(line)) {
+        root.append(el("hr", { class: "kb-md-hr" }));
+        i++;
+        continue;
+      }
+
+      // 3. 标题 # ~ ####
+      const hMatch = /^\s*(#{1,4})\s+(.+?)\s*#*$/.exec(line);
+      if (hMatch) {
+        const lvl = hMatch[1].length;
+        const tag = lvl === 1 ? "h3" : lvl === 2 ? "h4" : "h5";
+        const h = el(tag, { class: `kb-md-h kb-md-h${lvl}` });
+        h.append(renderInlineMd(hMatch[2], citeByIndex));
+        root.append(h);
+        i++;
+        continue;
+      }
+
+      // 4. 引用块 >
+      if (/^\s*>\s?/.test(line)) {
+        const qLines = [];
+        while (i < lines.length && /^\s*>\s?/.test(lines[i])) {
+          qLines.push(lines[i].replace(/^\s*>\s?/, ""));
+          i++;
+        }
+        const bq = el("blockquote", { class: "kb-md-quote" });
+        bq.append(renderMarkdown(qLines.join("\n"), citations));
+        root.append(bq);
+        continue;
+      }
+
+      // 5. 表格
+      if (line.includes("|") && i + 1 < lines.length && isTableSep(lines[i + 1])) {
+        const headers = splitTableRow(line);
+        i += 2;
+        const table = el("table", { class: "kb-md-table" });
+        const thead = document.createElement("thead");
+        const hr = document.createElement("tr");
+        for (const cell of headers) {
+          const th = document.createElement("th");
+          th.append(renderInlineMd(cell, citeByIndex));
+          hr.append(th);
+        }
+        thead.append(hr);
+        table.append(thead);
+        const tbody = document.createElement("tbody");
+        while (i < lines.length && lines[i].includes("|") && lines[i].trim()) {
+          const rowCells = splitTableRow(lines[i]);
+          const tr = document.createElement("tr");
+          for (let cIdx = 0; cIdx < Math.max(headers.length, rowCells.length); cIdx++) {
+            const td = document.createElement("td");
+            td.append(renderInlineMd(rowCells[cIdx] || "", citeByIndex));
+            tr.append(td);
+          }
+          tbody.append(tr);
+          i++;
+        }
+        table.append(tbody);
+        root.append(el("div", { class: "kb-md-table-wrap" }, table));
+        continue;
+      }
+
+      // 6. 列表（支持一级有序/无序 + 缩进嵌套子列表）
+      const firstList = isListLine(line);
+      if (firstList) {
+        const baseIndent = firstList[1].length;
+        const isOrdered = /^\d+/.test(firstList[2]);
+        const listEl = el(isOrdered ? "ol" : "ul", { class: "kb-md-list" });
+        let lastLi = null;
+        while (i < lines.length) {
+          const cur = lines[i];
+          if (!cur.trim()) {
+            // 仅当下一行仍是同级或子级列表项时继续当前列表
+            if (i + 1 < lines.length && isListLine(lines[i + 1])) {
+              i++;
+              continue;
+            }
+            break;
+          }
+          const lm = isListLine(cur);
+          if (!lm) break;
+          const indent = lm[1].length;
+          const curOrdered = /^\d+/.test(lm[2]);
+          if (indent > baseIndent && lastLi) {
+            let sub = lastLi.querySelector(":scope > ul.kb-md-sublist, :scope > ol.kb-md-sublist");
+            if (!sub) {
+              sub = el(curOrdered ? "ol" : "ul", { class: "kb-md-sublist" });
+              lastLi.append(sub);
+            }
+            const subLi = document.createElement("li");
+            subLi.append(renderInlineMd(lm[3], citeByIndex));
+            sub.append(subLi);
+            i++;
+            continue;
+          }
+          if (indent === baseIndent && curOrdered !== isOrdered) break;
+          const li = document.createElement("li");
+          li.append(renderInlineMd(lm[3], citeByIndex));
+          listEl.append(li);
+          lastLi = li;
+          i++;
+        }
+        root.append(listEl);
+        continue;
+      }
+
+      // 7. 普通段落（合并连续非特殊行）
+      const paraLines = [];
+      while (
+        i < lines.length &&
+        lines[i].trim() &&
+        !/^\s*(?:```|#{1,4}\s|>\s?|(?:---+|\*\*\*+|___+)\s*$)/.test(lines[i]) &&
+        !isListLine(lines[i]) &&
+        !(lines[i].includes("|") && i + 1 < lines.length && isTableSep(lines[i + 1]))
+      ) {
+        paraLines.push(lines[i]);
+        i++;
+      }
+      const p = el("p", { class: "kb-md-p" });
+      paraLines.forEach((pl, idx) => {
+        if (idx > 0) p.append(document.createElement("br"));
+        p.append(renderInlineMd(pl, citeByIndex));
+      });
+      root.append(p);
+    }
+
+    return root;
+  }
+
   const state = {
     status: null,
     notebooks: [],
@@ -332,7 +558,13 @@
       const wrap = el("div", { class: `kb-msg ${msg.role}` });
       const modeLabel = msg.mode && msg.mode !== "free" ? ` · ${(MODES.find((m) => m.id === msg.mode) || {}).label || ""}` : "";
       wrap.append(el("div", { class: "kb-msg-head", text: msg.role === "user" ? `你${modeLabel}` : `知识库助手${modeLabel}` }));
-      wrap.append(el("div", { class: "kb-msg-bubble", text: msg.content || (msg.pending ? "正在检索并生成回答…" : "") }));
+      const bubble = el("div", { class: `kb-msg-bubble${msg.role === "assistant" && msg.content ? " kb-md" : ""}` });
+      if (msg.role === "assistant" && msg.content) {
+        bubble.append(renderMarkdown(msg.content, msg.citations));
+      } else {
+        bubble.textContent = msg.content || (msg.pending ? "正在检索并生成回答…" : "");
+      }
+      wrap.append(bubble);
 
       if (msg.obsolete_warnings && msg.obsolete_warnings.length) {
         wrap.append(el("div", { class: "kb-warn-box", text: `⚠️ 效力预警：${msg.obsolete_warnings.join("；")}` }));
