@@ -68,10 +68,20 @@ done
 
 cleanup() {
   echo "[entrypoint] shutting down..."
-  kill -TERM "${CLOUD_PID:-}" "$CHROME_PID" "$WS_PID" "$VNC_PID" "$FLUX_PID" "$XVFB_PID" 2>/dev/null || true
+  kill -TERM "${NLM_BRIDGE_PID:-}" "${CLOUD_PID:-}" "$CHROME_PID" "$WS_PID" "$VNC_PID" "$FLUX_PID" "$XVFB_PID" 2>/dev/null || true
   wait 2>/dev/null || true
 }
 trap cleanup EXIT INT TERM
+
+if [ "${NOTEBOOKLM_BRIDGE_ENABLED:-1}" = "1" ] && [ -f /app/scripts/notebooklm-bridge.py ]; then
+  echo "[entrypoint] starting Google NotebookLM bridge on 127.0.0.1:${NOTEBOOKLM_BRIDGE_PORT:-5056}..."
+  mkdir -p /data/notebooklm
+  NOTEBOOKLM_STORAGE_PATH="${NOTEBOOKLM_STORAGE_PATH:-/data/notebooklm/storage_state.json}" \
+  NOTEBOOKLM_BRIDGE_STATE_DIR="${NOTEBOOKLM_BRIDGE_STATE_DIR:-/data/notebooklm/bridge-state}" \
+  NOTEBOOKLM_BRIDGE_PORT="${NOTEBOOKLM_BRIDGE_PORT:-5056}" \
+  python3 /app/scripts/notebooklm-bridge.py >/tmp/notebooklm-bridge.log 2>&1 &
+  NLM_BRIDGE_PID=$!
+fi
 
 if [ -f /data/cloud/cloud.json ]; then
   echo "[entrypoint] starting isolated cloud sync worker..."

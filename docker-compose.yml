@@ -29,11 +29,17 @@ services:
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OPEN_NOTEBOOK_PASSWORD: ${OPEN_NOTEBOOK_PASSWORD:-}
+      NOTEBOOKLM_BRIDGE_ENABLED: ${NOTEBOOKLM_BRIDGE_ENABLED:-1}
+      NOTEBOOKLM_BRIDGE_PORT: ${NOTEBOOKLM_BRIDGE_PORT:-5056}
+      NOTEBOOKLM_STORAGE_PATH: /data/notebooklm/storage_state.json
+      NOTEBOOKLM_BRIDGE_TOKEN: ${NOTEBOOKLM_BRIDGE_TOKEN:-}
     volumes:
       - ./docker/data:/data
       - ./docker/config:/config
 
+  # 备选：自托管 Open Notebook + SurrealDB（默认不启动，需要时用 docker compose --profile open-notebook up -d）
   surrealdb:
+    profiles: ["open-notebook"]
     image: surrealdb/surrealdb:v2
     container_name: oa-surrealdb
     restart: unless-stopped
@@ -54,6 +60,7 @@ services:
       - ./docker/data/surrealdb:/mydata
 
   open-notebook:
+    profiles: ["open-notebook"]
     image: lfnovo/open_notebook:v1-latest
     container_name: oa-open-notebook
     restart: unless-stopped
