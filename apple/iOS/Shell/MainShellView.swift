@@ -1,9 +1,18 @@
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
 
 struct MainShellView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.oaTokens) private var tokens
     @State private var visitedTabs: Set<OATab> = []
+
+    private func dismissKeyboard() {
+        #if canImport(UIKit)
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        #endif
+    }
 
     static func compactConnectionLabel(for state: OAConnectionBadgeState) -> String {
         switch state {
@@ -20,9 +29,13 @@ struct MainShellView: View {
 
             VStack(spacing: 0) {
                 topBar
+                    .contentShape(Rectangle())
+                    .simultaneousGesture(TapGesture().onEnded { dismissKeyboard() })
 
                 if model.dueCount > 0 {
                     dueBanner
+                        .contentShape(Rectangle())
+                        .simultaneousGesture(TapGesture().onEnded { dismissKeyboard() })
                 }
 
                 ZStack {
@@ -63,6 +76,7 @@ struct MainShellView: View {
             model.start()
         }
         .onChange(of: model.tab) { _, newTab in
+            dismissKeyboard()
             visitedTabs.insert(newTab)
         }
         .sheet(isPresented: $model.showLogin) {

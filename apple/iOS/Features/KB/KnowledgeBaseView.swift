@@ -1,4 +1,7 @@
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
 
 enum KBSubTab: String, CaseIterable, Hashable {
     case notebook
@@ -101,6 +104,12 @@ struct KnowledgeBaseView: View {
         .overlay(alignment: .bottom) {
             Rectangle().fill(tokens.lineSubtle).frame(height: 1)
         }
+        .contentShape(Rectangle())
+        .simultaneousGesture(TapGesture().onEnded {
+            #if canImport(UIKit)
+            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+            #endif
+        })
     }
 
     // MARK: - Local KB

@@ -24,6 +24,7 @@ struct KBNotebookChatView: View {
     @State private var mode: KBScenarioMode = .policyQA
     @State private var inputText = ""
     @State private var streaming = false
+    @FocusState private var inputFocused: Bool
 
     // Sheets & Alerts
     @State private var showSourcesSheet = false
@@ -47,9 +48,21 @@ struct KBNotebookChatView: View {
                 unavailableView(st)
             } else {
                 notebookHeaderBar
+                    .contentShape(Rectangle())
+                    .simultaneousGesture(TapGesture().onEnded { dismissKeyboard() })
                 scenarioChipsBar
+                    .contentShape(Rectangle())
+                    .simultaneousGesture(TapGesture().onEnded { dismissKeyboard() })
                 chatList
                 composerBar
+            }
+        }
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("收起键盘") {
+                    dismissKeyboard()
+                }
             }
         }
         .task {
@@ -280,6 +293,11 @@ struct KBNotebookChatView: View {
                 }
                 .padding(14)
             }
+            .scrollDismissesKeyboard(.interactively)
+            .contentShape(Rectangle())
+            .simultaneousGesture(TapGesture().onEnded {
+                if inputFocused { dismissKeyboard() }
+            })
             .onChange(of: messages.last?.content) { _, _ in
                 if let lastId = messages.last?.id {
                     withAnimation(.easeOut(duration: 0.15)) {
@@ -376,9 +394,22 @@ struct KBNotebookChatView: View {
             TextField(mode.placeholder, text: $inputText, axis: .vertical)
                 .lineLimit(1...4)
                 .textFieldStyle(.roundedBorder)
+                .focused($inputFocused)
                 .disabled(streaming)
 
+            if inputFocused {
+                Button {
+                    dismissKeyboard()
+                } label: {
+                    Image(systemName: "keyboard.chevron.compact.down")
+                        .font(.title3)
+                        .foregroundStyle(tokens.muted)
+                }
+                .accessibilityLabel("收起键盘")
+            }
+
             Button {
+                dismissKeyboard()
                 Task { await send() }
             } label: {
                 if streaming {
@@ -480,9 +511,17 @@ struct KBNotebookChatView: View {
         }
     }
 
+    private func dismissKeyboard() {
+        inputFocused = false
+        #if canImport(UIKit)
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        #endif
+    }
+
     private func send() async {
         let q = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return }
+        dismissKeyboard()
         inputText = ""
         let userId = UUID().uuidString
         let aiId = UUID().uuidString
