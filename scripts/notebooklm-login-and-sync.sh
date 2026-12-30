@@ -37,10 +37,13 @@ fi
 [ -f "$STORAGE_FILE" ] && chmod 600 "$STORAGE_FILE"
 [ -f "$MASTER_FILE" ] && chmod 600 "$MASTER_FILE"
 
-echo "[3/3] 正在同步登录凭证到 ${REMOTE_HOST}:${REMOTE_DIR}/ ..."
-ssh "$REMOTE_HOST" "mkdir -p '$REMOTE_DIR' && chmod 700 '$REMOTE_DIR'"
-[ -f "$STORAGE_FILE" ] && scp "$STORAGE_FILE" "${REMOTE_HOST}:${REMOTE_DIR}/storage_state.json"
-[ -f "$MASTER_FILE" ] && scp "$MASTER_FILE" "${REMOTE_HOST}:${REMOTE_DIR}/master_token.json"
-ssh "$REMOTE_HOST" "chmod 600 '${REMOTE_DIR}/storage_state.json' '${REMOTE_DIR}/master_token.json' 2>/dev/null || true; curl -fsS -X POST http://127.0.0.1:5056/reload || true"
+echo "[3/3] 正在同步登录凭证到 ${REMOTE_HOST} 容器内 /data/notebooklm/ ..."
+[ -f "$STORAGE_FILE" ] && scp "$STORAGE_FILE" "${REMOTE_HOST}:/tmp/nlm_storage_state.json"
+[ -f "$MASTER_FILE" ] && scp "$MASTER_FILE" "${REMOTE_HOST}:/tmp/nlm_master_token.json"
+ssh "$REMOTE_HOST" "docker exec government-oa mkdir -p /data/notebooklm && \
+  ([ -f /tmp/nlm_storage_state.json ] && docker cp /tmp/nlm_storage_state.json government-oa:/data/notebooklm/storage_state.json && rm -f /tmp/nlm_storage_state.json || true) && \
+  ([ -f /tmp/nlm_master_token.json ] && docker cp /tmp/nlm_master_token.json government-oa:/data/notebooklm/master_token.json && rm -f /tmp/nlm_master_token.json || true) && \
+  docker exec government-oa sh -c 'chmod 600 /data/notebooklm/storage_state.json /data/notebooklm/master_token.json 2>/dev/null || true' && \
+  curl -fsS -X POST http://127.0.0.1:5056/reload || true"
 echo ""
 echo "完成！Google NotebookLM 无头续签凭证已同步并热加载。"
