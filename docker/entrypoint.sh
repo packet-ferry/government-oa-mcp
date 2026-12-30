@@ -79,6 +79,8 @@ if [ "${NOTEBOOKLM_BRIDGE_ENABLED:-1}" = "1" ] && [ -f /app/scripts/notebooklm-b
   NOTEBOOKLM_STORAGE_PATH="${NOTEBOOKLM_STORAGE_PATH:-/data/notebooklm/storage_state.json}" \
   NOTEBOOKLM_BRIDGE_STATE_DIR="${NOTEBOOKLM_BRIDGE_STATE_DIR:-/data/notebooklm/bridge-state}" \
   NOTEBOOKLM_BRIDGE_PORT="${NOTEBOOKLM_BRIDGE_PORT:-5056}" \
+  NOTEBOOKLM_TRANSPORT="${NOTEBOOKLM_TRANSPORT:-curl_cffi}" \
+  NOTEBOOKLM_KEEPALIVE_SECONDS="${NOTEBOOKLM_KEEPALIVE_SECONDS:-1800}" \
   python3 /app/scripts/notebooklm-bridge.py >/tmp/notebooklm-bridge.log 2>&1 &
   NLM_BRIDGE_PID=$!
 fi

@@ -33,6 +33,8 @@ services:
       NOTEBOOKLM_BRIDGE_PORT: ${NOTEBOOKLM_BRIDGE_PORT:-5056}
       NOTEBOOKLM_STORAGE_PATH: /data/notebooklm/storage_state.json
       NOTEBOOKLM_BRIDGE_TOKEN: ${NOTEBOOKLM_BRIDGE_TOKEN:-}
+      NOTEBOOKLM_TRANSPORT: ${NOTEBOOKLM_TRANSPORT:-curl_cffi}
+      NOTEBOOKLM_KEEPALIVE_SECONDS: ${NOTEBOOKLM_KEEPALIVE_SECONDS:-1800}
     volumes:
       - ./docker/data:/data
       - ./docker/config:/config
