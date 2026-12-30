@@ -5,6 +5,7 @@ import { OaError } from "../core/errors.js";
 import { log } from "../core/log.js";
 import type { Archive } from "../memory/archive-types.js";
 import { today, type DocStatus, type KbDoc, type TaskRow } from "../memory/store.js";
+import { NotebookLMClient } from "./notebooklm-client.js";
 import { OpenNotebookClient } from "./open-notebook.js";
 import {
   buildScenarioQuestion,
@@ -45,21 +46,42 @@ interface LinkRow {
 }
 
 export class NotebookService {
-  readonly provider: NotebookProvider;
+  provider: NotebookProvider;
+  private readonly customProvider: boolean;
   private defaultIds: { policy: string | null; oa: string | null } = { policy: null, oa: null };
 
   constructor(
     private readonly app: App,
     provider?: NotebookProvider,
   ) {
-    const cfg = app.config.notebook;
-    this.provider =
-      provider ??
-      new OpenNotebookClient({
+    this.customProvider = Boolean(provider);
+    this.provider = provider ?? this.createProvider();
+  }
+
+  private createProvider(): NotebookProvider {
+    const cfg = this.app.config.notebook;
+    if (cfg.provider === "notebooklm") {
+      return new NotebookLMClient({
         baseUrl: cfg.base_url,
         passwordEnv: cfg.password_env,
         timeoutMs: cfg.timeout_ms,
       });
+    }
+    return new OpenNotebookClient({
+      baseUrl: cfg.base_url,
+      passwordEnv: cfg.password_env,
+      timeoutMs: cfg.timeout_ms,
+    });
+  }
+
+  resetProvider(): void {
+    if (this.customProvider) return;
+    this.provider = this.createProvider();
+    this.defaultIds = { policy: null, oa: null };
+  }
+
+  private isExternalGoogleNotebook(): boolean {
+    return this.provider.name === "notebooklm";
   }
 
   private get db() {
@@ -87,6 +109,14 @@ export class NotebookService {
     return { policy: policyNb.id, oa: oaNb.id };
   }
 
+  /** 仅按名称匹配默认笔记本，不自动在用户的 Google NotebookLM 中新建空笔记本。 */
+  private matchDefaultNotebooks(list: NotebookSummary[]): { policy: string | null; oa: string | null } {
+    const policyNb = list.find((n) => n.name === this.cfg.default_notebooks.policy);
+    const oaNb = list.find((n) => n.name === this.cfg.default_notebooks.oa);
+    this.defaultIds = { policy: policyNb?.id ?? null, oa: oaNb?.id ?? null };
+    return this.defaultIds;
+  }
+
   async status(): Promise<NotebookStatus> {
     const base: NotebookStatus = {
       enabled: this.cfg.enabled,
@@ -108,9 +138,16 @@ export class NotebookService {
     if (h.error) base.error = h.error;
     if (h.ok) {
       try {
-        const defs = await this.ensureDefaultNotebooks();
-        base.default_notebooks.policy_id = defs.policy;
-        base.default_notebooks.oa_id = defs.oa;
+        if (this.isExternalGoogleNotebook()) {
+          const list = await this.provider.listNotebooks();
+          const matched = this.matchDefaultNotebooks(list);
+          base.default_notebooks.policy_id = matched.policy;
+          base.default_notebooks.oa_id = matched.oa;
+        } else {
+          const defs = await this.ensureDefaultNotebooks();
+          base.default_notebooks.policy_id = defs.policy;
+          base.default_notebooks.oa_id = defs.oa;
+        }
       } catch (e) {
         base.error = e instanceof Error ? e.message : String(e);
       }
@@ -119,12 +156,33 @@ export class NotebookService {
   }
 
   async listNotebooks(): Promise<NotebookSummary[]> {
+    if (this.isExternalGoogleNotebook()) {
+      const list = await this.provider.listNotebooks();
+      const matched = this.matchDefaultNotebooks(list);
+      return list.map((n) => ({
+        ...n,
+        is_default: n.id === matched.policy ? "policy" : n.id === matched.oa ? "oa" : null,
+      }));
+    }
     const defs = await this.ensureDefaultNotebooks();
     const list = await this.provider.listNotebooks();
     return list.map((n) => ({
       ...n,
       is_default: n.id === defs.policy ? "policy" : n.id === defs.oa ? "oa" : null,
     }));
+  }
+
+  async reloadAuth(): Promise<{ ok: boolean; error?: string }> {
+    if (this.provider instanceof NotebookLMClient) {
+      return this.provider.reloadAuth();
+    }
+    return this.provider.health();
+  }
+
+  async refreshSource(sourceId: string, notebookId?: string): Promise<void> {
+    if (this.provider instanceof NotebookLMClient) {
+      await this.provider.refreshSource(sourceId, notebookId);
+    }
   }
 
   createNotebook(name: string, description = ""): Promise<NotebookSummary> {
@@ -281,6 +339,10 @@ export class NotebookService {
     doc_id?: string | null;
   }): Promise<NotebookSource | null> {
     if (!this.cfg.enabled) return null;
+    // 映射到 Google NotebookLM 且已启用 Google Docs 云同步时，默认不重复创建散条文本来源（避免重复入库）
+    const shouldAutoSync =
+      this.cfg.auto_sync_cards ?? !(this.isExternalGoogleNotebook() && this.app.config.cloud.enabled);
+    if (!shouldAutoSync) return null;
     const defs = await this.ensureDefaultNotebooks();
     const isPolicy = input.archive.handling.includes("policy") || Boolean(input.doc_id);
     const notebookId = isPolicy ? defs.policy : defs.oa;

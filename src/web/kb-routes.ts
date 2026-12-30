@@ -241,6 +241,21 @@ export async function handleKbPost(
     return true;
   }
 
+  m = /^\/api\/kb\/sources\/([^/]+)\/refresh$/.exec(p);
+  if (m) {
+    requireEnabled(app);
+    await app.notebook.refreshSource(dec(m[1]!), typeof b["notebook_id"] === "string" ? b["notebook_id"] : undefined);
+    json(res, 200, { ok: true });
+    return true;
+  }
+
+  if (p === "/api/kb/reload") {
+    requireEnabled(app);
+    const st = await app.notebook.reloadAuth();
+    json(res, 200, st);
+    return true;
+  }
+
   m = /^\/api\/kb\/sources\/([^/]+)\/delete$/.exec(p);
   if (m) {
     requireEnabled(app);
