@@ -48,6 +48,7 @@ SESSIONS_FILE = STATE_DIR / "sessions.json"
 BRIDGE_TOKEN = os.environ.get("NOTEBOOKLM_BRIDGE_TOKEN", "").strip()
 KEEPALIVE_SECONDS = float(os.environ.get("NOTEBOOKLM_KEEPALIVE_SECONDS", "600"))
 DEFAULT_AUDIO_LANG = os.environ.get("NOTEBOOKLM_AUDIO_LANG", "zh")
+INCLUDE_SHARED = os.environ.get("NOTEBOOKLM_INCLUDE_SHARED", "0").strip() == "1"
 
 
 def iso_dt(v: Any) -> str | None:
@@ -395,6 +396,8 @@ class NotebookLMBridge:
         if not bypass_cache and self._nb_cache and (now - self._nb_cache[0]) < 15.0:
             return self._nb_cache[1]
         raw = await self.with_retry(lambda c: c.notebooks.list())
+        if not INCLUDE_SHARED:
+            raw = [n for n in raw if getattr(n, "is_owner", True)]
         out = [serialize_notebook(n) for n in raw]
         self._nb_cache = (now, out)
         return out
@@ -564,6 +567,26 @@ class NotebookLMBridge:
         await self.with_retry(lambda c: c.sources.refresh(nb_id, source_id))
         self._invalidate_caches(nb_id)
         return {"ok": True, "notebook_id": nb_id, "source_id": source_id}
+
+    async def refresh_by_drive_document_id(self, drive_document_id: str) -> dict[str, Any]:
+        doc_id = drive_document_id.strip()
+        if not doc_id:
+            raise ValueError("缺少 drive_document_id")
+        all_sources = await self.list_sources(None, bypass_cache=True)
+        matched = [s for s in all_sources if s.get("drive_document_id") == doc_id]
+        refreshed: list[dict[str, str]] = []
+        errors: list[str] = []
+        for s in matched:
+            nb_id = (s.get("notebook_ids") or [None])[0]
+            if not nb_id:
+                continue
+            try:
+                await self.with_retry(lambda c, nid=nb_id, sid=s["id"]: c.sources.refresh(nid, sid))
+                self._invalidate_caches(nb_id)
+                refreshed.append({"notebook_id": nb_id, "source_id": s["id"], "title": s.get("title") or s["id"]})
+            except Exception as exc:
+                errors.append(f"{s['id']}: {exc}")
+        return {"ok": len(errors) == 0, "matched": len(matched), "refreshed": refreshed, "errors": errors}
 
     async def delete_source(self, source_id: str, notebook_id: str | None = None) -> None:
         nb_id = await self._resolve_source_notebook(source_id, notebook_id)
@@ -1128,6 +1151,12 @@ class BridgeHandler(BaseHTTPRequestHandler):
                     RUNNER.run(BRIDGE.delete_source(sid, q1("notebook_id")), timeout=60.0)
                     self._send_json(200, {"ok": True})
                     return
+
+            if method == "POST" and path == "/sources/refresh-by-drive":
+                b = self._read_json()
+                res = RUNNER.run(BRIDGE.refresh_by_drive_document_id(str(b.get("drive_document_id") or "")), timeout=90.0)
+                self._send_json(200, res)
+                return
 
             if len(parts) == 3 and parts[0] == "sources" and parts[2] == "refresh" and method == "POST":
                 b = self._read_json()

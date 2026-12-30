@@ -38,6 +38,38 @@ async function main() {
           `[cloud] 已创建新分卷：${ev.collection}—第 ${ev.seq} 卷，请挂入 NotebookLM：${ev.url}\n`,
         );
       },
+      async (ev) => {
+        const port = process.env.NOTEBOOKLM_BRIDGE_PORT || "5056";
+        const token = process.env.NOTEBOOKLM_BRIDGE_TOKEN || "";
+        const url = `http://127.0.0.1:${port}/sources/refresh-by-drive`;
+        try {
+          const ctrl = new AbortController();
+          const timer = setTimeout(() => ctrl.abort(), 15_000);
+          try {
+            const res = await fetch(url, {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                ...(token ? { Authorization: `Bearer ${token}` } : {}),
+              },
+              body: JSON.stringify({ drive_document_id: ev.documentId }),
+              signal: ctrl.signal,
+            });
+            if (res.ok) {
+              const data = (await res.json().catch(() => ({}))) as { matched?: number; refreshed?: unknown[] };
+              if (data.matched) {
+                process.stdout.write(
+                  `[cloud] 已自动触发 NotebookLM 刷新分卷 ${ev.collection}（doc=${ev.documentId}，命中 ${data.matched} 个来源）\n`,
+                );
+              }
+            }
+          } finally {
+            clearTimeout(timer);
+          }
+        } catch {
+          /* 桥接服务未启动或未登录时静默跳过 */
+        }
+      },
     );
   let stopped = false;
   for (const sig of ["SIGINT", "SIGTERM"] as const)

@@ -72,6 +72,11 @@ export interface VolumeCreatedEvent {
   documentId: string;
   url: string;
 }
+export interface VolumeSyncedEvent {
+  collection: string;
+  volumeId: string;
+  documentId: string;
+}
 export class CloudSync {
   constructor(
     private store: PublishStore,
@@ -80,6 +85,7 @@ export class CloudSync {
     private maxUnits = 450000,
     private chunkUnits = 50000,
     private onVolumeCreated?: (event: VolumeCreatedEvent) => void,
+    private onVolumeSynced?: (event: VolumeSyncedEvent) => void | Promise<void>,
   ) {
     if (chunkUnits < 1000 || maxUnits < 1000)
       throw new Error("Invalid cloud block limits");
@@ -147,6 +153,7 @@ export class CloudSync {
         const blocks = this.store.db
           .prepare("SELECT * FROM cloud_blocks WHERE job_id=? ORDER BY seq")
           .all(j.job_id) as unknown as Block[];
+        const touchedVolumes = new Map<string, Volume>();
         for (const b of blocks) {
           if (b.status === "synced") continue;
           let volume = b.volume_id
@@ -221,12 +228,26 @@ export class CloudSync {
               "UPDATE cloud_volumes SET units=?,tab_id=? WHERE volume_id=?",
             )
             .run(after.text.length, after.tabId, volume.volume_id);
+          if (volume.document_id) touchedVolumes.set(volume.document_id, volume);
         }
         this.store.db
           .prepare(
             "UPDATE sync_jobs SET status='synced',error_code=NULL WHERE job_id=?",
           )
           .run(j.job_id);
+        if (this.onVolumeSynced && touchedVolumes.size > 0) {
+          for (const [documentId, vol] of touchedVolumes.entries()) {
+            try {
+              await this.onVolumeSynced({
+                collection: j.collection,
+                volumeId: vol.volume_id,
+                documentId,
+              });
+            } catch {
+              /* 远端刷新失败不影响 Google Docs 同步完成状态 */
+            }
+          }
+        }
       } catch (e) {
         const code = e instanceof OaError ? e.code : "INTERNAL",
           retry = e instanceof OaError ? e.retryable : true;
