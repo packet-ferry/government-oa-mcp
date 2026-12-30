@@ -91,6 +91,36 @@ export class PublishStore {
     this.publish(id, normalized, hash);
     return this.enqueue(id, "OA 公文与办理记录");
   }
+  /** 外部录音 App（如深核）推送结构化会议纪要写入「会议与录音记录」（按 recordingId + 内容哈希幂等去重）。 */
+  enqueueMeetingRecord(recordingId: string, payload: ReleasePayload) {
+    const normalized: ReleasePayload = { ...payload, collection: "会议与录音记录" };
+    const hash = digest(JSON.stringify(normalized));
+    const id = `meeting_record_${digest(`${recordingId}:${hash}`)}`;
+    this.publish(id, normalized, hash);
+    return this.enqueue(id, "会议与录音记录");
+  }
+  /** 查询同步任务状态及已写入的分卷信息（供外部录音 App 轮询反馈）。 */
+  jobStatus(jobId: string) {
+    const job = this.db
+      .prepare("SELECT job_id, release_id, collection, status, attempts, error_code FROM sync_jobs WHERE job_id = ? LIMIT 1")
+      .get(jobId) as
+      | { job_id: string; release_id: string; collection: string; status: string; attempts: number; error_code: string | null }
+      | undefined;
+    if (!job) return null;
+    const volumes = this.db
+      .prepare(
+        "SELECT DISTINCT v.seq, v.document_id FROM cloud_blocks b JOIN cloud_volumes v USING(volume_id) WHERE b.job_id = ? AND b.status = 'synced' AND v.document_id IS NOT NULL ORDER BY v.seq",
+      )
+      .all(jobId) as { seq: number; document_id: string }[];
+    return {
+      ...job,
+      volumes: volumes.map((v) => ({
+        seq: v.seq,
+        document_id: v.document_id,
+        url: `https://docs.google.com/document/d/${v.document_id}/edit`,
+      })),
+    };
+  }
   enqueuePolicyStatusNotice(input: {
     oldDoc: { doc_id: string; title: string; doc_no: string | null };
     status: "superseded" | "repealed";

@@ -20,6 +20,7 @@ import type { LoginStep } from "../oa/login.js";
 import type { Workbench, WorkbenchEvent } from "./workbench.js";
 import { Settings } from "./settings.js";
 import { handleKbGet, handleKbPost, KB_UPLOAD_BODY_LIMIT } from "./kb-routes.js";
+import { handleMeetingIngest, MEETING_INGEST_BODY_LIMIT } from "./ingest-routes.js";
 
 const STATIC_DIR = path.join(PROJECT_ROOT, "web");
 const STATIC: Record<string, string> = { "/": "index.html", "/app.js": "app.js", "/app.css": "app.css", "/memory.js": "memory.js" };
@@ -258,6 +259,13 @@ export class WebServer {
       return this.json(res, 200, { ...await this.googleTasksSetup.status(), active: Boolean(this.app.googleTasks.listId) });
     if (p === "/api/assistant/google/setup" && req.method === "GET")
       return this.json(res, 200, { ...await this.googleSetup.status(), sync_enabled: this.app.config.cloud.enabled });
+    if (p.startsWith("/api/v1/ingest/")) {
+      const m = req.method ?? "GET";
+      if (m !== "GET" && m !== "POST") return this.json(res, 405, { error: { code: "INVALID_ARGUMENT", message: "方法不允许" } });
+      const b = m === "POST" ? await body(req, MEETING_INGEST_BODY_LIMIT) : {};
+      await handleMeetingIngest(this.app, p, m, b, user, req, res);
+      return;
+    }
     if (p.startsWith("/api/v1/")) return this.v1(p, url, user, req, res);
     if (req.method === "GET") return this.get(p, url, user, req, res, who.kind);
     if (req.method !== "POST") return this.json(res, 405, { error: { code: "INVALID_ARGUMENT", message: "方法不允许" } });
