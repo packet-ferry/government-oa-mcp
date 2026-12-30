@@ -43,7 +43,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       curl \
       dumb-init \
     && rm -rf /var/lib/apt/lists/* \
-    && pip3 install --break-system-packages --no-cache-dir -i https://pypi.tuna.tsinghua.edu.cn/simple easyofd notebooklm-py
+    && pip3 install --break-system-packages --no-cache-dir -i https://pypi.tuna.tsinghua.edu.cn/simple easyofd
+
+RUN pip3 install --break-system-packages --no-cache-dir -i https://pypi.tuna.tsinghua.edu.cn/simple notebooklm-py
 
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --force --ignore-scripts && npm cache clean --force
