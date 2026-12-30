@@ -85,7 +85,7 @@ fi
 
 if [ -f /data/cloud/cloud.json ]; then
   echo "[entrypoint] starting isolated cloud sync worker..."
-  su -s /bin/sh nobody -c 'NODE_USE_ENV_PROXY=1 HTTPS_PROXY=http://127.0.0.1:7897 OA_PUBLISH_SHARED_GROUP=1 OA_CLOUD_CONFIG=/data/cloud/cloud.json OA_PRIVATE_DIR=/data/oa OA_MODEL_CREDENTIALS=/data/oa/secrets/llm-keys.json exec node --disable-warning=ExperimentalWarning /app/dist/src/cloud/index.js' >/tmp/cloud.log 2>&1 &
+  su -s /bin/sh nobody -c "NODE_USE_ENV_PROXY=1 HTTPS_PROXY=http://127.0.0.1:7897 NO_PROXY=127.0.0.1,localhost NOTEBOOKLM_BRIDGE_PORT=${NOTEBOOKLM_BRIDGE_PORT:-5056} NOTEBOOKLM_BRIDGE_TOKEN=${NOTEBOOKLM_BRIDGE_TOKEN:-} OA_PUBLISH_SHARED_GROUP=1 OA_CLOUD_CONFIG=/data/cloud/cloud.json OA_PRIVATE_DIR=/data/oa OA_MODEL_CREDENTIALS=/data/oa/secrets/llm-keys.json exec node --disable-warning=ExperimentalWarning /app/dist/src/cloud/index.js" >/tmp/cloud.log 2>&1 &
   CLOUD_PID=$!
 fi
 
