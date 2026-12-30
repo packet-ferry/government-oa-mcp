@@ -71,20 +71,22 @@
     const st = state.status;
     if (!st) return;
 
+    const isNlm = st.provider === "notebooklm";
+    const providerLabel = isNlm ? "Gemini Notebook" : "Open Notebook";
     if (cloudTab) cloudTab.classList.toggle("hidden", !st.cloud_docs_enabled);
     if (nativeBtn) {
       const showNative = Boolean(st.enabled && st.ui_url);
       nativeBtn.classList.toggle("hidden", !showNative);
       if (showNative) nativeBtn.href = st.ui_url;
     }
-    if (migrateBtn) migrateBtn.classList.toggle("hidden", !st.enabled || !st.reachable);
+    if (migrateBtn) migrateBtn.classList.toggle("hidden", !st.enabled || !st.reachable || isNlm);
 
     if (pill) {
       pill.textContent = "";
       pill.className = `kb-status-pill ${st.enabled && st.reachable ? "ok" : "warn"}`;
       pill.append(
         el("span", { class: "kb-dot" }),
-        el("span", { text: !st.enabled ? "Open Notebook 未启用" : st.reachable ? "Open Notebook 已连接" : "Open Notebook 未连通" }),
+        el("span", { text: !st.enabled ? `${providerLabel} 未启用` : st.reachable ? `${providerLabel} 已连接` : `${providerLabel} 未连通` }),
       );
     }
 
@@ -95,8 +97,8 @@
         banner.className = "kb-banner warn";
         banner.textContent = "";
         const msg = !st.enabled
-          ? "Open Notebook 知识库尚未启用。请先在 oa-linux 启动 Open Notebook 容器并在 config.json / 设置中开启 notebook.enabled。"
-          : `无法连接 Open Notebook（${st.base_url}）：${st.error || "请检查容器是否已启动"}。当前仍可切换到「政策台账」进行本机检索。`;
+          ? `${providerLabel} 知识库尚未启用。请先在 config.json / 设置中开启 notebook.enabled。`
+          : `无法连接 ${providerLabel}（${st.base_url}）：${st.error || "请检查桥接服务与登录态"}。当前仍可切换到「政策台账」进行本机检索。`;
         const btnRetry = el("button", { type: "button", class: "ghost small-btn", text: "重新检测连接" });
         btnRetry.addEventListener("click", () => void load(true));
         const btnLocal = el("button", { type: "button", class: "small-btn", text: "切到政策台账" });

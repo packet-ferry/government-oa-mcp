@@ -56,9 +56,11 @@ export const SettingsPatchSchema = z
     ocr: z.object({ paddle: z.object({ enabled: z.boolean(), max_pages_per_attachment: z.number().int().min(0).max(200) }).partial() }).partial(),
     notebook: z.object({
       enabled: z.boolean(),
+      provider: z.enum(["open-notebook", "notebooklm"]),
       base_url: z.string().url().max(300),
       ui_url: z.string().url().max(300).or(z.literal("")),
       password_env: z.string().regex(ENV_NAME).or(z.literal("")),
+      auto_sync_cards: z.boolean(),
       default_notebooks: z.object({
         policy: z.string().min(1).max(60),
         oa: z.string().min(1).max(60),
@@ -180,6 +182,7 @@ export class Settings {
       const { default_notebooks, ...restNb } = p.notebook;
       Object.assign(c.notebook, restNb);
       if (default_notebooks) Object.assign(c.notebook.default_notebooks, default_notebooks);
+      this.app.notebook.resetProvider();
     }
     this.app.store.audit("web_settings_update", { user, sections: Object.keys(filePatch) });
     return this.view();

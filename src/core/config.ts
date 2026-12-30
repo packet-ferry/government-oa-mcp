@@ -27,11 +27,12 @@ export const ConfigSchema = z.object({
   cloud: z.object({ enabled: z.boolean().default(false), publish_dir: z.string().default(""), credentials_path: z.string().default(""), collection: z.string().default("公开资料"), folder_id: z.string().default(""), max_utf16_units: z.number().int().min(1000).max(450000).default(450000), chunk_units: z.number().int().min(1000).max(50000).default(50000), policy_document_ids: z.array(z.string()).default([]), release_mode: z.enum(["public_redacted", "personal_kb"]).default("public_redacted") }).default({ enabled: false, publish_dir: "", credentials_path: "", collection: "公开资料", folder_id: "", max_utf16_units: 450000, chunk_units: 50000, policy_document_ids: [], release_mode: "public_redacted" }),
   notebook: z.object({
     enabled: z.boolean().default(false),
-    provider: z.enum(["open-notebook"]).default("open-notebook"),
+    provider: z.enum(["open-notebook", "notebooklm"]).default("open-notebook"),
     base_url: z.string().default("http://127.0.0.1:5055"),
     ui_url: z.string().default("http://127.0.0.1:8502"),
     password_env: z.string().default("OPEN_NOTEBOOK_PASSWORD"),
-    timeout_ms: z.number().int().positive().default(120000),
+    timeout_ms: z.number().int().positive().default(180000),
+    auto_sync_cards: z.boolean().optional(),
     default_notebooks: z.object({
       policy: z.string().default("政策与办事依据"),
       oa: z.string().default("OA 公文与办理记录"),
@@ -42,7 +43,7 @@ export const ConfigSchema = z.object({
     base_url: "http://127.0.0.1:5055",
     ui_url: "http://127.0.0.1:8502",
     password_env: "OPEN_NOTEBOOK_PASSWORD",
-    timeout_ms: 120000,
+    timeout_ms: 180000,
     default_notebooks: { policy: "政策与办事依据", oa: "OA 公文与办理记录" },
   }),
   reminders: z.object({ enabled: z.boolean().default(false), daily_at: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/).default("08:30"), advance_days: z.number().int().nonnegative().default(3), meeting_minutes: z.number().int().nonnegative().default(30) }).default({ enabled: false, daily_at: "08:30", advance_days: 3, meeting_minutes: 30 }),
