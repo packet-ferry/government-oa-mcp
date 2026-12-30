@@ -46,7 +46,7 @@ STATE_DIR = Path(
 AUDIO_CACHE_DIR = STATE_DIR / "audio-cache"
 SESSIONS_FILE = STATE_DIR / "sessions.json"
 BRIDGE_TOKEN = os.environ.get("NOTEBOOKLM_BRIDGE_TOKEN", "").strip()
-KEEPALIVE_SECONDS = float(os.environ.get("NOTEBOOKLM_KEEPALIVE_SECONDS", "600"))
+KEEPALIVE_SECONDS = float(os.environ.get("NOTEBOOKLM_KEEPALIVE_SECONDS", "1800"))
 DEFAULT_AUDIO_LANG = os.environ.get("NOTEBOOKLM_AUDIO_LANG", "zh")
 INCLUDE_SHARED = os.environ.get("NOTEBOOKLM_INCLUDE_SHARED", "0").strip() == "1"
 
@@ -321,13 +321,18 @@ class NotebookLMBridge:
             self._client = None
             self._account_email = None
 
+    def _master_token_path(self) -> Path:
+        return Path(self.storage_path).parent / "master_token.json"
+
     async def get_client(self, force_reload: bool = False) -> NotebookLMClient:
         if force_reload:
             await self.close_client()
         async with self._client_lock:
             if self._client is not None:
                 return self._client
-            if not os.path.exists(self.storage_path):
+            has_storage = os.path.exists(self.storage_path)
+            has_master = self._master_token_path().exists()
+            if not has_storage and not has_master:
                 msg = f"未找到 Google NotebookLM 登录态文件：{self.storage_path}，请先在 Mac 运行登录脚本并同步凭证。"
                 self._last_error = msg
                 raise RuntimeError(msg)
@@ -347,24 +352,27 @@ class NotebookLMBridge:
             return client
 
     async def with_retry(self, fn):
-        """遇到登录态过期时尝试自动刷新一次 Cookie 并重试。"""
+        """遇到登录态过期时尝试自动刷新 Cookie（含 master_token 无头重签）并重试。"""
         client = await self.get_client()
         try:
             return await fn(client)
         except Exception as exc:
             err_name = type(exc).__name__.lower()
             err_msg = str(exc).lower()
-            if "auth" in err_name or "cookie" in err_msg or "sign in" in err_msg or "401" in err_msg:
+            auth_keywords = ("auth", "unauthenticated", "cookie", "sign in", "expired", "401", "snlm0e")
+            if any(k in err_name or k in err_msg for k in auth_keywords):
                 try:
                     await client.refresh_auth()
                     return await fn(client)
                 except Exception:
-                    # 重新从磁盘加载（用户可能刚刚同步了新的 storage_state.json）
+                    # 重新从磁盘加载（若有 master_token.json 会自动无头重签新 Cookie；或载入刚同步的凭证）
                     client = await self.get_client(force_reload=True)
                     return await fn(client)
             raise
 
     async def health(self) -> dict[str, Any]:
+        has_master = self._master_token_path().exists()
+        transport = os.environ.get("NOTEBOOKLM_TRANSPORT", "httpx")
         try:
             client = await self.get_client()
             if not self._account_email:
@@ -379,6 +387,8 @@ class NotebookLMBridge:
                 "authenticated": True,
                 "account_email": self._account_email,
                 "notebook_count": len(nbs),
+                "has_master_token": has_master,
+                "transport": transport,
                 "storage_path": self.storage_path,
             }
         except Exception as exc:
@@ -387,6 +397,8 @@ class NotebookLMBridge:
                 "ok": False,
                 "authenticated": False,
                 "account_email": self._account_email,
+                "has_master_token": has_master,
+                "transport": transport,
                 "storage_path": self.storage_path,
                 "error": str(exc),
             }
