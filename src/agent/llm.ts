@@ -94,6 +94,7 @@ export class AnthropicClient implements LlmClient {
   }
 
   async chat(req: { system: string; messages: ChatMessage[]; tools: ToolDef[]; maxTokens?: number; toolChoice?: ToolChoice }): Promise<ChatResult> {
+    // 中性消息 → Anthropic：assistant 的 tool_use 块；tool 结果合并进下一条 user 消息
     const msgs: Anthropic.MessageParam[] = [];
     for (const m of req.messages) {
       if (m.role === "user") msgs.push({ role: "user", content: m.content });

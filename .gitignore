@@ -23,3 +23,10 @@ asr/models/
 asr/__pycache__/
 
 asr/funasr-trial/.venv/
+
+# Docker 运行时数据、配置与环境变量
+.env
+docker/data/
+docker/config/
+docker-user2/
+helper/__pycache__/

@@ -5,9 +5,16 @@
 //   POST /api/ec/dev/table/datas / counts       待办列表分页数据与总数（listDoing 页）
 // 内部接口不是公开契约，版本升级后可能变化；解析失败时返回 null 并由调用方回退到 DOM。
 
+export interface BrowserDocItem {
+  id?: string | number;
+  docid?: string | number;
+  name?: string;
+  suff?: string;
+}
+
 export interface LoadForm {
   params?: Record<string, unknown>;
-  maindata?: Record<string, { value?: unknown; specialobj?: { filedatas?: FileData[] } & Record<string, unknown> }>;
+  maindata?: Record<string, { value?: unknown; specialobj?: ({ filedatas?: FileData[]; replaceDatas?: BrowserDocItem[] } & Record<string, unknown>) | BrowserDocItem[] }>;
   tableInfo?: { main?: { fieldinfomap?: Record<string, FieldInfo> } };
 }
 
@@ -115,27 +122,121 @@ export function textFields(lf: LoadForm): Record<string, { label: string; value:
 
 export function attachments(lf: LoadForm): ParsedAttachment[] {
   const out: ParsedAttachment[] = [];
+  const seen = new Set<string>();
   const infos = lf.tableInfo?.main?.fieldinfomap ?? {};
+  const reqId = formRequestId(lf);
   for (const [key, f] of Object.entries(lf.maindata ?? {})) {
-    const files = f?.specialobj?.filedatas;
-    if (!Array.isArray(files)) continue;
     const fid = key.replace(/^field/, "");
-    const label = String(infos[fid]?.fieldlabel ?? key);
-    for (const d of files) {
-      const id = d.imagefileid ?? d.fileid;
-      if (!id || !d.filename) continue;
-      out.push({
-        source_id: `file:${id}`,
-        name: d.filename,
-        field_label: label,
-        size_text: d.filesize ?? null,
-        uploaded_at: d.uploaddate ?? null,
-        download_link: typeof d.loadlink === "string" && d.loadlink ? d.loadlink : null,
-        view_link: typeof d.filelink === "string" && d.filelink ? d.filelink : null,
-      });
+    const info = infos[fid];
+    const label = String(info?.fieldlabel ?? key);
+    const sp = f?.specialobj;
+
+    // 1. 附件上传字段（htmltype=6，specialobj.filedatas）
+    const files = !Array.isArray(sp) ? sp?.filedatas : undefined;
+    if (Array.isArray(files)) {
+      for (const d of files) {
+        const id = d.imagefileid ?? d.fileid;
+        if (!id || !d.filename) continue;
+        const sourceId = `file:${id}`;
+        if (seen.has(sourceId)) continue;
+        seen.add(sourceId);
+        out.push({
+          source_id: sourceId,
+          name: d.filename,
+          field_label: label,
+          size_text: d.filesize ?? null,
+          uploaded_at: d.uploaddate ?? null,
+          download_link: typeof d.loadlink === "string" && d.loadlink ? d.loadlink : null,
+          view_link: typeof d.filelink === "string" && d.filelink ? d.filelink : null,
+        });
+      }
+      continue;
+    }
+
+    // 2. 文档浏览框字段（htmltype=3, detailtype=9 单文档 / 37 多文档；如“正文”“正文字段”）
+    const ht = String(info?.htmltype ?? "");
+    const dt = String(info?.detailtype ?? "");
+    if (ht === "3" && (dt === "9" || dt === "37")) {
+      const items: BrowserDocItem[] = Array.isArray(sp)
+        ? sp
+        : Array.isArray(sp?.replaceDatas)
+          ? sp.replaceDatas
+          : [];
+      const docEntries: { id: string; name: string }[] = [];
+      for (const it of items) {
+        const rawId = it.id ?? it.docid;
+        if (rawId === undefined || rawId === null) continue;
+        const id = String(rawId).trim();
+        if (!/^\d+$/.test(id)) continue;
+        const baseName = String(it.name ?? "").trim() || `${label || "正文文档"}-${id}`;
+        const suff = typeof it.suff === "string" ? it.suff.trim() : "";
+        const name = suff && !baseName.toLowerCase().endsWith(suff.toLowerCase()) ? `${baseName}${suff}` : baseName;
+        docEntries.push({ id, name });
+      }
+      // specialobj 为空但 value 里有逗号分隔的 docid 时兜底
+      if (docEntries.length === 0 && typeof f?.value === "string" && f.value.trim()) {
+        for (const rawId of f.value.split(",")) {
+          const id = rawId.trim();
+          if (/^\d+$/.test(id)) docEntries.push({ id, name: `${label || "正文文档"}-${id}` });
+        }
+      }
+      for (const doc of docEntries) {
+        const sourceId = `doc:${doc.id}`;
+        if (seen.has(sourceId)) continue;
+        seen.add(sourceId);
+        out.push({
+          source_id: sourceId,
+          name: doc.name,
+          field_label: label,
+          size_text: null,
+          uploaded_at: null,
+          download_link: null, // 由 /api/doc/detail/basicInfo 按需解析
+          view_link: reqId ? `/spa/document/index.jsp?id=${doc.id}&isrequest=1&requestid=${reqId}` : `/spa/document/index.jsp?id=${doc.id}`,
+        });
+      }
     }
   }
   return out;
+}
+
+/**
+ * 解析泛微 /api/doc/detail/basicInfo 返回的正文下载与查看链接。
+ * 现场校准（2026-12-31）：rightMenus 中 type="BTN_DOWNLOAD" 的 params 含 "download=1&fileid=<id>"。
+ */
+export function docBasicInfoLinks(
+  basicInfo: unknown,
+  requestId: string,
+): { downloadLink: string | null; viewLink: string | null; fileId: string | null } {
+  if (!basicInfo || typeof basicInfo !== "object") return { downloadLink: null, viewLink: null, fileId: null };
+  const obj = basicInfo as {
+    mainimagefile?: unknown;
+    rightMenus?: Array<{ type?: unknown; menuName?: unknown; params?: unknown }>;
+  };
+  let paramsStr: string | null = null;
+  let fileId: string | null = null;
+  if (Array.isArray(obj.rightMenus)) {
+    const dl =
+      obj.rightMenus.find((m) => m.type === "BTN_DOWNLOAD" && typeof m.params === "string" && m.params.trim()) ??
+      obj.rightMenus.find((m) => typeof m.menuName === "string" && m.menuName.includes("下载") && typeof m.params === "string" && m.params.trim());
+    if (dl && typeof dl.params === "string") {
+      paramsStr = dl.params.trim().replace(/^\?/, "");
+      const sp = new URLSearchParams(paramsStr);
+      const fid = sp.get("fileid") ?? sp.get("imagefileid") ?? sp.get("imagefileId");
+      if (fid && /^\d+$/.test(fid)) fileId = fid;
+    }
+  }
+  if (!fileId && (typeof obj.mainimagefile === "string" || typeof obj.mainimagefile === "number")) {
+    const mf = String(obj.mainimagefile).trim();
+    if (/^\d+$/.test(mf)) fileId = mf;
+  }
+  if (!paramsStr && !fileId) return { downloadLink: null, viewLink: null, fileId: null };
+  const sp = new URLSearchParams(paramsStr ?? "");
+  if (!sp.has("download")) sp.set("download", "1");
+  if (fileId && !sp.has("fileid") && !sp.has("imagefileid")) sp.set("fileid", fileId);
+  if (requestId && !sp.has("requestid")) sp.set("requestid", requestId);
+  const downloadLink = `/weaver/weaver.file.FileDownload?${sp.toString()}`;
+  const viewLink = fileId ? `/spa/document/index2file.jsp?imagefileId=${fileId}&requestid=${requestId}` : null;
+  return { downloadLink, viewLink, fileId };
 }
 
 export function opinions(logs: LogItem[] | null | undefined): ParsedOpinion[] {

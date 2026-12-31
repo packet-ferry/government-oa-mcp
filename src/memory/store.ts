@@ -508,7 +508,7 @@ export class Memory {
   async fillText(docId: string): Promise<void> {
     const d = this.doc(docId);
     try {
-      const doc = await this.app.readDocument({ request_id: d.request_id, form_text_chars: 3000 });
+      const doc = await this.app.readDocument({ request_id: d.request_id, form_text_chars: 3000, mode: "api" });
       let partial = false;
       const pieces: { source: string; location: string; text: string }[] = [];
       if (doc.form_text) for (const c of chunkText(doc.form_text)) pieces.push({ source: "表单", location: "表单", text: c });

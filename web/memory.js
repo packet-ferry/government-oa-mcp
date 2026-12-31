@@ -563,6 +563,7 @@
     document.body.className = `v-${v}`;
     document.querySelectorAll(".tab, .mob-tab").forEach((b) => b.classList.toggle("active", b.dataset.view === v));
     if (v === "tasks") loadTasks();
+    if (v === "query" && window.OAQuery && window.OAQuery.onEnter) void window.OAQuery.onEnter();
     if (v === "kb") {
       if (kbTab === "cloud") loadCloudVolumes();
       else if (kbTab === "local") loadKb();
@@ -572,7 +573,6 @@
       if (weeklyTab === "usage") loadUsage();
       else loadWeekly(week);
     }
-    if (v === "assistant" && window.OAAssistant && window.OAAssistant.load) void window.OAAssistant.load();
     if (v === "settings" && window.OA && window.OA.loadSettings) void window.OA.loadSettings();
   }
 

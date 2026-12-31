@@ -11,6 +11,7 @@ export async function captureDocument(
   const doc = await app.oa.readDocument(requestId, {
     refresh: true,
     formTextChars: 40000,
+    mode: "api",
   });
   const source = content.upsertSource({
     kind: "oa",

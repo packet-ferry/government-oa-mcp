@@ -17,7 +17,8 @@
     "cache:clear": "node --disable-warning=ExperimentalWarning dist/src/cli/cache-clear.js",
     "web": "node --disable-warning=ExperimentalWarning dist/src/web/index.js",
     "cloud": "node --disable-warning=ExperimentalWarning dist/src/cloud/index.js",
-    "assistant:mcp": "node --disable-warning=ExperimentalWarning dist/src/mcp/assistant-entry.js"
+    "assistant:mcp": "node --disable-warning=ExperimentalWarning dist/src/mcp/assistant-entry.js",
+    "deploy": "bash scripts/deploy-oa-linux.sh"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "0.135.0",

@@ -210,3 +210,205 @@ describe("输出预算", () => {
     for (const u of r.units) expect(all).toContain(u.text.split("\n")[0]!);
   });
 });
+
+/** 构造最小合法 OLE2/BIFF8 电子表格（支持可选 ETExtData 流与 FILEPASS 加密标记）。 */
+function buildSyntheticXls(opts: { wpsEt?: boolean; encrypted?: boolean } = {}): Buffer {
+  const rec = (type: number, payload: Buffer): Buffer => {
+    const h = Buffer.alloc(4);
+    h.writeUInt16LE(type, 0);
+    h.writeUInt16LE(payload.length, 2);
+    return Buffer.concat([h, payload]);
+  };
+  const biffStr16 = (s: string, unicode = true): Buffer => {
+    const body = unicode ? Buffer.from(s, "utf16le") : Buffer.from(s, "latin1");
+    const h = Buffer.alloc(3);
+    h.writeUInt16LE(s.length, 0);
+    h[2] = unicode ? 1 : 0;
+    return Buffer.concat([h, body]);
+  };
+  const biffStr8 = (s: string, unicode = true): Buffer => {
+    const body = unicode ? Buffer.from(s, "utf16le") : Buffer.from(s, "latin1");
+    const h = Buffer.alloc(2);
+    h[0] = s.length;
+    h[1] = unicode ? 1 : 0;
+    return Buffer.concat([h, body]);
+  };
+
+  // Workbook Globals
+  const bofWb = rec(0x0809, Buffer.from([0x00, 0x06, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00]));
+  // XF 0: 常规 (numFmt=0); XF 1: 日期 (numFmt=14)
+  const xf0 = rec(0x00e0, Buffer.from([0x00, 0x00, 0x00, 0x00, 0x00, 0x00]));
+  const xf1 = rec(0x00e0, Buffer.from([0x00, 0x00, 0x0e, 0x00, 0x00, 0x00]));
+  // SST: 5 个字符串，其中第 5 个故意跨 CONTINUE 边界拆分
+  const sstHdr = Buffer.alloc(8);
+  sstHdr.writeUInt32LE(5, 0);
+  sstHdr.writeUInt32LE(5, 4);
+  const splitPart1 = Buffer.concat([
+    (() => {
+      const h = Buffer.alloc(3);
+      h.writeUInt16LE(6, 0); // "物业服务" (4) + "中心" (2) = 6
+      h[2] = 1;
+      return h;
+    })(),
+    Buffer.from("物业服务", "utf16le"),
+  ]);
+  const splitCont = Buffer.concat([Buffer.from([1]), Buffer.from("中心", "utf16le")]);
+  const sstRec = rec(0x00fc, Buffer.concat([sstHdr, biffStr16("序号"), biffStr16("责任单位"), biffStr16("截止日期"), biffStr16("合计"), splitPart1]));
+  const contRec = rec(0x003c, splitCont);
+
+  const sheetName = biffStr8("台账");
+  const bsPlaceholder = Buffer.alloc(6 + sheetName.length);
+  bsPlaceholder[4] = 0; // visible
+  bsPlaceholder[5] = 0; // worksheet
+  sheetName.copy(bsPlaceholder, 6);
+  const bsRec = rec(0x0085, bsPlaceholder);
+  const filepassRec = opts.encrypted ? rec(0x002f, Buffer.from([0x01, 0x00])) : Buffer.alloc(0);
+  const eofRec = rec(0x000a, Buffer.alloc(0));
+
+  const globalsBeforeBs = Buffer.concat([bofWb, filepassRec, xf0, xf1]);
+  const globalsAfterBs = Buffer.concat([sstRec, contRec, eofRec]);
+  const sheetOffset = globalsBeforeBs.length + bsRec.length + globalsAfterBs.length;
+  // 回填 BOUNDSHEET 偏移
+  bsRec.writeUInt32LE(sheetOffset, 4);
+
+  // Worksheet
+  const bofWs = rec(0x0809, Buffer.from([0x00, 0x06, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00]));
+  const labelSst = (r: number, c: number, idx: number) => {
+    const b = Buffer.alloc(10);
+    b.writeUInt16LE(r, 0);
+    b.writeUInt16LE(c, 2);
+    b.writeUInt16LE(0, 4);
+    b.writeUInt32LE(idx, 6);
+    return rec(0x00fd, b);
+  };
+  const rkCell = (r: number, c: number, xf: number, intVal: number) => {
+    const b = Buffer.alloc(10);
+    b.writeUInt16LE(r, 0);
+    b.writeUInt16LE(c, 2);
+    b.writeUInt16LE(xf, 4);
+    b.writeInt32LE((intVal << 2) | 0x02, 6);
+    return rec(0x027e, b);
+  };
+  // FORMULA 数值缓存值 (12.5)
+  const formulaNum = (r: number, c: number, val: number) => {
+    const b = Buffer.alloc(20);
+    b.writeUInt16LE(r, 0);
+    b.writeUInt16LE(c, 2);
+    b.writeUInt16LE(0, 4);
+    b.writeDoubleLE(val, 6);
+    return rec(0x0006, b);
+  };
+  // MERGECELLS: R3 A3:B3 横向合并
+  const mergeBuf = Buffer.alloc(10);
+  mergeBuf.writeUInt16LE(1, 0);
+  mergeBuf.writeUInt16LE(2, 2);
+  mergeBuf.writeUInt16LE(2, 4);
+  mergeBuf.writeUInt16LE(0, 6);
+  mergeBuf.writeUInt16LE(1, 8);
+  const mergeRec = rec(0x00e5, mergeBuf);
+
+  const wsBuf = Buffer.concat([
+    bofWs,
+    labelSst(0, 0, 0), // R1 C1: 序号
+    labelSst(0, 1, 1), // R1 C2: 责任单位
+    labelSst(0, 2, 2), // R1 C3: 截止日期
+    rkCell(1, 0, 0, 1), // R2 C1: 1
+    labelSst(1, 1, 4), // R2 C2: 物业服务中心（跨 CONTINUE）
+    rkCell(1, 2, 1, 46386), // R2 C3: 2026-12-30（Excel 1900 序列号）
+    labelSst(2, 0, 3), // R3 C1: 合计
+    formulaNum(2, 2, 12.5), // R3 C3: 12.5
+    mergeRec,
+    eofRec,
+  ]);
+
+  const wbStream = Buffer.concat([globalsBeforeBs, bsRec, globalsAfterBs, wsBuf]);
+
+  // 打包为标准 512 字节扇区的 CFB/OLE2 容器（Workbook 始终放常规链，避免 mini-stream 复杂性）
+  const sectorSize = 512;
+  const wbPaddedSize = Math.max(4096, Math.ceil(wbStream.length / sectorSize) * sectorSize);
+  const wbSectors = wbPaddedSize / sectorSize;
+  const etSectors = opts.wpsEt ? 8 : 0; // 4096 字节
+  // Sector 0 = FAT, Sector 1 = Dir, Sector 2..(2+wbSectors-1) = Workbook, 后续可选 ETExtData
+  const totalSectors = 2 + wbSectors + etSectors;
+  const out = Buffer.alloc((totalSectors + 1) * sectorSize, 0);
+
+  // Header
+  Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]).copy(out, 0);
+  out.writeUInt16LE(0x003e, 24);
+  out.writeUInt16LE(0x0003, 26);
+  out.writeUInt16LE(0xfffe, 28);
+  out.writeUInt16LE(9, 30); // sectorShift = 9 (512)
+  out.writeUInt16LE(6, 32); // miniSectorShift = 6 (64)
+  out.writeUInt32LE(1, 44); // numFatSectors
+  out.writeInt32LE(1, 48); // firstDirSector
+  out.writeUInt32LE(4096, 56); // miniCutoff
+  out.writeInt32LE(-2, 60); // firstMiniFatSector
+  out.writeInt32LE(-2, 68); // firstDifatSector
+  for (let i = 0; i < 109; i++) out.writeInt32LE(i === 0 ? 0 : -1, 76 + i * 4);
+
+  // FAT (sector 0)
+  const fatOff = 1 * sectorSize;
+  for (let i = 0; i < sectorSize / 4; i++) out.writeInt32LE(-1, fatOff + i * 4);
+  out.writeInt32LE(-3, fatOff + 0 * 4); // FATSECT
+  out.writeInt32LE(-2, fatOff + 1 * 4); // Dir ENDOFCHAIN
+  for (let i = 0; i < wbSectors; i++) out.writeInt32LE(i === wbSectors - 1 ? -2 : 2 + i + 1, fatOff + (2 + i) * 4);
+  for (let i = 0; i < etSectors; i++) out.writeInt32LE(i === etSectors - 1 ? -2 : 2 + wbSectors + i + 1, fatOff + (2 + wbSectors + i) * 4);
+
+  // Directory (sector 1)
+  const writeDirEntry = (slot: number, name: string, type: number, startSec: number, size: number) => {
+    const off = 2 * sectorSize + slot * 128;
+    const nameBuf = Buffer.from(name + "\0", "utf16le");
+    nameBuf.copy(out, off);
+    out.writeUInt16LE(nameBuf.length, off + 64);
+    out[off + 66] = type;
+    out.writeInt32LE(startSec, off + 116);
+    out.writeUInt32LE(size, off + 120);
+  };
+  writeDirEntry(0, "Root Entry", 5, -2, 0);
+  writeDirEntry(1, "Workbook", 2, 2, wbStream.length);
+  if (opts.wpsEt) writeDirEntry(2, "ETExtData", 2, 2 + wbSectors, 4096);
+
+  // Workbook payload (sector 2..)
+  wbStream.copy(out, 3 * sectorSize);
+  return out;
+}
+
+describe("XLS / WPS ET (OLE2 BIFF8)", () => {
+  it("解析 XLS/ET：支持中文跨 CONTINUE、日期格式、公式缓存值与合并单元格", async () => {
+    const tmp = path.join(dir, "sample.et");
+    writeFileSync(tmp, buildSyntheticXls({ wpsEt: true }));
+    const b = await svc.ingest(tmp);
+    expect(b.format).toBe("xls");
+    const r = (await svc.extract(b.sha256)).result;
+    expect(r.completeness).toBe("complete");
+    expect(r.extractor).toBe("xls-biff8");
+    expect(r.meta?.is_wps_et).toBe(true);
+    const t = r.units[0]!.text;
+    expect(t).toContain("[工作表 台账]");
+    expect(t).toContain("R1: 序号 | 责任单位 | 截止日期");
+    expect(t).toContain("R2: 1 | 物业服务中心 | 2026-12-30");
+    expect(t).toContain("R3: 合计 | ← | 12.5");
+    expect(r.units[0]!.needs_review?.join("")).toContain("合并单元格");
+  });
+
+  it("兼容历史库中记为 ole2 的 XLS/ET：extract 时自动升级为 xls 并离线解析", async () => {
+    const tmp = path.join(dir, "legacy.xls");
+    writeFileSync(tmp, buildSyntheticXls());
+    const b = await svc.ingest(tmp);
+    // 模拟历史数据库状态：把 detected_format 改回 ole2
+    store.db.prepare("UPDATE blobs SET detected_format = 'ole2' WHERE sha256 = ?").run(b.sha256);
+    const r = (await svc.extract(b.sha256, { force: true })).result;
+    expect(r.completeness).toBe("complete");
+    expect(r.extractor).toBe("xls-biff8");
+    expect(svc.blob(b.sha256)?.format).toBe("xls");
+  });
+
+  it("加密 XLS 工作簿返回 failed 并给出明确原因", async () => {
+    const tmp = path.join(dir, "encrypted.xls");
+    writeFileSync(tmp, buildSyntheticXls({ encrypted: true }));
+    const b = await svc.ingest(tmp);
+    const r = (await svc.extract(b.sha256)).result;
+    expect(r.completeness).toBe("failed");
+    expect(r.completeness_reasons.join("")).toContain("加密");
+  });
+});

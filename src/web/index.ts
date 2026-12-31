@@ -17,6 +17,7 @@ async function main(): Promise<void> {
     process.stderr.write("配置缺少 web.allowed_logins（允许访问的 Tailscale 登录名），服务将拒绝所有请求。\n");
   }
   app.startAssistant();
+  app.startOaKeepAlive();
   const broker = process.env.OA_ASSISTANT_SOCKET ? await startAssistantBroker(app, process.env.OA_ASSISTANT_SOCKET) : null;
   const wb = new Workbench(app);
   const server = new WebServer(app, wb);

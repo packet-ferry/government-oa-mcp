@@ -1,7 +1,5 @@
 import { defaultReleaseCollection, RELEASE_COLLECTIONS } from "../cloud/collections.js";
-import { analyzeRecording, stageRecordingTasks } from "../agent/recording-review.js";
 import { randomUUID } from "node:crypto";
-import { importMinute } from "../content/feishu-minutes.js";
 import {
   extractOaCardForRelease,
   MAX_OA_RELEASE_TEXT_CHARS,
@@ -176,10 +174,8 @@ export async function assistantRequest(
     }
   }
   if (method === "POST") {
-    if (p === "/assistant/feishu-minutes/import")
-      return importMinute(app.content, b.url);
-    if (p === "/assistant/audio/process")
-      return { job_id: app.audio.enqueueInbox(str(b.inbox_id)) };
+    if (p === "/assistant/feishu-minutes/import" || p === "/assistant/audio/process" || p === "/assistant/audio/retry" || p === "/assistant/recordings/analyze" || p === "/assistant/recordings/task-draft")
+      throw new OaError("INVALID_ARGUMENT", "素材与录音模块已移除");
     if (p === "/assistant/sync/retry") {
       if (!app.publish) throw new OaError("CONFIG_INVALID", "云发布未启用");
       app.publish.db
@@ -188,27 +184,6 @@ export async function assistantRequest(
         )
         .run(Date.now(), str(b.job_id));
       return { ok: true };
-    }
-    if (p === "/assistant/audio/retry") {
-      const id = str(b.import_id);
-      const r = app.store.db
-        .prepare("SELECT status FROM audio_imports WHERE import_id=?")
-        .get(id);
-      if (!r) throw new OaError("INVALID_ARGUMENT", "录音不存在");
-      app.store.db
-        .prepare("UPDATE audio_imports SET status='queued' WHERE import_id=?")
-        .run(id);
-      app.store.db
-        .prepare(
-          "UPDATE processing_jobs SET status='queued',attempts=0,next_run_at=? WHERE idempotency_key=? AND status='failed'",
-        )
-        .run(Date.now(), `audio:${id}`);
-      return {
-        job_id: app.jobs.enqueue("audio", `audio:${id}`, {
-          importId: id,
-          forceShort: true,
-        }),
-      };
     }
     if (p === "/assistant/search") return searchHistory(app, str(b.query), ctx);
     if (p === "/assistant/drafts/edit") {
@@ -248,18 +223,6 @@ export async function assistantRequest(
           { versionId: id },
         ),
       };
-    }
-    if (p === "/assistant/recordings/analyze")
-      return analyzeRecording(app, str(b.version_id), ctx);
-    if (p === "/assistant/recordings/task-draft") {
-      const id = str(b.version_id);
-      const draft = stageRecordingTasks(app, id, b.tasks, ctx);
-      const result = JSON.stringify(draft);
-      const hash = digest(result);
-      app.store.db.prepare(
-        "INSERT INTO content_drafts(draft_id,version_id,draft_hash,result_json,status) SELECT ?,?,?,?,'pending' WHERE NOT EXISTS (SELECT 1 FROM content_drafts WHERE version_id=? AND draft_hash=?)",
-      ).run(randomUUID(), id, hash, result, id, hash);
-      return { ok: true };
     }
     if (p === "/assistant/releases/extract-oa-card") {
       if (!app.releases) throw new OaError("CONFIG_INVALID", "云发布未启用");

@@ -1,7 +1,7 @@
 // 文件魔数识别：后缀只是线索，以内容为准。
 import { open } from "node:fs/promises";
 
-export type DetectedFormat = "pdf" | "ofd" | "docx" | "xlsx" | "zip" | "ole2" | "png" | "jpeg" | "tiff" | "html" | "text" | "unknown";
+export type DetectedFormat = "pdf" | "ofd" | "docx" | "xlsx" | "xls" | "zip" | "ole2" | "png" | "jpeg" | "tiff" | "html" | "text" | "unknown";
 
 export async function readHead(file: string, n = 8192): Promise<Buffer> {
   const fh = await open(file, "r");

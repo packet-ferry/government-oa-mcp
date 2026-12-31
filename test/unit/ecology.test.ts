@@ -1,6 +1,6 @@
 // 泛微接口解析：结构来自现场只读探查。
 import { describe, expect, it } from "vitest";
-import { attachments, formRequestId, htmlToText, listRows, menuNames, opinions, parseBadge, textFields } from "../../src/oa/ecology.js";
+import { attachments, docBasicInfoLinks, formRequestId, htmlToText, listRows, menuNames, opinions, parseBadge, textFields } from "../../src/oa/ecology.js";
 
 describe("ecology 解析", () => {
   it("门户“99+”只是下限，不当作准确总数", () => {
@@ -37,5 +37,58 @@ describe("ecology 解析", () => {
   it("待办列表行：标题去 HTML，非法 request ID 丢弃", () => {
     const rows = listRows([{ requestid: "26456977", requestnamespan: "<a>关于<b>X</b>的通知</a>", receivedate: "2026-10-13", createrspan: "<a>李四</a>", currentnodeidspan: "批示" }, { requestid: "abc" }]);
     expect(rows).toEqual([{ request_id: "26456977", title: "关于X的通知", received_at: "2026-10-13", sender: "李四", current_node: "批示" }]);
+  });
+
+  it("正文文档浏览框（htmltype=3, detailtype=9/37）解析为 doc:<id> 并补全后缀", () => {
+    const lf = {
+      params: { requestid: 27502484 },
+      maindata: {
+        field77311: {
+          value: "100925461",
+          specialobj: [{ id: "100925461", name: "关于做好述责述廉工作的通知", suff: ".ofd" }],
+        },
+        field77321: { value: "100925462" },
+        field77312: { value: "", specialobj: { filedatas: [] } },
+      },
+      tableInfo: {
+        main: {
+          fieldinfomap: {
+            "77311": { fieldlabel: "正文", htmltype: 3, detailtype: 37 },
+            "77321": { fieldlabel: "正文字段", htmltype: 3, detailtype: 9 },
+            "77312": { fieldlabel: "附件", htmltype: 6, detailtype: 1 },
+          },
+        },
+      },
+    };
+    const list = attachments(lf);
+    expect(list).toHaveLength(2);
+    expect(list[0]).toMatchObject({
+      source_id: "doc:100925461",
+      name: "关于做好述责述廉工作的通知.ofd",
+      field_label: "正文",
+      download_link: null,
+      view_link: "/spa/document/index.jsp?id=100925461&isrequest=1&requestid=27502484",
+    });
+    expect(list[1]).toMatchObject({
+      source_id: "doc:100925462",
+      name: "正文字段-100925462",
+      field_label: "正文字段",
+    });
+  });
+
+  it("docBasicInfoLinks 从 rightMenus.BTN_DOWNLOAD 与 mainimagefile 解析下载与查看链接", () => {
+    const fromMenu = docBasicInfoLinks(
+      { rightMenus: [{ type: "BTN_DOWNLOAD", menuName: "下载正文", params: "download=1&fileid=123670524" }] },
+      "27502484",
+    );
+    expect(fromMenu).toEqual({
+      fileId: "123670524",
+      downloadLink: "/weaver/weaver.file.FileDownload?download=1&fileid=123670524&requestid=27502484",
+      viewLink: "/spa/document/index2file.jsp?imagefileId=123670524&requestid=27502484",
+    });
+    const fromMain = docBasicInfoLinks({ mainimagefile: "998877" }, "27502484");
+    expect(fromMain.fileId).toBe("998877");
+    expect(fromMain.downloadLink).toContain("fileid=998877");
+    expect(docBasicInfoLinks({}, "27502484")).toEqual({ downloadLink: null, viewLink: null, fileId: null });
   });
 });

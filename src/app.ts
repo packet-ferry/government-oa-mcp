@@ -23,9 +23,11 @@ import { setSecretsFile } from "./agent/llm.js";
 import { configureLog, log } from "./core/log.js";
 import { indexView, isIndexCursor, readSlice, searchUnits, selectUnits, totalChars } from "./core/output.js";
 import { ExtractionService } from "./extract/service.js";
+import { canPreviewPdfFormat, ensurePreviewPdf } from "./extract/preview.js";
 import type { ExtractionResult } from "./extract/types.js";
-import { OaService, validateRequestId } from "./oa/service.js";
+import { OaService, validateRequestId, type OaSearchQuery } from "./oa/service.js";
 import { LoginService } from "./oa/login.js";
+import { OaKeepAlive } from "./oa/keepalive.js";
 import { ReviewServer } from "./review/server.js";
 import { Memory } from "./memory/store.js";
 import { NotebookService } from "./notebook/service.js";
@@ -49,6 +51,7 @@ export class App {
   readonly paddle: PaddleWorker;
   readonly extraction: ExtractionService;
   readonly oa: OaService;
+  readonly keepAlive: OaKeepAlive;
   readonly submissions: SubmissionService;
   readonly review: ReviewServer;
   readonly login: LoginService;
@@ -72,8 +75,12 @@ export class App {
     this.session = new BrowserSession(this.config, this.store);
     this.helper = new Helper(this.config.ocr.helper_path, this.config.ocr.languages, this.config.ocr.language_correction);
     this.paddle = new PaddleWorker(this.config.ocr.paddle);
+    if (this.paddle.available().ok) {
+      this.helper.setOcrFallback((paths) => this.paddle.ocr(paths));
+    }
     this.extraction = new ExtractionService(this.store, this.config, this.helper, this.paddle);
     this.oa = new OaService(this.config, this.store, this.session, this.lease);
+    this.keepAlive = new OaKeepAlive(this.config, this.session);
     this.submissions = new SubmissionService(this.store, this.config, deps.driver ?? this.oa);
     this.review = new ReviewServer(this.config, this.submissions, this.helper);
     this.login = new LoginService(this.config, this.store, this.session, this.lease);
@@ -131,7 +138,12 @@ export class App {
     tick(); this.assistantTimer = setInterval(tick, this.config.audio.scan_interval_ms); this.assistantTimer.unref();
   }
 
+  startOaKeepAlive(): void {
+    this.keepAlive.start();
+  }
+
   async close(): Promise<void> {
+    this.keepAlive.stop();
     if(this.assistantTimer) clearInterval(this.assistantTimer);
     this.assistantTimer = undefined;
     await this.runner.stop();
@@ -239,20 +251,29 @@ export class App {
     };
   }
 
+  // ---------- OA 实时公文查询与只读详情 ----------
+  async searchOaDocuments(query: OaSearchQuery) {
+    return this.oa.searchDocuments(query);
+  }
+
+  async readOaDocumentReadOnly(requestId: string) {
+    validateRequestId(requestId);
+    return this.oa.readDocumentDirect(requestId, 4000);
+  }
+
   // ---------- read_document ----------
-  async readDocument(args: { request_id: string; form_text_chars?: number }) {
-    const doc = await this.oa.readDocument(args.request_id, { refresh: true, formTextChars: Math.min(args.form_text_chars ?? 3000, this.config.output.hard_max_chars) });
+  async readDocument(args: { request_id: string; form_text_chars?: number; mode?: "page" | "api" }) {
+    const doc = await this.oa.readDocument(args.request_id, {
+      refresh: true,
+      formTextChars: Math.min(args.form_text_chars ?? 3000, this.config.output.hard_max_chars),
+      mode: args.mode ?? "page",
+    });
     if(this.config.scheduler.enabled) this.jobs.enqueue("oa-capture", `oa:${args.request_id}:${doc.content_version}`, {requestId:args.request_id});
     return doc;
   }
 
   // ---------- 附件公共流程 ----------
-  private async ensureExtracted(
-    requestId: string,
-    attachmentId: string,
-    forceRefresh: boolean,
-    viewer: "auto" | "never" | "force" = "auto",
-  ): Promise<{ result: ExtractionResult; job_id: string; cache_hit: boolean; source_reuse: boolean; extraction_ms: number; name: string; viewer_used: boolean }> {
+  private async ensureAttachmentBlob(requestId: string, attachmentId: string, forceRefresh = false) {
     validateRequestId(requestId);
     const src = this.oa.attachmentSource(attachmentId);
     if (!src) throw new OaError("ATTACHMENT_UNREADABLE", "未知附件：请先调用 read_document 获取附件清单", { attachment_id: attachmentId });
@@ -267,7 +288,19 @@ export class App {
       sha = blob.sha256;
       this.oa.recordAttachmentSha(attachmentId, sha);
     }
-    const format = this.extraction.blob(sha!)!.format;
+    const blob = this.extraction.blob(sha!)!;
+    return { src, blob, reuse };
+  }
+
+  private async ensureExtracted(
+    requestId: string,
+    attachmentId: string,
+    forceRefresh: boolean,
+    viewer: "auto" | "never" | "force" = "auto",
+  ): Promise<{ result: ExtractionResult; job_id: string; cache_hit: boolean; source_reuse: boolean; extraction_ms: number; name: string; viewer_used: boolean }> {
+    const { src, blob, reuse } = await this.ensureAttachmentBlob(requestId, attachmentId, forceRefresh);
+    const sha = blob.sha256;
+    const format = blob.format;
     let ex: Awaited<ReturnType<ExtractionService["extract"]>> | null = null;
     let localError: OaError | null = null;
     try {
@@ -280,7 +313,7 @@ export class App {
     }
     const failedPages = ex ? ex.result.units.filter((u) => (u.status === "failed" || u.status === "missing") && u.page !== undefined).map((u) => u.page!) : [];
     const alreadyApplied = !!(ex?.result.meta as { viewer?: unknown } | undefined)?.viewer;
-    const viewerFormats = ["ofd", "pdf", "ole2", "zip", "unknown", "tiff"];
+    const viewerFormats = ["ofd", "pdf", "ole2", "xls", "zip", "unknown", "tiff"];
     const need =
       viewer === "force" ||
       (viewer === "auto" && !alreadyApplied && viewerFormats.includes(format) && (ex === null || failedPages.length > 0 || ex.result.completeness === "failed" || (format === "ole2" && ex.result.completeness === "unknown")));
@@ -349,6 +382,87 @@ export class App {
       ...slice,
       ...(wantIndex ? { hint: "内容较长，已返回目录。用 pages（如 \"3-8\"）或 unit_ids 读取具体部分，或用 search_attachment 检索关键词。" } : {}),
     };
+  }
+
+  // ---------- 人类阅读器专用：结构化分页正文 + 目录 ----------
+  async readAttachmentReader(args: { request_id: string; attachment_id: string; offset?: number; limit?: number; from_page?: number }) {
+    const ex = await this.ensureExtracted(args.request_id, args.attachment_id, false, "auto");
+    const blob = this.extraction.blob(ex.result.sha256);
+    const allUnits = ex.result.units;
+    const cleanTitle = (text: string, fallback: string): string => {
+      const lines = text
+        .replace(/\r\n?/g, "\n")
+        .split("\n")
+        .map((l) => l.trim())
+        .filter((l) => l && !/^\[(?:表格|工作表)\d*[:：\]]/.test(l) && !/^列[:：]/.test(l));
+      const first = (lines[0] ?? "").replace(/^R\d+(?:\.\d+)?:\s*/, "").replace(/\s*\|\s*/g, " · ").trim();
+      if (!first) return fallback;
+      return first.length > 36 ? first.slice(0, 36) + "…" : first;
+    };
+    const toc = allUnits.map((u, idx) => {
+      const label = u.page !== undefined ? `第 ${u.page} 页` : u.kind === "sheet_rows" ? `工作表 ${idx + 1}` : u.kind === "table" ? `表格 ${idx + 1}` : `第 ${idx + 1} 段`;
+      return {
+        unit_id: u.id,
+        offset: idx,
+        ...(u.page !== undefined ? { page: u.page } : {}),
+        label,
+        title: cleanTitle(u.text, label),
+        needs_review: Boolean(u.needs_review?.length),
+        has_table: u.kind === "table" || u.kind === "sheet_rows" || /^\[表格|^\s*R\d+:/m.test(u.text),
+      };
+    });
+    let start = Math.max(0, Math.min(allUnits.length, args.offset ?? 0));
+    if (args.from_page !== undefined && Number.isFinite(args.from_page)) {
+      const found = allUnits.findIndex((u) => u.page === args.from_page);
+      if (found >= 0) start = found;
+    }
+    const limit = Math.max(1, Math.min(30, args.limit ?? 10));
+    const slice = allUnits.slice(start, start + limit).map((u) => ({
+      id: u.id,
+      ...(u.page !== undefined ? { page: u.page } : {}),
+      kind: u.kind,
+      status: u.status,
+      text: u.text,
+      needs_review: u.needs_review ?? [],
+    }));
+    const nextOffset = start + slice.length < allUnits.length ? start + slice.length : null;
+    return {
+      attachment_id: args.attachment_id,
+      name: ex.name,
+      format: ex.result.format,
+      total_pages: ex.result.expected_pages ?? (allUnits.some((u) => u.page !== undefined) ? allUnits.length : null),
+      total_units: allUnits.length,
+      completeness: ex.result.completeness,
+      has_pdf_preview: blob ? canPreviewPdfFormat(blob.format) : false,
+      toc,
+      offset: start,
+      next_offset: nextOffset,
+      units: slice,
+    };
+  }
+
+  // ---------- 人类阅读器专用：统一 PDF 原版预览 ----------
+  async previewAttachment(args: { request_id: string; attachment_id: string }) {
+    const { src, blob } = await this.ensureAttachmentBlob(args.request_id, args.attachment_id, false);
+    const previewDir = this.store.dir("previews");
+    const res = await ensurePreviewPdf({
+      file: blob.path,
+      sha256: blob.sha256,
+      format: blob.format,
+      previewDir,
+      viewerFallback:
+        blob.format === "ofd"
+          ? async () => {
+              const dir = this.store.dir("evidence", "viewer", blob.sha256.slice(0, 16));
+              const cap = await this.oa.captureAttachmentViewer(args.request_id, args.attachment_id, dir, []);
+              return cap.pages
+                .filter((p) => p.ok && p.file)
+                .sort((a, b) => a.index - b.index)
+                .map((p) => (path.isAbsolute(p.file!) ? p.file! : path.join(dir, p.file!)));
+            }
+          : undefined,
+    });
+    return { pdfPath: res.pdfPath, source: res.source, name: src.name, format: blob.format, sha256: blob.sha256 };
   }
 
   // ---------- search_attachment ----------

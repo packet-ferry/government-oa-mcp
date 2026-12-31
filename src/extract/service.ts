@@ -19,6 +19,7 @@ import { PDF_EXTRACTOR_VERSION, extractPdf } from "./pdf.js";
 import { summarizeCompleteness, type ExtractionResult, type Unit } from "./types.js";
 import { layoutRuns, type ViewerCapture } from "../oa/viewer.js";
 import { XLSX_EXTRACTOR_VERSION, extractXlsx } from "./xlsx.js";
+import { XLS_EXTRACTOR_VERSION, extractXls, isOle2Spreadsheet } from "./xls.js";
 import { openZip } from "./zip.js";
 
 export const IMAGE_EXTRACTOR_VERSION = "image/1.0.0";
@@ -31,6 +32,7 @@ const VERSIONS: Record<string, string> = {
   pdf: PDF_EXTRACTOR_VERSION,
   docx: DOCX_EXTRACTOR_VERSION,
   xlsx: XLSX_EXTRACTOR_VERSION,
+  xls: XLS_EXTRACTOR_VERSION,
   ole2: DOC_EXTRACTOR_VERSION,
   png: IMAGE_EXTRACTOR_VERSION,
   jpeg: IMAGE_EXTRACTOR_VERSION,
@@ -163,6 +165,8 @@ export class ExtractionService {
       } finally {
         zip.close();
       }
+    } else if (format === "ole2" && (await isOle2Spreadsheet(srcPath))) {
+      format = "xls";
     }
     if (format === "html") throw new OaError("ATTACHMENT_UNREADABLE", "下载内容是 HTML 页面（可能是登录页或错误页），不是附件", { size: st.size }, { needs_user_action: true });
     const dir = this.store.dir("blobs");
@@ -179,7 +183,7 @@ export class ExtractionService {
     this.store.db
       .prepare(
         `INSERT INTO blobs(sha256, size, detected_format, path, created_at, last_used_at) VALUES (?, ?, ?, ?, ?, ?)
-         ON CONFLICT(sha256) DO UPDATE SET last_used_at = excluded.last_used_at`,
+         ON CONFLICT(sha256) DO UPDATE SET size = excluded.size, detected_format = excluded.detected_format, path = excluded.path, last_used_at = excluded.last_used_at`,
       )
       .run(sha256, st.size, format, dest, now, now);
     return { sha256, size: st.size, format, path: dest };
@@ -200,6 +204,10 @@ export class ExtractionService {
   async extract(sha256: string, opts: { force?: boolean } = {}): Promise<CachedExtraction> {
     const blob = this.blob(sha256);
     if (!blob) throw new OaError("ATTACHMENT_UNREADABLE", "本地原文件不存在，需要重新下载", { sha256 });
+    if (blob.format === "ole2" && (await isOle2Spreadsheet(blob.path))) {
+      blob.format = "xls";
+      this.store.db.prepare("UPDATE blobs SET detected_format = 'xls' WHERE sha256 = ?").run(sha256);
+    }
     const version = VERSIONS[blob.format];
     if (!version) {
       throw new OaError("ATTACHMENT_UNREADABLE", `不支持的文件格式：${blob.format}`, { format: blob.format, hint: "可尝试查看器页图回退" });
@@ -235,6 +243,8 @@ export class ExtractionService {
           return extractDocx(ctx);
         case "xlsx":
           return extractXlsx(ctx);
+        case "xls":
+          return extractXls(ctx);
         case "ole2":
           return extractDoc(ctx);
         default:

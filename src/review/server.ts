@@ -64,6 +64,7 @@ export class ReviewServer {
   }
 
   async stop(): Promise<void> {
+    this.server?.closeAllConnections();
     await new Promise<void>((r) => (this.server ? this.server.close(() => r()) : r()));
     this.server = undefined;
   }
@@ -280,6 +281,9 @@ export class ReviewServer {
   }
 
   private async humanConfirm(reason: string): Promise<{ ok: boolean; method: string; message?: string }> {
+    if (this.config.submission.confirm_method === "trusted-web") {
+      return { ok: true, method: "trusted-web" };
+    }
     if (this.config.submission.confirm_method === "test-auto-approve") {
       // 仅供离线测试：必须同时满足测试环境变量与 OA 地址为本机回环，否则拒绝
       const host = new URL(this.config.oa.base_url).hostname;
@@ -300,8 +304,11 @@ export class ReviewServer {
         <pre>${esc(o.opinion)}</pre></li>`,
       )
       .join("");
+    const confirmHint = this.config.submission.confirm_method === "trusted-web"
+      ? "当前为内网可信免密模式：点击“批准所选”后将直接授权并在 OA 中提交，本页显示结果。"
+      : "点击“批准所选”后，系统会要求 Touch ID（未录入指纹时为登录密码）；认证通过后立即在 OA 中提交，本页显示结果。";
     return `<h1>批准公文意见</h1>
-      <p class="warn">只勾选你确认要提交的公文。点击“批准所选”后，系统会要求 Touch ID（未录入指纹时为登录密码）；认证通过后立即在 OA 中提交，本页显示结果。批准后意见原文不可再改；如需修改，请让智能体重新准备预览。</p>
+      <p class="warn">只勾选你确认要提交的公文。${confirmHint}批准后意见原文不可再改；如需修改，请让智能体重新准备预览。</p>
       <form method="post" action="/r/${encodeURIComponent(s.previewId)}/approve">
         <input type="hidden" name="csrf" value="${esc(s.csrf)}"><ol>${rows}</ol>
         <button type="submit">批准所选</button>

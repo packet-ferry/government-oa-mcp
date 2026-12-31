@@ -261,8 +261,9 @@
     const att = pickAttachmentForEvidence(doc.attachments, ev.source);
     const pages = parseEvidencePages(ev.location);
     if (att) {
-      await loadAttachmentIntoPanel(c, att, { pages });
-      window.OA.toast(`已定位至 ${ev.source} ${ev.location || ""}`.trim());
+      const firstPage = pages ? Number(pages.split("-")[0]) || 1 : 1;
+      openAttachmentReaderModal(c, att, firstPage);
+      window.OA.toast(`已打开 ${att.name}${pages ? ` 第 ${pages} 页` : ""}`);
     } else {
       const fieldsEl = $("#r-doc-fields");
       if (fieldsEl) {
@@ -297,27 +298,365 @@
     }
   }
 
-  async function loadAttachmentIntoPanel(c, att, opts = {}) {
-    const view = $("#r-att-view");
-    if (!view) return;
-    view.textContent = "正在读取附件内容…";
-    try {
-      const q = new URLSearchParams({ id: att.attachment_id });
-      if (opts.cursor) q.set("cursor", opts.cursor);
-      if (opts.pages) q.set("pages", opts.pages);
-      const r = await window.OA.api(`/api/cards/${c.card_id}/attachment?${q}`);
-      attState.set(c.card_id, { attId: att.attachment_id, attName: att.name, pages: opts.pages || "", cursor: opts.cursor || "", data: r });
-      renderAttachmentResult(c, att, r, view, opts.pages || "");
-    } catch (e) {
-      view.textContent = "";
-      const p = document.createElement("p");
-      p.className = "small bad";
-      p.textContent = e.message;
-      view.append(p);
+  function attachmentExtBadge(name) {
+    const ext = (String(name || "").split(".").pop() || "").toLowerCase();
+    if (ext === "ofd") return { label: "OFD", cls: "accent" };
+    if (ext === "pdf") return { label: "PDF", cls: "accent" };
+    if (ext === "xls" || ext === "xlsx" || ext === "et" || ext === "csv") return { label: "XLS", cls: "ok" };
+    if (ext === "doc" || ext === "docx" || ext === "wps") return { label: "DOC", cls: "warn" };
+    if (ext === "png" || ext === "jpg" || ext === "jpeg" || ext === "tif" || ext === "tiff") return { label: "IMG", cls: "" };
+    return { label: ext ? ext.slice(0, 4).toUpperCase() : "附件", cls: "" };
+  }
+
+  function parseStructuredBlocks(raw) {
+    const lines = String(raw || "").replace(/\r\n?/g, "\n").split("\n");
+    const blocks = [];
+    let para = [];
+    let table = [];
+    const flushPara = () => {
+      const s = para.join("\n").trim();
+      if (s) blocks.push({ type: "para", text: s });
+      para = [];
+    };
+    const flushTable = () => {
+      if (table.length) blocks.push({ type: "table", rows: table });
+      table = [];
+    };
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line) {
+        flushTable();
+        flushPara();
+        continue;
+      }
+      if (/^\[(?:表格|工作表)/.test(line)) {
+        flushTable();
+        flushPara();
+        const m = /^\[([^:\]：]+)/.exec(line);
+        if (m) blocks.push({ type: "caption", text: m[1] });
+        continue;
+      }
+      if (/^列[:：]/.test(line)) {
+        flushPara();
+        const cells = line.slice(2).trim().split("|").map((s) => s.trim());
+        if (cells.length >= 2) table.push(cells);
+        continue;
+      }
+      const cleaned = line.replace(/^R\d+(?:\.\d+)?:\s*/, "");
+      if (cleaned.includes("|")) {
+        const cells = cleaned.split("|").map((s) => s.trim());
+        if (cells.length >= 2) {
+          flushPara();
+          table.push(cells);
+          continue;
+        }
+      }
+      flushTable();
+      para.push(line);
     }
+    flushTable();
+    flushPara();
+    return blocks;
+  }
+
+  function openAttachmentReaderModal(c, att, initialPage = 1) {
+    openAttachmentModalByUrls({
+      att,
+      initialPage,
+      previewBaseUrl: `/api/cards/${c.card_id}/attachment/preview?${new URLSearchParams({ id: att.attachment_id })}`,
+      readerEndpoint: `/api/cards/${c.card_id}/attachment/reader`,
+      evidenceEndpoint: `/api/cards/${c.card_id}/evidence`,
+    });
+  }
+
+  function openAttachmentModalByUrls({ att, initialPage = 1, previewBaseUrl, readerEndpoint, evidenceEndpoint }) {
+    let mode = "pdf";
+    let currentPage = Math.max(1, Number(initialPage) || 1);
+    let loadedUnits = [];
+    let tocItems = [];
+    let nextOffset = null;
+    let totalUnits = 0;
+    let totalPages = null;
+    let searchQuery = "";
+    let textLoaded = false;
+
+    const body = document.createElement("div");
+    body.className = "att-modal-shell";
+
+    const toolbar = document.createElement("div");
+    toolbar.className = "att-modal-toolbar";
+
+    const seg = document.createElement("div");
+    seg.className = "att-mode-seg";
+    const pdfBtn = document.createElement("button");
+    pdfBtn.type = "button";
+    pdfBtn.className = "att-mode-btn active";
+    pdfBtn.textContent = "原版版式 (PDF)";
+    const textBtn = document.createElement("button");
+    textBtn.type = "button";
+    textBtn.className = "att-mode-btn";
+    textBtn.textContent = "精排正文";
+    seg.append(pdfBtn, textBtn);
+
+    const searchInput = document.createElement("input");
+    searchInput.type = "search";
+    searchInput.className = "att-search-input";
+    searchInput.placeholder = "筛选已加载正文关键词…";
+    searchInput.style.display = "none";
+
+    const rightTools = document.createElement("div");
+    rightTools.className = "row wrap";
+    const openNewTab = document.createElement("a");
+    openNewTab.className = "ghost small-btn";
+    openNewTab.href = previewBaseUrl;
+    openNewTab.target = "_blank";
+    openNewTab.rel = "noopener";
+    openNewTab.textContent = "新窗口打开 PDF";
+    const lbBtn = document.createElement("button");
+    lbBtn.type = "button";
+    lbBtn.className = "ghost small-btn";
+    lbBtn.textContent = "单页原图";
+    lbBtn.addEventListener("click", () => openLightboxByUrl(evidenceEndpoint, att, currentPage, totalPages));
+    rightTools.append(openNewTab, lbBtn);
+
+    toolbar.append(seg, searchInput, rightTools);
+
+    const pdfPane = document.createElement("div");
+    pdfPane.className = "att-pdf-pane";
+    const pdfHint = document.createElement("div");
+    pdfHint.className = "small muted att-pdf-hint";
+    pdfHint.textContent = "正在准备原版 PDF 预览（OFD/Office 首次打开需 2-5 秒，后续缓存秒开）…";
+    const iframe = document.createElement("iframe");
+    iframe.className = "att-pdf-frame";
+    iframe.title = att.name;
+    iframe.addEventListener("load", () => {
+      pdfHint.textContent = "原版版式已加载。若部分印章或表格需逐字核对，可切换至「精排正文」或「单页原图」。";
+    });
+    pdfPane.append(pdfHint, iframe);
+
+    const textPane = document.createElement("div");
+    textPane.className = "att-text-layout";
+    textPane.style.display = "none";
+    const tocCol = document.createElement("aside");
+    tocCol.className = "att-toc-col";
+    const contentCol = document.createElement("div");
+    contentCol.className = "att-content-col";
+    textPane.append(tocCol, contentCol);
+
+    body.append(toolbar, pdfPane, textPane);
+
+    function setPdfUrl(page) {
+      currentPage = Math.max(1, Number(page) || 1);
+      iframe.src = `${previewBaseUrl}#page=${currentPage}`;
+    }
+
+    function setMode(next) {
+      mode = next;
+      pdfBtn.classList.toggle("active", mode === "pdf");
+      textBtn.classList.toggle("active", mode === "text");
+      pdfPane.style.display = mode === "pdf" ? "" : "none";
+      textPane.style.display = mode === "text" ? "" : "none";
+      searchInput.style.display = mode === "text" ? "" : "none";
+      if (mode === "text" && !textLoaded) {
+        void loadReaderChunk({ fromPage: currentPage, append: false });
+      }
+    }
+
+    function renderToc() {
+      tocCol.textContent = "";
+      const head = document.createElement("div");
+      head.className = "att-toc-head";
+      head.textContent = `目录（${tocItems.length}）`;
+      tocCol.append(head);
+      for (const item of tocItems) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "att-toc-item";
+        const lbl = document.createElement("span");
+        lbl.className = "att-toc-label";
+        lbl.textContent = item.label;
+        const ttl = document.createElement("span");
+        ttl.className = "att-toc-title";
+        ttl.textContent = item.title;
+        b.append(lbl, ttl);
+        if (item.has_table) {
+          const tb = document.createElement("span");
+          tb.className = "tag ok";
+          tb.textContent = "表";
+          b.append(tb);
+        }
+        b.addEventListener("click", () => {
+          const existing = contentCol.querySelector(`[data-unit-id="${CSS.escape(item.unit_id)}"]`);
+          if (existing) {
+            existing.scrollIntoView({ behavior: "smooth", block: "start" });
+          } else {
+            void loadReaderChunk({ offset: item.offset, append: false });
+          }
+        });
+        tocCol.append(b);
+      }
+    }
+
+    function renderUnits() {
+      contentCol.textContent = "";
+      const q = searchQuery.trim().toLowerCase();
+      const visible = q ? loadedUnits.filter((u) => String(u.text || "").toLowerCase().includes(q)) : loadedUnits;
+      if (!visible.length) {
+        const empty = document.createElement("p");
+        empty.className = "small muted";
+        empty.textContent = q ? `已加载内容中未找到“${searchQuery}”。` : "暂无可显示的提取正文。";
+        contentCol.append(empty);
+      } else {
+        for (const u of visible) {
+          const card = document.createElement("article");
+          card.className = "att-unit-card";
+          card.dataset.unitId = u.id;
+          const head = document.createElement("div");
+          head.className = "att-unit-head";
+          const title = document.createElement("span");
+          title.className = "att-unit-title";
+          title.textContent = u.page !== undefined ? `第 ${u.page} 页` : u.kind === "sheet_rows" ? "工作表" : "正文片段";
+          head.append(title);
+          if (u.needs_review && u.needs_review.length) {
+            const badge = document.createElement("span");
+            badge.className = "tag warn";
+            badge.textContent = "建议对照原版";
+            head.append(badge);
+          }
+          const spacer = document.createElement("span");
+          spacer.className = "grow";
+          head.append(spacer);
+          if (u.page !== undefined) {
+            const toPdf = document.createElement("button");
+            toPdf.type = "button";
+            toPdf.className = "ghost small-btn";
+            toPdf.textContent = "看原版";
+            toPdf.addEventListener("click", () => {
+              setPdfUrl(u.page);
+              setMode("pdf");
+            });
+            const toImg = document.createElement("button");
+            toImg.type = "button";
+            toImg.className = "ghost small-btn";
+            toImg.textContent = "看原图";
+            toImg.addEventListener("click", () => openLightboxByUrl(evidenceEndpoint, att, u.page, totalPages));
+            head.append(toPdf, toImg);
+          }
+          card.append(head);
+
+          const blocks = parseStructuredBlocks(u.text);
+          if (!blocks.length) {
+            const p = document.createElement("p");
+            p.className = "small muted";
+            p.textContent = "（本页无提取文字，可点击右上角查看原版或原图）";
+            card.append(p);
+          } else {
+            for (const b of blocks) {
+              if (b.type === "caption") {
+                const cap = document.createElement("div");
+                cap.className = "att-block-caption";
+                cap.textContent = b.text;
+                card.append(cap);
+              } else if (b.type === "para") {
+                const p = document.createElement("p");
+                p.className = "att-block-para";
+                p.textContent = b.text;
+                card.append(p);
+              } else if (b.type === "table") {
+                const wrap = document.createElement("div");
+                wrap.className = "att-table-wrap";
+                const tbl = document.createElement("table");
+                tbl.className = "att-table";
+                const maxCols = Math.max(...b.rows.map((r) => r.length));
+                b.rows.forEach((row, rIdx) => {
+                  const tr = document.createElement("tr");
+                  for (let i = 0; i < maxCols; i++) {
+                    const cell = document.createElement(rIdx === 0 ? "th" : "td");
+                    cell.textContent = row[i] || "";
+                    tr.append(cell);
+                  }
+                  tbl.append(tr);
+                });
+                wrap.append(tbl);
+                card.append(wrap);
+              }
+            }
+          }
+          contentCol.append(card);
+        }
+      }
+
+      if (nextOffset !== null && nextOffset !== undefined) {
+        const more = document.createElement("button");
+        more.type = "button";
+        more.className = "ghost small-btn";
+        more.textContent = `加载更多（剩余 ${Math.max(0, totalUnits - nextOffset)} 项）`;
+        more.addEventListener("click", () => void loadReaderChunk({ offset: nextOffset, append: true }));
+        contentCol.append(more);
+      }
+    }
+
+    async function loadReaderChunk({ offset = null, fromPage = null, append = false } = {}) {
+      if (!append) contentCol.textContent = "正在排版附件正文…";
+      try {
+        const q = new URLSearchParams({ id: att.attachment_id, limit: "10" });
+        if (offset !== null && offset !== undefined) q.set("offset", String(offset));
+        if (fromPage !== null && fromPage !== undefined) q.set("from_page", String(fromPage));
+        const r = await window.OA.api(`${readerEndpoint}?${q}`);
+        textLoaded = true;
+        tocItems = r.toc || [];
+        totalUnits = r.total_units || tocItems.length;
+        totalPages = r.total_pages ?? null;
+        nextOffset = r.next_offset;
+        if (append) {
+          const seen = new Set(loadedUnits.map((u) => u.id));
+          loadedUnits = loadedUnits.concat((r.units || []).filter((u) => !seen.has(u.id)));
+        } else {
+          loadedUnits = r.units || [];
+        }
+        renderToc();
+        renderUnits();
+      } catch (e) {
+        if (!append) {
+          contentCol.textContent = "";
+          const p = document.createElement("p");
+          p.className = "small bad";
+          p.textContent = e.message;
+          contentCol.append(p);
+        } else {
+          window.OA.toast(e.message, "bad");
+        }
+      }
+    }
+
+    pdfBtn.addEventListener("click", () => setMode("pdf"));
+    textBtn.addEventListener("click", () => setMode("text"));
+    searchInput.addEventListener("input", () => {
+      searchQuery = searchInput.value;
+      renderUnits();
+    });
+
+    window.OAUI.modal({
+      title: att.name,
+      subtitle: "原版版式与精排正文双模式阅读器",
+      bodyEl: body,
+      wide: true,
+    });
+
+    setPdfUrl(currentPage);
+    // Preload reader metadata in background so switching to text mode is instant
+    void loadReaderChunk({ fromPage: currentPage, append: false }).then(() => {
+      if (mode === "pdf") {
+        // Keep PDF active unless user switched
+      }
+    });
   }
 
   function openLightbox(c, att, initialPage = 1, maxPages = null) {
+    openLightboxByUrl(`/api/cards/${c.card_id}/evidence`, att, initialPage, maxPages);
+  }
+
+  function openLightboxByUrl(evidenceEndpoint, att, initialPage = 1, maxPages = null) {
     let page = Math.max(1, Number(initialPage) || 1);
     let zoomed = false;
 
@@ -358,7 +697,7 @@
       img.alt = `${att.name} ${unit}`;
       img.onload = () => { status.textContent = `${att.name} · ${unit}`; };
       img.onerror = () => { status.textContent = `无法获取 ${unit} 页图（可能超出页数或该格式无页图）`; };
-      img.src = `/api/cards/${c.card_id}/evidence?${new URLSearchParams({ id: att.attachment_id, unit })}`;
+      img.src = `${evidenceEndpoint}?${new URLSearchParams({ id: att.attachment_id, unit })}`;
     }
 
     prevBtn.addEventListener("click", () => { if (page > 1) { page -= 1; loadPage(); } });
@@ -494,35 +833,50 @@
       return;
     }
 
-    const saved = attState.get(c.card_id);
-    const pills = document.createElement("div");
-    pills.className = "att-pills";
-    const view = document.createElement("div");
-    view.id = "r-att-view";
+    const list = document.createElement("div");
+    list.className = "att-card-list";
 
     for (const a of doc.attachments) {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.className = saved && saved.attId === a.attachment_id ? "small-btn" : "ghost small-btn";
-      b.textContent = `📎 ${a.name}`;
-      b.addEventListener("click", () => {
-        pills.querySelectorAll("button").forEach((x) => { x.className = "ghost small-btn"; });
-        b.className = "small-btn";
-        void loadAttachmentIntoPanel(c, a);
-      });
-      pills.append(b);
-    }
-    pane.append(pills, view);
+      const badgeInfo = attachmentExtBadge(a.name);
+      const cardEl = document.createElement("div");
+      cardEl.className = "att-card";
 
-    if (saved) {
-      const match = doc.attachments.find((a) => a.attachment_id === saved.attId);
-      if (match) renderAttachmentResult(c, match, saved.data, view, saved.pages);
-    } else {
-      const hint = document.createElement("p");
-      hint.className = "small muted";
-      hint.textContent = "点击上方附件读取正文，或直接点击顶部证据胶囊直达对应页码。";
-      view.append(hint);
+      const badge = document.createElement("span");
+      badge.className = `tag ${badgeInfo.cls}`.trim();
+      badge.textContent = badgeInfo.label;
+
+      const meta = document.createElement("div");
+      meta.className = "att-card-meta";
+      const nameEl = document.createElement("div");
+      nameEl.className = "att-card-name";
+      nameEl.textContent = a.name;
+      const subEl = document.createElement("div");
+      subEl.className = "small muted";
+      subEl.textContent = a.downloadable ? "点击全屏阅读 · 支持原版版式（PDF）与精排正文" : "该附件暂不支持下载预览";
+      meta.append(nameEl, subEl);
+
+      const actions = document.createElement("div");
+      actions.className = "row wrap";
+      const readBtn = document.createElement("button");
+      readBtn.type = "button";
+      readBtn.className = "small-btn";
+      readBtn.textContent = "全屏阅读";
+      readBtn.disabled = !a.downloadable;
+      readBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        openAttachmentReaderModal(c, a, 1);
+      });
+      actions.append(readBtn);
+
+      cardEl.append(badge, meta, actions);
+      if (a.downloadable) {
+        cardEl.addEventListener("click", () => openAttachmentReaderModal(c, a, 1));
+      } else {
+        cardEl.classList.add("disabled");
+      }
+      list.append(cardEl);
     }
+    pane.append(list);
   }
 
   function splitSuggestedOpinion(text) {
@@ -697,8 +1051,8 @@
 
   function renderPublishTab(c, pane) {
     pane.textContent = "";
-    if (!window.OAAssistant || !window.OAAssistant.oaCardPublication) return;
-    window.OAAssistant.oaCardPublication(pane, c);
+    if (!window.OADocsPublish || !window.OADocsPublish.oaCardPublication) return;
+    window.OADocsPublish.oaCardPublication(pane, c);
     const det = pane.querySelector("details");
     if (det) {
       det.open = true;
@@ -1422,6 +1776,12 @@
       }
     });
   });
+
+  window.OAReader = {
+    openAttachmentModal: openAttachmentModalByUrls,
+    openLightbox: openLightboxByUrl,
+    attachmentExtBadge,
+  };
 
   window.OAReview = {
     setBatch,
